@@ -521,66 +521,6 @@ struct EnergyCard: View {
     }
 }
 
-/// The ten apps that drew the most power over the last days: energy, average and peak watts.
-private struct TopPowerCard: View {
-    @ObservedObject var model: Model
-    @AppStorage("topPowerRange") private var range = "7 days"
-
-    private var options: [String] {
-        ["24 hours"] + HistoryRetention.choices.filter { $0 <= model.retentionDays }.map { "\($0) days" }
-    }
-
-    var body: some View {
-        let hours = options.contains(range) ? EnergyCard.hours(range) : 24 * min(7, model.retentionDays)
-        let rows = PowerRanking.top(usage: model.energyUsage, power: model.powerHistory.points, at: Date(), hours: hours,
-                                    group: Model.appKey, name: { Model.appName($0) })
-        Card(title: "Top 10 power users", symbol: "bolt.badge.clock.fill", tint: Tab.battery.color,
-             trailing: AnyView(ChipPicker(options: options, selection: $range, color: Tab.battery.color))) {
-            if rows.isEmpty {
-                Text("No power history yet: it builds up as System Sentinel runs on a Mac that reports its draw.")
-                    .font(.callout).foregroundStyle(.secondary)
-            } else {
-                HStack(spacing: 10) {
-                    Text("App").frame(maxWidth: .infinity, alignment: .leading)
-                    Text("Energy").frame(width: 78, alignment: .trailing)
-                    Text("Average").frame(width: 66, alignment: .trailing)
-                    Text("Peak").frame(width: 66, alignment: .trailing)
-                }
-                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                ForEach(Array(rows.enumerated()), id: \.element.key) { i, r in
-                    HStack(spacing: 10) {
-                        Text("\(i + 1)").font(.callout.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).frame(width: 20, alignment: .trailing)
-                        IconView(icon: IconCache.shared.icon(for: ProcessSample(pid: 0, uid: 501, cpu: 0, path: r.key)), size: 22)
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Text(r.name).font(.callout.weight(.medium)).lineLimit(1)
-                                WhatIsIt(model: model, name: r.name, path: r.key)
-                            }
-                            ShareBar(share: r.share, color: Tab.battery.color)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(Self.wh(r.wattHours)).font(.callout.weight(.semibold)).monospacedDigit()
-                            .frame(width: 78, alignment: .trailing)
-                            .tip(String(format: "%.0f%% of the energy apps drew over the period", r.share * 100))
-                        Text(Self.w(r.averageWatts)).font(.callout).monospacedDigit()
-                            .frame(width: 66, alignment: .trailing)
-                            .tip("Energy over the hours the Mac was on and measured")
-                        Text(Self.w(r.peakWatts)).font(.callout).monospacedDigit()
-                            .foregroundStyle(r.peakWatts >= 10 ? Theme.heat(90) : .primary)
-                            .frame(width: 66, alignment: .trailing)
-                            .tip(String(format: "Highest reading; its busiest hour averaged %@", Self.w(r.busiestHourWatts)))
-                    }
-                }
-            }
-            Text("Estimates: each hour, the Mac's measured draw above idle (\(String(format: "%.1f", BatteryMath.baseline)) W is left for the screen and idle chip) is split between apps by their share of Energy Impact. Average is over the hours the Mac was on; peak is the app's highest reading at that hour's watts.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    static func wh(_ v: Double) -> String { v < 1 ? String(format: "%.0f mWh", v * 1000) : String(format: "%.1f Wh", v) }
-    static func w(_ v: Double) -> String { v < 0.1 ? "<0.1 W" : String(format: "%.1f W", v) }
-}
-
 struct ShareBar: View {
     let share: Double
     let color: Color

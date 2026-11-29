@@ -16,6 +16,7 @@ struct MemoryView: View {
                             title: "Memory insights")
                 MemoryTimeline(model: model)
                 LargestApps(model: model)
+                TopMemoryCard(model: model)
                 Breakdown(memory: m, model: model)
                 MemoryGuide()
             } else {

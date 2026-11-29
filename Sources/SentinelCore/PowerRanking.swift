@@ -84,3 +84,48 @@ public enum PowerRanking {
         }
     }
 }
+
+/// The apps that held the most memory over a period, from the memory timeline's per-minute
+/// list of the largest apps.
+public enum MemoryRanking {
+    public struct Row: Equatable, Sendable {
+        public let key: String
+        public let name: String
+        /// Over the readings the app was among the largest (the timeline keeps only those).
+        public let averageBytes: UInt64
+        public let peakBytes: UInt64
+        /// Of the app's memory, what was out of RAM: compressed or in swap (macOS does not split
+        /// the two per app). nil in timelines from before this was recorded.
+        public let averageSwap: UInt64?
+        public let peakSwap: UInt64?
+        /// Share of the readings the app was listed in, 0 to 1.
+        public let presence: Double
+        /// Share of all memory-time of the listed apps, 0 to 1: what the list is sorted by.
+        public let share: Double
+    }
+
+    public static func top(_ points: [MemoryHistory.Point], since: Int, limit: Int = 10) -> [Row] {
+        let listed = points.filter { $0.t >= since && !$0.apps.isEmpty }
+        guard !listed.isEmpty else { return [] }
+        var acc: [String: (name: String, sum: Double, peak: UInt64, swapSum: Double, swapN: Int, swapPeak: UInt64, n: Int)] = [:]
+        for p in listed {
+            // One app can show twice in a reading under the same key; count it once, the larger.
+            var seen: [String: MemoryHistory.App] = [:]
+            for a in p.apps where (seen[a.key]?.bytes ?? 0) < a.bytes { seen[a.key] = a }
+            for a in seen.values {
+                var r = acc[a.key] ?? (a.name, 0, 0, 0, 0, 0, 0)
+                r.sum += Double(a.bytes); r.peak = max(r.peak, a.bytes); r.n += 1
+                if let o = a.outOfRAM { r.swapSum += Double(o); r.swapN += 1; r.swapPeak = max(r.swapPeak, o) }
+                acc[a.key] = r
+            }
+        }
+        let all = acc.values.reduce(0) { $0 + $1.sum }
+        return acc.map { key, r in
+            Row(key: key, name: r.name, averageBytes: UInt64(r.sum / Double(r.n)), peakBytes: r.peak,
+                averageSwap: r.swapN > 0 ? UInt64(r.swapSum / Double(r.swapN)) : nil, peakSwap: r.swapN > 0 ? r.swapPeak : nil,
+                presence: Double(r.n) / Double(listed.count), share: all > 0 ? r.sum / all : 0)
+        }
+        .sorted { $0.share != $1.share ? $0.share > $1.share : $0.key < $1.key }
+        .prefix(limit).map { $0 }
+    }
+}

@@ -23,6 +23,7 @@ struct OverviewView: View {
             CoresCard(model: model)
             MemoryCard(model: model)
             GraphicsCard(model: model).id("graphics")
+            TopGPUCard(model: model)
         }
     }
 }

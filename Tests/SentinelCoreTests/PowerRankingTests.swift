@@ -33,4 +33,26 @@ final class PowerRankingTests: XCTestCase {
         let usage = DailyUsage(fileURL: nil)
         XCTAssertTrue(PowerRanking.top(usage: usage, power: [], at: Date(), hours: 168).isEmpty)
     }
+
+    func testMemoryAveragesOverReadingsAndKeepsSwapApart() {
+        let g: UInt64 = 1 << 30
+        func pt(_ t: Int, _ apps: [MemoryHistory.App]) -> MemoryHistory.Point {
+            .init(t: t, used: 20 * g, compressed: 0, swap: 0, pressure: 0, apps: apps)
+        }
+        let points = [
+            pt(100, [.init(key: "/A", name: "A", bytes: 4 * g, outOfRAM: 1 * g), .init(key: "/B", name: "B", bytes: 2 * g, outOfRAM: 0)]),
+            pt(160, [.init(key: "/A", name: "A", bytes: 8 * g, outOfRAM: 3 * g)]),
+            pt(220, []),   // thinned: no app list, not counted
+            pt(10, [.init(key: "/C", name: "C", bytes: 30 * g)]),   // before the period
+        ]
+        let rows = MemoryRanking.top(points, since: 50)
+        XCTAssertEqual(rows.map(\.key), ["/A", "/B"])
+        XCTAssertEqual(rows[0].averageBytes, 6 * g)
+        XCTAssertEqual(rows[0].peakBytes, 8 * g)
+        XCTAssertEqual(rows[0].averageSwap, 2 * g)
+        XCTAssertEqual(rows[0].peakSwap, 3 * g)
+        XCTAssertEqual(rows[0].presence, 1)
+        XCTAssertEqual(rows[1].presence, 0.5)
+        XCTAssertEqual(rows[0].share, 12.0 / 14.0, accuracy: 0.001)
+    }
 }
