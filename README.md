@@ -161,6 +161,36 @@ Every screen has its own dark design.
 
 ![Trends page in dark mode](docs/images/trends-dark.png)
 
+## Things to know
+
+**Figures**
+
+- **History is kept 7 days by default**, 14 or 28 in Settings. "Last 30 days" views use what is kept.
+- **Power per app is an estimate.** The Mac measures only its total draw. Each hour, the draw
+  above idle (2.5 W for screen and idle chip) is split between apps by their Energy Impact.
+- **Swap per app includes compressed memory.** macOS reports how much of an app's memory is
+  out of RAM, but does not split compressed from swapped.
+- **Top 10 memory users** come from the five largest apps at each reading, so averages are
+  over the readings an app was among them.
+- **Graphics history** is kept from version 0.8.64.
+- **Next Mac** prices are Apple's US list prices before tax, with estimated upgrade steps.
+  Memory counts as short only when macOS reported memory pressure, not because RAM is full.
+
+**Installing and updating**
+
+- **Not notarised by Apple** (no Developer ID yet). `install.sh` clears the quarantine flag; a
+  downloaded .dmg needs it cleared by hand.
+- **Updates install only from the same signer** as the copy already installed, and never
+  roll back. A build signed by anyone else is refused.
+- **Changing signer** (to an organisation's own Developer ID) is a fresh install through MDM,
+  not an update. Make a new privacy profile from the new build too.
+- **Own update bucket** (`UpdateURL`): Macs fetch over plain HTTPS without credentials, so the
+  bucket must be readable without them. Limit it to the corporate network or put CloudFront
+  in front ([details](docs/SELF-HOSTING.md#bucket-access)).
+- **Compiled on each Mac** without a certificate: the copy runs only on that Mac, asks for its
+  privacy permissions again after each rebuild, and refuses prebuilt updates. Run the
+  installer again to update.
+
 ## Documentation
 
 - **[Online user guide](https://cloudscale.consulting/system-sentinel/):** every screen with

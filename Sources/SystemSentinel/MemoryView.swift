@@ -135,7 +135,7 @@ private struct MemoryTimeline: View {
                 Chart {
                     ForEach(buckets.filter { $0.pressure >= MemoryStatus.Pressure.warning.rawValue }) { b in
                         RectangleMark(xStart: .value("Start", b.start), xEnd: .value("End", b.start.addingTimeInterval(Double(bucket))))
-                            .foregroundStyle((b.pressure >= MemoryStatus.Pressure.critical.rawValue ? Theme.heat(100) : Color(hex: "#d97706")).opacity(0.14))
+                            .foregroundStyle((b.pressure >= MemoryStatus.Pressure.critical.rawValue ? Theme.heat(100) : Color(hex: "#d97706")).opacity(0.26))
                     }
                     ForEach(buckets) { b in
                         AreaMark(x: .value("Time", b.start, unit: unit), y: .value("GB", b.used), series: .value("Series", "In use"), stacking: .unstacked)
@@ -169,10 +169,35 @@ private struct MemoryTimeline: View {
                     }
                 }
                 .frame(height: 140)
+                // A solid strip under the chart: pressure at a glance, where the tint behind
+                // the lines is easy to miss.
+                let pressured = buckets.filter { $0.pressure >= MemoryStatus.Pressure.warning.rawValue }
+                if !pressured.isEmpty {
+                    VStack(spacing: 0) {
+                        Chart(pressured) { b in
+                            RectangleMark(xStart: .value("Start", b.start), xEnd: .value("End", b.start.addingTimeInterval(Double(bucket))),
+                                          yStart: .value("y", 0), yEnd: .value("y", 1))
+                                .foregroundStyle(b.pressure >= MemoryStatus.Pressure.critical.rawValue ? Theme.heat(100) : Color(hex: "#f59e0b"))
+                        }
+                        .chartXScale(domain: now.addingTimeInterval(-span)...now)
+                        .chartYScale(domain: 0...1)
+                        .chartXAxis(.hidden)
+                        // An invisible axis label as wide as the main chart's, so both plots line up.
+                        .chartYAxis {
+                            AxisMarks(position: .leading, values: [0.5]) { _ in
+                                AxisValueLabel { Text("\(Int(total.rounded(.up)) + 8) GB").opacity(0) }.font(.system(size: 9))
+                            }
+                        }
+                        .chartPlotStyle { $0.background(Color.primary.opacity(0.06)) }
+                        .frame(height: 12)
+                    }
+                    .tip("Amber: macOS reported memory under pressure. Red: critical.")
+                }
                 HStack(spacing: 12) {
                     legend(Tab.memory.color, "In use")
                     legend(Theme.swap, "Swap on disk")
-                    legend(Color(hex: "#d97706").opacity(0.35), "Under pressure")
+                    legend(Color(hex: "#f59e0b"), "Under pressure (bar under the chart)")
+                    legend(Theme.heat(100), "Critical")
                 }
 
                 Text("SWAP ACTIVITY").sectionLabel().padding(.top, 4)
