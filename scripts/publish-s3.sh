@@ -115,7 +115,7 @@ if [[ -n "$TEAM" ]]; then
     codesign --verify --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$TEAM\"" "$APP" \
         || { echo "!! not signed by a Developer ID of team $TEAM" >&2; exit 1; }
 fi
-echo "   v$AV, signed by: $(codesign -dv "$APP" 2>&1 | sed -n 's/^Authority=//p' | head -1)"
+echo "   v$AV, signed by: $(codesign -dvv "$APP" 2>&1 | sed -n 's/^Authority=//p' | head -1)"
 echo "   installed copies accept it only if they carry the same signer; see docs/SELF-HOSTING.md"
 
 SUM="$(shasum -a 256 "$ZIP" | cut -d' ' -f1)"
