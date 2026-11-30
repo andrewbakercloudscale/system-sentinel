@@ -155,7 +155,7 @@ extension Model {
     }
 
     func confirmInstallUpdate() {
-        Confirm.ask("Install v\(update?.version ?? "")?", "Downloads it from GitHub and replaces this copy.",
+        Confirm.ask("Install v\(update?.version ?? "")?", "Downloads it from \(Managed.updateSource.name) and replaces this copy.",
                     symbol: "arrow.down.circle.fill", tint: Color(hex: "#16a34a"),
                     points: ["Checks the download's signature before installing.", "Quits and reopens in a few seconds.",
                              "Settings and history are kept."], button: "Install and relaunch") { self.installUpdate() }

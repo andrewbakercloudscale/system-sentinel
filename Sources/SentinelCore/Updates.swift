@@ -1,11 +1,40 @@
+import CryptoKit
 import Foundation
 import Security
 
-/// Finds newer releases on GitHub over plain HTTPS to the public API. Not the GitHub CLI:
-/// `gh` lives in Homebrew's folder, which any admin on the Mac can write to, so another
+/// Finds newer releases on GitHub over plain HTTPS to the public API, or on the organisation's
+/// own server (an S3 bucket or any HTTPS folder, set by MDM as `UpdateURL`). Not the GitHub
+/// CLI: `gh` lives in Homebrew's folder, which any admin on the Mac can write to, so another
 /// account could plant one that runs as this user.
 public enum Updates {
     public static let repo = "andrewbakercloudscale/system-sentinel"
+
+    /// Where releases come from.
+    public enum Source: Equatable, Sendable {
+        case gitHub
+        /// A folder holding `latest.json` and the release zips (docs/SELF-HOSTING.md).
+        case server(URL)
+
+        public var name: String {
+            switch self {
+            case .gitHub: return "GitHub"
+            case .server(let u): return u.host ?? "the update server"
+            }
+        }
+    }
+
+    /// The manifest's name in the server's folder.
+    public static let manifestName = "latest.json"
+
+    /// An `UpdateURL` as a folder URL: https only, no user, password, query or fragment, and
+    /// ending in "/" so the manifest and zips resolve inside it. nil when it is not one.
+    public static func serverURL(_ s: String) -> URL? {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var c = URLComponents(string: t), c.scheme?.lowercased() == "https", let host = c.host, !host.isEmpty,
+              c.user == nil, c.password == nil, c.query == nil, c.fragment == nil else { return nil }
+        if !c.path.hasSuffix("/") { c.path += "/" }
+        return c.url
+    }
 
     public struct Release: Equatable, Sendable {
         /// "0.7.1", without the "v".
@@ -16,6 +45,8 @@ public enum Updates {
         /// The zip to install, when the release has one.
         public let zip: URL?
         public let published: Date?
+        /// The zip's SHA-256 in hex, from a server manifest. The download must match it.
+        public var sha256: String? = nil
     }
 
     public enum CheckError: Error, Equatable, Sendable {
@@ -84,6 +115,36 @@ public enum Updates {
     /// "v0.7.1": the tag ends up in a folder name and a command line, so nothing else passes.
     public static func isVersionTag(_ t: String) -> Bool {
         t.range(of: #"^v?[0-9]{1,4}(\.[0-9]{1,4}){1,3}$"#, options: .regularExpression) != nil
+    }
+
+    /// Parses a server's `latest.json`:
+    ///
+    ///     {"version": "1.0.1", "zip": "System-Sentinel-1.0.1.zip", "sha256": "…64 hex…",
+    ///      "notes": "## What's new\n- …", "published": "2026-11-30T09:00:00Z", "page": "https://…"}
+    ///
+    /// `zip` is relative to the folder or an https URL on the same host; `sha256` is required, so
+    /// a zip swapped on the server after the manifest was written is refused. `page` is optional.
+    public static func parseManifest(_ data: Data, base: URL) -> Release? {
+        guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let version = o["version"] as? String, isVersionTag(version),
+              let zipName = o["zip"] as? String, let zip = URL(string: zipName, relativeTo: base)?.absoluteURL,
+              zip.scheme == "https", zip.host?.lowercased() == base.host?.lowercased(), zip.pathExtension.lowercased() == "zip",
+              let sum = (o["sha256"] as? String)?.lowercased(), sum.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
+        else { return nil }
+        let v = version.hasPrefix("v") ? String(version.dropFirst()) : version
+        let page = (o["page"] as? String).flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil }
+        let date = (o["published"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
+        return Release(version: v, tag: "v" + v, notes: o["notes"] as? String ?? "", page: page, zip: zip,
+                       published: date, sha256: sum)
+    }
+
+    /// A file's SHA-256 in lowercase hex. nil when it cannot be read.
+    public static func sha256(of file: URL) -> String? {
+        guard let h = FileHandle(forReadingAtPath: file.path) else { return nil }
+        defer { try? h.close() }
+        var hasher = SHA256()
+        while let chunk = try? h.read(upToCount: 1 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     /// Only https links on GitHub are opened or downloaded.
@@ -157,16 +218,25 @@ public enum Updates {
     }
 
     /// Blocks for up to a few seconds: run it off the main thread.
-    public static func latest() -> Result<Release, CheckError> {
+    public static func latest(from source: Source = .gitHub) -> Result<Release, CheckError> {
         // Once more after a pause: a network that is still coming up (after waking, joining
         // Wi-Fi or a VPN reconnecting) fails the first try and is fine a moment later.
-        let first = latestOnce()
+        let first = latestOnce(source)
         guard case .failure = first else { return first }
         Thread.sleep(forTimeInterval: 3)
-        return latestOnce()
+        return latestOnce(source)
     }
 
-    static func latestOnce() -> Result<Release, CheckError> {
+    static func latestOnce(_ source: Source) -> Result<Release, CheckError> {
+        if case .server(let base) = source {
+            let url = base.appendingPathComponent(manifestName)
+            // No redirects: a bucket that redirects elsewhere is not the bucket IT named.
+            let r = run("/usr/bin/curl", ["-fsS", "--proto", "=https", "--max-time", "15", "--max-filesize", "1000000", url.absoluteString])
+            if r.status == 0, let rel = parseManifest(r.out, base: base) { return .success(rel) }
+            if r.status == 0 { return .failure(.message("\(source.name) answered, but \(manifestName) is not a valid release manifest.")) }
+            let why = reason(r.err)
+            return .failure(.message("Could not reach \(source.name)" + (why.isEmpty ? "" : " (\(why))") + "."))
+        }
         let r = run("/usr/bin/curl", ["-fsSL", "--proto", "=https", "--max-time", "15", "https://api.github.com/repos/\(repo)/releases/latest"])
         if r.status == 0, let rel = parse(r.out) { return .success(rel) }
         if r.status == 0 { return .failure(.message("GitHub answered, but not with a release.")) }
@@ -182,6 +252,10 @@ public enum Updates {
         var ok = false
         if let z = rel.zip {
             ok = run("/usr/bin/curl", ["-fsSL", "--proto", "=https", "--max-time", "120", "-o", tmp.appendingPathComponent("app.zip").path, z.absoluteString]).status == 0
+        }
+        // A manifest names the zip's hash: anything else is not the release IT published.
+        if ok, let want = rel.sha256, sha256(of: tmp.appendingPathComponent("app.zip")) != want {
+            return .failure(.message("The download does not match the release's SHA-256, so it was not installed."))
         }
         guard ok, let zip = (try? FileManager.default.contentsOfDirectory(atPath: tmp.path))?.first(where: { $0.hasSuffix(".zip") }) else {
             return .failure(.message("The download failed. Download it from the release page instead."))

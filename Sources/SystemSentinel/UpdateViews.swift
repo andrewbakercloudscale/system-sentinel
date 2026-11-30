@@ -29,12 +29,18 @@ extension Model {
             if manual { showToast(Toast(ok: false, title: "Updates come from IT", detail: Managed.off)) }
             return
         }
+        if Managed.updateURLInvalid {
+            updateState = .failed("Your organisation's UpdateURL is not an https address, so no update was checked.")
+            return
+        }
         guard updateState != .checking, updateState != .installing else { return }
         updateState = .checking
         let mine = Model.appVersion
+        let source = Managed.updateSource
         Task.detached {
-            let result = Updates.latest()
-            let changes = Updates.changes(since: mine)
+            let result = Updates.latest(from: source)
+            // GitHub's commit list only when updates come from GitHub: a company server says nothing about it.
+            let changes = source == .gitHub ? Updates.changes(since: mine) : nil
             await MainActor.run {
                 self.changes = changes
                 self.lastUpdateCheck = Date().timeIntervalSince1970
@@ -96,8 +102,9 @@ extension Model {
         if Managed.noSelfUpdate { return showToast(Toast(ok: false, title: "Updates come from IT", detail: Managed.off)) }
         guard updateState != .checking, updateState != .installing else { return }
         updateState = .checking
+        let source = Managed.updateSource
         Task.detached {
-            let result = Updates.latest()
+            let result = Updates.latest(from: source)
             await MainActor.run {
                 self.updateState = .idle
                 switch result {
@@ -108,7 +115,7 @@ extension Model {
                 case .success(let rel): self.installUpdate(rel)
                 case .failure(let e):
                     self.updateState = .failed(e.text)
-                    self.showToast(Toast(ok: false, title: "Could not reach GitHub", detail: e.text))
+                    self.showToast(Toast(ok: false, title: "Could not reach \(source.name)", detail: e.text))
                 }
             }
         }
@@ -258,7 +265,7 @@ struct UpdatesCard: View {
                         .disabled(model.updateState == .installing)
                 }
                 Button("Reinstall…") {
-                    Confirm.ask("Reinstall System Sentinel?", "Downloads the latest release from GitHub and replaces this copy.",
+                    Confirm.ask("Reinstall System Sentinel?", "Downloads the latest release from \(Managed.updateSource.name) and replaces this copy.",
                                 symbol: "arrow.down.circle.fill", tint: Tab.settings.color,
                                 points: ["Checks the download's signature before installing.", "Quits and reopens in a few seconds.",
                                          "Settings and history are kept."], button: "Reinstall") { model.reinstallLatest() }
@@ -283,7 +290,8 @@ struct UpdatesCard: View {
                 Text(why + (auto && Model.updateRetries < 3 ? " Trying again in a few minutes." : "")).font(.caption).foregroundStyle(Color(hex: "#b45309")).fixedSize(horizontal: false, vertical: true)
             }
             Toggle("Check automatically (at launch and every 6 hours) and notify me", isOn: $auto).toggleStyle(.switch)
-            Text("Updates come from the GitHub releases. Install and relaunch downloads the new version, replaces this copy and reopens it.")
+            Text(Managed.updateURL.map { "Updates come from your organisation's server, \($0.host ?? $0.absoluteString) (set by IT). Install and relaunch downloads the new version, checks its SHA-256 and signature, replaces this copy and reopens it." }
+                 ?? "Updates come from the GitHub releases. Install and relaunch downloads the new version, checks its signature, replaces this copy and reopens it.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -362,5 +370,44 @@ struct ChangesList: View {
         }
         .buttonStyle(.plain)
         .tip(url.absoluteString)
+    }
+}
+
+/// `SystemSentinel --check-update-url https://bucket.s3.region.amazonaws.com/system-sentinel/`
+/// checks an update folder the way an installed copy would, without opening the app: reads
+/// latest.json, downloads the zip, checks its SHA-256, and checks its signature against this
+/// copy's. For IT, before setting UpdateURL. Prints what it found; exits 0 when all passes.
+@MainActor
+enum UpdateCheckCLI {
+    static func runIfAsked() {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--check-update-url") else { return }
+        func out(_ s: String) { FileHandle.standardOutput.write(Data((s + "\n").utf8)) }
+        guard args.indices.contains(i + 1), let base = Updates.serverURL(args[i + 1]) else {
+            out("FAIL  not an https folder URL: \(args.indices.contains(i + 1) ? args[i + 1] : "(missing)")")
+            exit(2)
+        }
+        out("==    \(base.absoluteString)\(Updates.manifestName)")
+        let rel: Updates.Release
+        switch Updates.latest(from: .server(base)) {
+        case .failure(let e): out("FAIL  \(e.text)"); exit(1)
+        case .success(let r): rel = r
+        }
+        out("ok    manifest: version \(rel.version), zip \(rel.zip?.lastPathComponent ?? "?"), sha256 \(rel.sha256?.prefix(12) ?? "?")…")
+        let app: URL
+        switch Updates.download(rel) {
+        case .failure(let e): out("FAIL  \(e.text)"); exit(1)
+        case .success(let a): app = a
+        }
+        out("ok    downloaded, SHA-256 matches")
+        if let why = Updates.verify(app, version: rel.version, bundleID: Bundle.main.bundleIdentifier ?? "consulting.cloudscale.systemsentinel") {
+            out("FAIL  \(why)")
+            out("      This copy's signer: \(Updates.ownRequirement() ?? "unreadable")")
+            exit(1)
+        }
+        out("ok    signed by the same signer as this copy: installed copies would accept it")
+        out(Updates.isNewer(rel.version, than: Model.appVersion) ? "==    newer than this copy (\(Model.appVersion)): it would be offered as an update"
+                                                                 : "==    not newer than this copy (\(Model.appVersion)): nothing would be offered")
+        exit(0)
     }
 }

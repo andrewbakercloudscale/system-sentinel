@@ -18,6 +18,7 @@ struct SystemSentinelApp: App {
         // Before anything else: the watchdog process never gets further, and a second copy
         // leaves straight away.
         Watchdog.runIfAsked()
+        UpdateCheckCLI.runIfAsked()
         SingleInstance.claim()
         Managed.apply()
         SelfGuard.start()

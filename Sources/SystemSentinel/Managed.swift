@@ -40,6 +40,23 @@ enum Managed {
     /// fixes or removing system launch items, and no sudo commands typed into Terminal.
     static var noAdminActions: Bool { on("DisableAdminActions") }
 
+    /// The organisation's own update server (UpdateURL, an https folder such as an S3 bucket
+    /// holding latest.json and the release zips). nil: GitHub. A value that is not an https
+    /// URL counts as none set, and Settings says so.
+    static var updateURL: URL? {
+        let key = "UpdateURL" as CFString
+        guard CFPreferencesAppValueIsForced(key, domain), let s = CFPreferencesCopyAppValue(key, domain) as? String else { return nil }
+        return Updates.serverURL(s)
+    }
+    /// UpdateURL is set but is not a usable https URL.
+    static var updateURLInvalid: Bool {
+        let key = "UpdateURL" as CFString
+        guard CFPreferencesAppValueIsForced(key, domain), let s = CFPreferencesCopyAppValue(key, domain) as? String else { return false }
+        return Updates.serverURL(s) == nil
+    }
+    /// Where updates come from.
+    static var updateSource: Updates.Source { updateURL.map { .server($0) } ?? .gitHub }
+
     /// At launch.
     static func apply() {
         Safety.processControlOff = noProcessControl
