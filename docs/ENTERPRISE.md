@@ -15,6 +15,7 @@ and launch arguments are ignored, so a person cannot turn a policy off.
 | `DisableProcessControl` | No Kill, Force kill, Auto-kill, memory quit rules or lowering priority. Monitoring and alerts stay. |
 | `DisableAdminActions` | Nothing asks for the admin password: no root kills, Free up memory (purge), Low Power Mode, Checkup admin fixes, removing system startup items, or sudo kill commands for Terminal. |
 | `autoUpdateCheck` | `false` stops the daily update check (also covered by `DisableSelfUpdate`). |
+| `UpdateURL` | A string, not a boolean: an HTTPS folder (your S3 bucket) the app updates from instead of GitHub. See [`SELF-HOSTING.md`](SELF-HOSTING.md). |
 
 A ready-to-upload profile with these recommended values and a managed login item (replace the `corp.example.com` placeholder under `InternalDomains` with your own domains) is in
 [`SystemSentinel-Managed.mobileconfig`](SystemSentinel-Managed.mobileconfig).
@@ -45,15 +46,16 @@ Example payload:
 - Admin actions are a fixed list of commands; nothing read from the Mac is put into them unchecked.
   Root never writes into a folder the user can change.
 - Every fix that changes a security setting turns protection on, never off.
-- Updates are installed only when signed by the publisher's certificate, and never older than
-  the running copy. `install.sh` makes the same signature check.
+- Updates are installed only when signed by the same signer as the running copy, and never
+  older than it. From your own server (`UpdateURL`) the zip must also match the SHA-256 in
+  `latest.json`. `install.sh` makes the same checks.
 - Signed with the hardened runtime: no code can be injected to borrow its privacy permissions.
 
 ## Network traffic
 
 | Destination | When | What is sent |
 |---|---|---|
-| api.github.com, github.com | Daily update check, and installs | Nothing about the Mac |
+| api.github.com, github.com | Update check at launch and every 6 hours, and installs. Your own server instead when `UpdateURL` is set | Nothing about the Mac |
 | 1.1.1.1 (ping), captive.apple.com (HTTP) | Every few minutes | Nothing about the Mac |
 | One fixed test name (`nxdomain-check-7f3a9c2e.system-sentinel-test.com`) via the Mac's DNS | Every 10 minutes | A DNS lookup that should fail |
 | github.com, registry.npmjs.org, pypi.org (TLS certificate check) | Every 30 minutes | Nothing about the Mac |
@@ -69,6 +71,8 @@ No telemetry, analytics or crash reporting is sent anywhere.
 - Deploy `System-Sentinel-VERSION.pkg` from the GitHub release through MDM, with the profile above.
 - Pre-approve the privacy prompts with the profile `scripts/make-pppc.sh` writes. It is tied
   to the publisher's signature. It never approves Terminal.
+- To keep GitHub out of the path entirely, serve updates from your own bucket, build the app
+  yourself or on each Mac, and sign it with your own certificate: `docs/SELF-HOSTING.md`.
 - Better: a Developer ID signed and notarised build, so Gatekeeper and endpoint tools identify
   the publisher by Team ID (`docs/SIGNING.md`). Installed copies refuse a build from a new
   signer as an update, so the first Developer ID build goes out through MDM as a fresh install.

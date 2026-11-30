@@ -64,7 +64,7 @@ Click the icon to open the panel. Its colour is the Mac's health at a glance:
 | Green | All clear: under 40% of the Mac busy over the last minute. |
 | Amber | Busy (40 to 70%), or something worth a look. |
 | Red | Over 70%, a process was flagged, or a serious problem. |
-| A symbol in the chip | The worst risk right now: the chip, memory, disk, heat or battery. |
+| A symbol in the chip | The worst risk right now: red before amber, then CPU, GPU, memory, disk, heat and battery. When all is well it matches the figure beside it: a bolt for power draw, a battery for battery, the chip otherwise. |
 | A flashing red plug | The battery is about to run out. |
 | A blue dot | An update is ready. Open About to install it. |
 
@@ -168,6 +168,9 @@ The answer to "is my Mac busy, and why?" in one screen:
   buttons: optimise the screen, close a browser tab that is drawing, unload a local AI model
   (or use a smaller, 4-bit one), quit an app using the chip in the background, or turn on
   Low Power Mode on battery, which lowers the graphics clock.
+- **Top 10 graphics users.** Over 24 hours or 7 days: each app's GPU time (time with the whole
+  graphics chip flat out), its average and its peak share of the chip. Kept from version
+  0.8.64.
 - **Things to look at.** When Checkup has found something, a line at the top of the
   Overview says how many and names the first. Click it to go to Checkup.
 
@@ -301,6 +304,9 @@ Chrome runs each site in its own process, shown as **Chrome tab (renderer N)**. 
 doesn't reveal which tab a renderer serves; use Chrome's own Task Manager (Window > Task
 Manager) to match them up.
 
+**Top 10 CPU users**, below the list, ranks apps over 24 hours or 7 days: CPU time (time on
+one core flat out), the average share of the whole Mac over the time recorded, and the peak.
+
 ---
 
 ## Trends
@@ -326,6 +332,27 @@ app can use more CPU time than the time that passed.
 
 ---
 
+## Next Mac
+
+The third page of Overview. It reads what this Mac has done over the kept history (up to 28
+days) and suggests the MacBook that suits it, in two versions:
+
+- **Recommended:** the least that fits this workload, from the MacBook Neo (light work that
+  fits in 8 GB) through the Air to the MacBook Pro with the M5 Pro chip.
+- **Gold Plated:** room to grow for four or five years: a step up in chip and memory, and four
+  years of disk growth. The Max chip only for work that uses it.
+
+**This Mac's workload** shows whether the processor, memory, disk and graphics chip are
+enough today, and the **user type** the apps suggest (Software, Data, AI, DevOps and Cloud or
+Cyber Security Engineer, Video Creator, Designer, Music Producer, 3D and Games, Meetings and
+Chat, Office or Browser User), with each one's share of the work. Memory counts as short only
+when macOS reported memory pressure, not because RAM is full: a Mac that fills its memory
+but rarely runs low stays at the same size. **Screen size** keeps this Mac's size or picks 13
+or 14-inch, or 15 or 16-inch. Prices are Apple's US list prices before tax; memory and SSD
+cannot be added to a MacBook later.
+
+---
+
 ## Memory
 
 Memory pressure is what matters, not how full memory looks: macOS fills spare memory with
@@ -344,6 +371,10 @@ caches on purpose. The tab shows:
   way to free it without restarting the Mac. The same button is on the "holds the most swap"
   insight.
 - **How Mac memory works:** compression, swap and why free memory is wasted memory.
+- **Top 10 memory users:** over 24 hours or 7 days, each app's average and peak memory, and
+  the average and peak of the part out of RAM (**Swap avg**, **Swap peak**). macOS does not
+  split compressed memory from swap per app, so these count both. The history keeps the five
+  largest apps at each reading, so averages are over the readings an app was among them.
 
 ---
 
@@ -433,6 +464,9 @@ What the Mac draws and what is costing battery:
 - **Chrome tabs.** On the Chrome row of Energy by app, **Tabs** lists every open tab with
   likely energy users first (video, calls, live apps), each with **Show** and **Close**.
   Chrome does not say which tab uses what, outside its own Task Manager.
+- **Top 10 power users.** Over 24 hours or 7 days: the energy each app drew (Wh), its average
+  and its peak watts. Each hour, the Mac's measured draw above idle is split between apps by
+  their share of Energy Impact, so these are estimates.
 - **Today in brief.** The day in a few sentences: average load, heaviest apps, busiest
   hour, time on battery, average draw and drain, and sleep blockers.
 
@@ -546,7 +580,9 @@ Settings has two pages, picked at the top: **Settings** (below) and **[Rules](#r
   (default 2). Once per hold; several at once arrive as one notification.
 - **Resource alarms:** see [below](#resource-alarms).
 - **Network:** the work name the DNS doctor checks, and phone hotspot alerts.
-- **Updates:** automatic checks (at launch and every 6 hours) and Reinstall.
+- **Updates:** automatic checks (at launch and every 6 hours) and Reinstall. If your
+  organisation serves updates from its own server, this says so, and updates come only from
+  there ([for IT](SELF-HOSTING.md)).
 - **Permissions:** what System Sentinel may do, and what stops working without each one.
 - **Diagnostics:** background jobs, recent errors, **Copy diagnostics**, **Report a
   problem**, **Export…** and **Reset all settings…**.
@@ -678,7 +714,8 @@ what the app does and how to install it: open Terminal and paste one line,
 curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/system-sentinel/main/install.sh | bash
 ```
 
-which downloads the latest version, puts it in Applications and opens it.
+which downloads the latest version, puts it in Applications and opens it. Where IT manages
+updates, or serves them from its own server, the share button does nothing.
 
 ---
 
@@ -712,7 +749,8 @@ no tracking. The checks themselves have to reach the internet:
 - a lookup of www.apple.com and a load of captive.apple.com every 10 minutes (DNS doctor);
 - the certificates of github.com, registry.npmjs.org and pypi.org every 30 minutes (HTTPS
   inspection);
-- GitHub, for update checks at launch and every 6 hours (Settings, Updates turns them off);
+- GitHub, for update checks at launch and every 6 hours (Settings, Updates turns them off), or
+  your organisation's own update server instead when IT has set one;
 - only when you start them: the speed test (Apple's servers), the route test (1.1.1.1 or the
   host you pick) and the DNS map (Cloudflare and Google DNS over HTTPS, and ip.zscaler.com);
 - ✨ Explain, which opens ChatGPT with its prompt in the page address, so OpenAI receives it.

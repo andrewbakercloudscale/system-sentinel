@@ -41,7 +41,10 @@ if [[ $TEST == 1 ]]; then
 fi
 
 echo "== Compiling (a few minutes the first time)"
-swift build -c release
+# Into a log: the compiler's warnings are for developers. Shown only when it fails.
+LOG="$(mktemp "${TMPDIR:-/tmp}/sentinel-build-XXXXXX")"
+swift build -c release >"$LOG" 2>&1 || { grep -E "error:" "$LOG" | head -20; stop "the build failed (full log: $LOG)"; }
+rm -f "$LOG"
 BIN="$(swift build -c release --show-bin-path)/SystemSentinel"
 VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Resources/Info.plist)
 

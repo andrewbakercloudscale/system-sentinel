@@ -78,6 +78,10 @@ chmod +x ~/install-system-sentinel.sh && ~/install-system-sentinel.sh
 Run `~/install-system-sentinel.sh` again any time to update. You need macOS 14 or later, on an Apple chip (M1 or later) or an Intel Mac. The script checks first and says so if this Mac cannot run it; on an account that is not an administrator it installs to your own Applications folder.
 Look for the red chip ![menu bar icon](docs/images/menubar-normal.png) in the menu bar.
 
+**For organisations:** updates from your own S3 bucket instead of GitHub, builds you sign with
+your own Developer ID, or compiling on each Mac: see [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md).
+Fleet rollout through MDM: [docs/ROLLOUT.md](docs/ROLLOUT.md) and [docs/ENTERPRISE.md](docs/ENTERPRISE.md).
+
 **Build from source instead** (needs Xcode or its command line tools, `xcode-select --install`):
 
 ```bash
@@ -165,6 +169,9 @@ Every screen has its own dark design.
   processes, rules, notifications, privacy, reset, uninstall and troubleshooting.
 - **[Process guide](docs/processes.md):** what the common macOS background processes are,
   why they get busy, and whether to kill them.
+- **For IT:** [rollout checklist](docs/ROLLOUT.md), [managed settings and network
+  traffic](docs/ENTERPRISE.md), [self-hosting: your own bucket, build and
+  signature](docs/SELF-HOSTING.md), [signing](docs/SIGNING.md).
 - **[PLAN.md](PLAN.md):** why it was built, the design and what is next.
 
 ## Safety, in short
@@ -201,13 +208,15 @@ Diagnostics, Reset all settings…**.
 ## Development
 
 ```bash
-swift test                     # 229 tests, including a real CPU burner that must be flagged and killed
+swift test                     # 296 tests, including a real CPU burner that must be flagged and killed
 swift build                    # debug build
 bash scripts/build-app.sh      # test, build, bundle, install, launch
 bash scripts/release.sh        # zip and .dmg in dist/; signs and notarises
                                # when DEVELOPER_ID and NOTARY_PROFILE are set
 bash scripts/publish-release.sh NOTES.md  # release.sh, then tag, push and publish all, and the .dmg files to S3
                                # three files, and check the website's .dmg link serves it
+bash scripts/publish-s3.sh --bucket B --region R  # a release to an organisation's own bucket (docs/SELF-HOSTING.md)
+bash scripts/build-on-device.sh  # compile and install on this Mac, ad-hoc or SIGN_IDENTITY signed
 ```
 
 To render every tab, in light and dark, to PNG files without touching your data:

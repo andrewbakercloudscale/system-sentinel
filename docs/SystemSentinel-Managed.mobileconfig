@@ -28,6 +28,10 @@
             <key>PayloadUUID</key><string>0419348b-4fa1-4bd9-a191-a736fd2e5800</string>
             <key>PayloadDisplayName</key><string>System Sentinel policy</string>
             <key>DisableSelfUpdate</key><true/>
+            <!-- To let the app update itself from your own bucket instead of GitHub
+                 (docs/SELF-HOSTING.md), set DisableSelfUpdate to false and add:
+            <key>UpdateURL</key><string>https://your-bucket.s3.your-region.amazonaws.com/system-sentinel/</string>
+            -->
             <key>DisableExplain</key><true/>
             <key>DisablePublicDNSLookups</key><true/>
             <key>DisableAdminActions</key><true/>

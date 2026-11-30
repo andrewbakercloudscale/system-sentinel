@@ -1,5 +1,9 @@
 # Moving to Developer ID signing
 
+This page is about this project's own releases. To sign the app with **your organisation's**
+Developer ID or any other certificate, for your own fleet, see
+[`SELF-HOSTING.md`](SELF-HOSTING.md#3-your-own-signature): `TEAM_ID=… bash scripts/release.sh`.
+
 Today every copy of System Sentinel trusts one self-signed certificate ("Claude Burst Local
 Signing", SHA-1 `8D7FBBB7…`) that lives in one login keychain. Nobody can revoke it. If it
 leaks, someone could sign a fake build that installs as an update and keeps the app's privacy

@@ -32,6 +32,15 @@ similar). Settings are explained in `docs/ENTERPRISE.md`, signing in `docs/SIGNI
 
 ## 2. Package
 
+Choose where the app comes from (details in `docs/SELF-HOSTING.md`):
+
+- **This project's release** (below): the prebuilt .pkg from GitHub.
+- **Your own bucket:** mirror the release with `scripts/publish-s3.sh --from-github vVERSION`,
+  or publish a build you made and signed yourself. Take the .pkg from there, and set
+  `UpdateURL` if the app should update itself from the bucket.
+- **Compiled on each Mac:** `install.sh --build-from-source` from an MDM script. Needs the
+  Xcode Command Line Tools on every Mac.
+
 - [ ] Download `System-Sentinel-VERSION.pkg` and `SHA256SUMS-VERSION.txt` from
       https://github.com/andrewbakercloudscale/system-sentinel/releases. Check the hash:
       `shasum -a 256 System-Sentinel-VERSION.pkg`.
@@ -63,6 +72,10 @@ similar). Settings are explained in `docs/ENTERPRISE.md`, signing in `docs/SIGNI
 
 - [ ] Each release is published on GitHub with a .pkg and checksums. The owner tests it on a
       few Macs, then updates the package in MDM. Self-update stays off.
+- [ ] Or, with your own bucket: publish each release there (`scripts/publish-s3.sh`), check
+      it with `SystemSentinel --check-update-url URL`, and let the Macs update themselves
+      (`UpdateURL` set, `DisableSelfUpdate` false). Publish to a pilot folder first, and
+      point the pilot group's profile at it.
 
 ## Rollback
 
