@@ -69,7 +69,11 @@ chmod 755 "$WORK/scripts/preinstall" "$WORK/scripts/postinstall"
 
 SIGN_ARGS=()
 INSTALLER_ID=""
-if [[ -n "$SENTINEL_PUBLISHER_TEAM" ]]; then
+if [[ -n "${SENTINEL_OWN_SIGNER:-}" ]]; then
+    # The organisation's own: INSTALLER_IDENTITY, or its team's Developer ID Installer. Unsigned without.
+    INSTALLER_ID="${INSTALLER_IDENTITY:-}"
+    [[ -n "$INSTALLER_ID" ]] && SIGN_ARGS=(--sign "$INSTALLER_ID" --timestamp)
+elif [[ -n "$SENTINEL_PUBLISHER_TEAM" ]]; then
     INSTALLER_ID="$(security find-identity -v 2>/dev/null | sed -n "s/.*\"\(Developer ID Installer: .*($SENTINEL_PUBLISHER_TEAM)\)\"/\1/p" | head -1)"
     [[ -n "$INSTALLER_ID" ]] || { echo "!! no Developer ID Installer certificate for team $SENTINEL_PUBLISHER_TEAM, not packaging" >&2; exit 1; }
     SIGN_ARGS=(--sign "$INSTALLER_ID" --timestamp)
@@ -81,14 +85,16 @@ pkgbuild --root "$WORK/root" --component-plist "$WORK/components.plist" \
     --identifier consulting.cloudscale.systemsentinel.pkg --version "$VERSION" \
     ${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"} "$PKG" >/dev/null
 
-if [[ -n "$INSTALLER_ID" ]]; then
+if [[ -n "$INSTALLER_ID" && ( -z "${SENTINEL_OWN_SIGNER:-}" || -n "${NOTARY_PROFILE:-}" ) ]]; then
     echo "== notarise pkg"
     xcrun notarytool submit "$PKG" --keychain-profile "${NOTARY_PROFILE:-system-sentinel}" --wait
     xcrun stapler staple "$PKG"
     pkgutil --check-signature "$PKG" | sed -n '1,3p'
     spctl --assess --type install --verbose "$PKG"
+elif [[ -n "$INSTALLER_ID" ]]; then
+    echo "   package signed by $INSTALLER_ID, not notarised (no NOTARY_PROFILE)"
 else
-    echo "   unsigned package (no Developer ID yet)"
+    echo "   unsigned package (no Developer ID Installer certificate)"
 fi
 
 # What is inside, checked rather than assumed.

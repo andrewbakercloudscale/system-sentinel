@@ -18,6 +18,25 @@ SENTINEL_PUBLISHER_ID="8D7FBBB7FA351E97AEBEA46F65D73E69C1ADAB89"
 # certificate, notarises, and refuses to ship otherwise. Empty: the self-signed publisher.
 # install.sh has its own copy of this value, because it runs on its own from GitHub.
 SENTINEL_PUBLISHER_TEAM=""
+
+# An organisation building for its own fleet signs with its own certificate instead
+# (docs/SELF-HOSTING.md): SIGN_IDENTITY names any code signing identity in the keychain (its
+# name or SHA-1), or TEAM_ID picks that team's "Developer ID Application" certificate.
+# INSTALLER_IDENTITY (or TEAM_ID) signs the .pkg. Copies built this way accept updates only
+# from that same signer, so they never take this project's own builds, and the reverse.
+if [[ -z "${SIGN_IDENTITY:-}" && -n "${TEAM_ID:-}" ]]; then
+    SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n "s/.*\"\(Developer ID Application: .*($TEAM_ID)\)\"/\1/p" | head -1)"
+    [[ -n "$SIGN_IDENTITY" ]] || { echo "!! no Developer ID Application certificate for team $TEAM_ID in the keychain" >&2; exit 1; }
+fi
+if [[ -z "${INSTALLER_IDENTITY:-}" && -n "${TEAM_ID:-}" ]]; then
+    INSTALLER_IDENTITY="$(security find-identity -v 2>/dev/null | sed -n "s/.*\"\(Developer ID Installer: .*($TEAM_ID)\)\"/\1/p" | head -1)"
+fi
+if [[ -n "${SIGN_IDENTITY:-}" ]]; then
+    security find-identity -p codesigning 2>/dev/null | grep -qF "$SIGN_IDENTITY" \
+        || { echo "!! SIGN_IDENTITY '$SIGN_IDENTITY' is not a code signing identity in this keychain" >&2; exit 1; }
+    SENTINEL_OWN_SIGNER=1
+    SENTINEL_SIGN_ID="$SIGN_IDENTITY"
+fi
 if [[ -z "${SENTINEL_SIGN_ID:-}" ]] && security find-identity -p codesigning 2>/dev/null | grep -q " $SENTINEL_PUBLISHER_ID "; then
     SENTINEL_SIGN_ID="$SENTINEL_PUBLISHER_ID"
 fi

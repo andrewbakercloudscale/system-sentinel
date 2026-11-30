@@ -16,6 +16,11 @@
 # finds that team's certificate on its own (DEVELOPER_ID picks one) and must notarise.
 # Also builds the MDM installer, dist/System-Sentinel-VERSION.pkg (scripts/build-pkg.sh).
 #
+# An organisation's own certificate instead (docs/SELF-HOSTING.md):
+#
+#   TEAM_ID=ABCDE12345 NOTARY_PROFILE=acme bash scripts/release.sh      # its Developer ID
+#   SIGN_IDENTITY="Acme Internal Code Signing" bash scripts/release.sh   # any identity
+#
 # Without them the app is ad-hoc signed: users must clear the quarantine flag, `xattr -dr com.apple.quarantine`, on it (see the README).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -27,7 +32,11 @@ DMG="dist/System-Sentinel-$VERSION.dmg"
 source "$(dirname "$0")/sign-id.sh"
 # Who signs is decided by SENTINEL_PUBLISHER_TEAM in sign-id.sh, never by what happens to be
 # in the keychain: a different signer cuts every installed copy off its updates.
-if [[ -n "$SENTINEL_PUBLISHER_TEAM" ]]; then
+if [[ -n "${SENTINEL_OWN_SIGNER:-}" ]]; then
+    # The organisation's own signer: its fleet trusts only that, so no publisher checks here.
+    DEVELOPER_ID="$SIGN_IDENTITY"
+    echo "== own signer: $DEVELOPER_ID"
+elif [[ -n "$SENTINEL_PUBLISHER_TEAM" ]]; then
     : "${DEVELOPER_ID:=$(security find-identity -v -p codesigning | sed -n "s/.*\"\(Developer ID Application: .*($SENTINEL_PUBLISHER_TEAM)\)\"/\1/p" | head -1)}"
     [[ "$DEVELOPER_ID" == *"($SENTINEL_PUBLISHER_TEAM)" ]] || { echo "!! no Developer ID Application certificate for team $SENTINEL_PUBLISHER_TEAM in the keychain, not releasing" >&2; exit 1; }
     [[ -n "${NOTARY_PROFILE:-}" ]] || NOTARY_PROFILE=system-sentinel
@@ -61,17 +70,22 @@ cp Resources/LaunchAgent.plist "$APP/Contents/Library/LaunchAgents/consulting.cl
 
 if [[ -n "${DEVELOPER_ID:-}" ]]; then
     echo "== sign: $DEVELOPER_ID"
-    codesign --force --options runtime --timestamp --entitlements Resources/SystemSentinel.entitlements --sign "$DEVELOPER_ID" "$APP"
+    # A secure timestamp only from Apple-issued certificates; a company's own CA has no server for it.
+    TS=()
+    security find-identity -p codesigning 2>/dev/null | grep -F "$DEVELOPER_ID" | grep -q '"Developer ID Application' && TS=(--timestamp)
+    codesign --force --options runtime ${TS[@]+"${TS[@]}"} --entitlements Resources/SystemSentinel.entitlements --sign "$DEVELOPER_ID" "$APP"
     codesign --verify --strict --verbose=2 "$APP"
-    if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+    if [[ -n "${NOTARY_PROFILE:-}" && -n "${TS[*]:-}" ]]; then
         echo "== notarise"
         ditto -c -k --keepParent "$APP" "dist/notarise.zip"
         xcrun notarytool submit "dist/notarise.zip" --keychain-profile "$NOTARY_PROFILE" --wait
         rm -f "dist/notarise.zip"
         xcrun stapler staple "$APP"
         spctl --assess --type execute --verbose "$APP"
-    else
+    elif [[ -n "${TS[*]:-}" ]]; then
         echo "!! NOTARY_PROFILE not set: signed but not notarised, Gatekeeper will still warn"
+    else
+        echo "   not a Developer ID: not notarised (deploy through MDM, or trust the certificate on each Mac)"
     fi
 else
     # Only the publisher's certificate: installed copies refuse an update signed by anything else.
@@ -106,8 +120,8 @@ rm -f "$DMG"
 hdiutil create -quiet -volname "System Sentinel" -srcfolder "$STAGE" -fs HFS+ -format UDZO "$DMG"
 rm -rf "$STAGE"
 if [[ -n "${DEVELOPER_ID:-}" ]]; then
-    codesign --force --timestamp --sign "$DEVELOPER_ID" "$DMG"
-    if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+    codesign --force ${TS[@]+"${TS[@]}"} --sign "$DEVELOPER_ID" "$DMG"
+    if [[ -n "${NOTARY_PROFILE:-}" && -n "${TS[*]:-}" ]]; then
         echo "== notarise dmg"
         xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
         xcrun stapler staple "$DMG"
