@@ -262,7 +262,14 @@ be capturing.
 
 The 30 busiest processes, refreshed every 5 seconds.
 
-- **Filter** by name. **Sort** with the **Sort** menu, or click a column title: **Process**
+- **Why is it slow? (last 5 minutes)** sits above the list when no filter is typed. It
+  groups the busiest processes into families (all the `python3` running one script, every
+  Chrome helper) and shows each family's share. Each family has a red **Kill** menu; see
+  [Kill many at once](#kill-many-at-once).
+- **Filter** by name. Type 2 letters or more and a red **Kill…** menu appears beside the box
+  for every process that matches, by name, script or full command line, with how many match.
+  It can find more than the list shows, because the list filters on names only.
+  **Sort** with the **Sort** menu, or click a column title: **Process**
   (name, A to Z), **CPU** (now), the average (click again to switch between 15 minutes,
   1 hour and 6 hours), **memory** or **GPU**. Sorting by an average ranks every process,
   including ones idle right now.
@@ -650,7 +657,39 @@ These are in each row's **⋯ Actions** menu.
 | **Kill (asks for your password)** | Root processes, e.g. PerfPowerServices | macOS asks for your admin password, then sends SIGTERM. Daemons like this are restarted by launchd, usually without the problem. |
 | **sudo kill…** | Core macOS processes: WindowServer, kernel_task, launchd, loginwindow, Finder, Dock, coreaudiod and others | A warning of what will happen, then four choices: **Open sudo shell** (Terminal with `sudo kill -TERM <pid>` typed in), **Kill with password**, **Copy command**, or **Cancel**. pid 0, pid 1 and System Sentinel itself are always refused. |
 
-Things to know:
+### Kill many at once
+
+A runaway script that starts dozens of copies, or a loop that keeps launching Python, needs
+them all stopped together, and often the parent that keeps starting them. The red **Kill**
+menu on each **Why is it slow?** family, and **Kill…** beside the Processes filter, offer:
+
+| Choice | What goes |
+|---|---|
+| **Kill all N** | Every process in the family, or every match of the filter: `python` finds every Python script, `my_script.py` only that one. |
+| **Kill all N and their parents** | Those, plus the processes that started them: the shell script or Python process running the loop. Parents are stopped first, so they cannot start new children. |
+| **Stop service (label)** | Shown when a launchd background service starts them. Killing those only brings them straight back; this runs `launchctl bootout` so the service stays stopped until your next login. Remove its plist from `~/Library/LaunchAgents` to stop it for good. |
+
+- It always lists what will be killed (the first 8, then "and N more") and asks first.
+- Each process is asked to quit, then forced 5 seconds later, as with a single Kill. A
+  banner says how many stopped.
+- **Never killed:** core macOS processes, company security agents, System Sentinel itself,
+  and root processes (use the row's own Kill for those, with your password).
+- **Never taken as a parent:** launchd, a shell or terminal you are typing in (Terminal,
+  iTerm2, Ghostty, tmux, VS Code, Cursor and others), or an app with a window. A shell
+  running a script, or Python itself, can be.
+- Turned off with the rest of process control when the organisation sets
+  `DisableProcessControl`.
+
+The same from Terminal:
+
+```bash
+pgrep -lf python                         # list them
+pkill -f my_script.py                    # every process running that script
+kill PID $(ps -o ppid= -p PID)           # one process and its parent
+launchctl bootout gui/$(id -u)/LABEL     # a service that keeps restarting it
+```
+
+### Things to know
 
 - **Killing WindowServer logs you out** and closes every app. **kernel_task** is macOS
   cooling the Mac and can't be killed usefully. The [process guide](processes.md) gives a

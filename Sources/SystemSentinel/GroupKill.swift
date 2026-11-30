@@ -12,13 +12,18 @@ extension Model {
     static let hostNames: Set<String> = ["login", "tmux", "screen", "Terminal", "iTerm2", "ghostty", "Ghostty", "WezTerm", "wezterm-gui", "kitty",
                                          "Alacritty", "Warp", "stable", "Code", "Code Helper", "Cursor", "Cursor Helper", "Xcode"]
 
+    /// What a group kill may take: not protected or company software, and only the person's own
+    /// processes. A root one needs the admin password, and a dozen prompts at once is no help:
+    /// its own row's Kill asks for it.
+    static func groupKillable(_ s: ProcessSample) -> Bool { Safety.canKillManually(s) && s.uid == getuid() }
+
     /// Processes whose name, script or command line contains `text` (case ignored).
-    /// Protected and company processes are left out, as is this app.
+    /// Protected, company and root processes are left out, as is this app.
     func matching(_ text: String) -> [ProcessSample] {
         let t = text.trimmingCharacters(in: .whitespaces)
         guard t.count >= 2 else { return [] }
         return sentinel.latest.filter { s in
-            guard Safety.canKillManually(s) else { return false }
+            guard Self.groupKillable(s) else { return false }
             if s.displayName.localizedCaseInsensitiveContains(t) || s.path.localizedCaseInsensitiveContains(t) { return true }
             return Self.commandLine(s).localizedCaseInsensitiveContains(t)
         }
@@ -41,7 +46,7 @@ extension Model {
         let ids = Set(targets.map(\.pid))
         var out: [Int32: ProcessSample] = [:]
         for t in targets where t.ppid > 1 && !ids.contains(t.ppid) {
-            guard let p = sample(pid: t.ppid), Safety.canKillManually(p), !Self.hostNames.contains(p.name),
+            guard let p = sample(pid: t.ppid), Self.groupKillable(p), !Self.hostNames.contains(p.name),
                   NSRunningApplication(processIdentifier: p.pid)?.activationPolicy != .regular,
                   !Self.isInteractiveShell(p) else { continue }
             out[p.pid] = p
@@ -62,7 +67,7 @@ extension Model {
         let parents = withParents ? killableParents(of: targets) : []
         let all = targets + parents
         guard !all.isEmpty else {
-            return showToast(Toast(ok: false, title: "Nothing to kill", detail: "No process here can be killed: protected, company or already gone."))
+            return showToast(Toast(ok: false, title: "Nothing to kill", detail: "No process here can be killed: protected, company, root or already gone."))
         }
         var points = all.prefix(8).map { s -> String in
             let parent = parents.contains { $0.pid == s.pid } ? " (parent)" : ""
@@ -94,18 +99,19 @@ extension Model {
                     for await r in g { outcomes.append(r) }
                 }
             }
+            let results = outcomes
             await MainActor.run {
                 var ok = 0
-                for (s, o) in outcomes {
+                for (s, o) in results {
                     let done = o == .terminated || o == .forceKilled || o == .alreadyGone
                     if done { ok += 1 }
                     self.killing.remove(s.pid)
                     self.flagged.remove(s.pid)
                     self.sentinel.history.record(done ? .killed : .killFailed, s, detail: "\(o) (\(label))")
                 }
-                let failed = outcomes.count - ok
-                self.showToast(Toast(ok: failed == 0, title: "Killed \(ok) of \(outcomes.count): \(label)",
-                                     detail: failed == 0 ? nil : "\(failed) did not stop: protected, or they need the admin password."))
+                let failed = results.count - ok
+                self.showToast(Toast(ok: failed == 0, title: "Killed \(ok) of \(results.count): \(label)",
+                                     detail: failed == 0 ? nil : "\(failed) did not stop. Use Force kill on their rows."))
                 self.tick()
             }
         }
@@ -140,7 +146,7 @@ struct GroupKillMenu: View {
     var compact = true
 
     var body: some View {
-        let live = pids.compactMap(model.sample(pid:)).filter(Safety.canKillManually)
+        let live = pids.compactMap(model.sample(pid:)).filter(Model.groupKillable)
         if !live.isEmpty, !Safety.processControlOff {
             Menu {
                 Button("Kill \(live.count == 1 ? "it" : "all \(live.count)")") { model.confirmKillAll(live, label: label, withParents: false) }
