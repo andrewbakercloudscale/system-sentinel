@@ -185,6 +185,8 @@ public final class RecentLoad {
         /// The busiest members, by name.
         public let examples: [String]
         public let note: String?
+        /// Every pid seen in the family over the window; some may have exited since.
+        public var pids: [Int32] = []
     }
 
     public struct Report: Equatable, Sendable {
@@ -253,7 +255,7 @@ public final class RecentLoad {
         let families = cpu.map { k, c in
             Family(name: k, cpu: c / n, processes: pids[k]?.count ?? 0,
                    examples: (names[k] ?? [:]).sorted { $0.value > $1.value }.prefix(3).map(\.key),
-                   note: LoadFamily.note(k))
+                   note: LoadFamily.note(k), pids: (pids[k] ?? []).sorted())
         }
         .filter { $0.cpu >= 1 }
         .sorted { $0.cpu > $1.cpu }

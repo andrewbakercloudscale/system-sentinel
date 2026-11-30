@@ -168,7 +168,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     private var startTimes: [Int32: Date] = [:]
     /// Interpreter processes by what they run, read once per pid.
     private var jobKeys: [Int32: String] = [:]
-    private var launchLabels: [Int32: String?] = [:]
+    var launchLabels: [Int32: String?] = [:]
 
     /// The group a process belongs to on the Memory tab. A Python, node or ruby process is
     /// grouped by the script it runs: Xcode's Python running a background service is that

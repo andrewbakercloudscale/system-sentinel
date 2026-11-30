@@ -99,6 +99,16 @@ struct ProcessesView: View {
                 .padding(.horizontal, 8).padding(.vertical, 5)
                 .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.06)))
                 .frame(width: 170)
+                // Every process the filter matches, by name, script or command line.
+                if search.trimmingCharacters(in: .whitespaces).count >= 2 {
+                    let hits = model.matching(search)
+                    if hits.isEmpty {
+                        Text("none to kill").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        GroupKillMenu(model: model, pids: hits.map(\.pid), label: "Processes matching \u{201C}\(search)\u{201D}", compact: false)
+                        Text("\(hits.count) match").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 pauseButton
                 Spacer()
                 ExportMenu(model: model, only: [.processes], color: Tab.processes.color)

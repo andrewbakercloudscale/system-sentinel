@@ -34,7 +34,7 @@ struct WhySlowCard: View {
                 let peak = max(top.first?.cpu ?? 1, r.unseen ?? 0, 1)
                 ForEach(top) { f in
                     row(f.name, cpu: f.cpu, peak: peak, tint: tint,
-                        detail: detail(f), note: f.note)
+                        detail: detail(f), note: f.note, pids: f.pids)
                 }
                 if let u = r.unseen, u >= 10 {
                     row("Not in any row: kernel and short-lived processes", cpu: u, peak: peak, tint: tint,
@@ -239,11 +239,12 @@ struct WhySlowCard: View {
         return [n, who].filter { !$0.isEmpty }.joined(separator: ": ")
     }
 
-    private func row(_ name: String, cpu: Double, peak: Double, tint: Color, detail: String, note: String?) -> some View {
+    private func row(_ name: String, cpu: Double, peak: Double, tint: Color, detail: String, note: String?, pids: [Int32] = []) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
                 Text(name).font(.callout.weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 8)
+                if !pids.isEmpty { GroupKillMenu(model: model, pids: pids, label: name) }
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.primary.opacity(0.08))
