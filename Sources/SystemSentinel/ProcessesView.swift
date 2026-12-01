@@ -6,7 +6,10 @@ import SwiftUI
 struct ProcessesView: View {
     @ObservedObject var model: Model
     @AppStorage("processSort") private var sortRaw = Sort.now.rawValue
-    @State private var search = ""
+    @State private var search = Model.snapshotFilter
+    /// Ticked rows while filtering: what Kill selected takes.
+    @State private var selected: Set<Int32> = []
+    private var filtering: Bool { search.trimmingCharacters(in: .whitespaces).count >= 2 }
     /// The list as it stood when Pause was pressed. Sampling, alerts and history carry on;
     /// only what this list shows holds still, so a row does not move away mid-read.
     @State private var frozen: (rows: [ProcessSample], at: Date)?
@@ -49,8 +52,10 @@ struct ProcessesView: View {
         // Flagged runaways sit above the list whatever the sort or filter, so the header's
         // "runaway process" chip lands on them.
         let runaways = all.filter { model.flagged.contains($0.pid) }.sorted { $0.cpu > $1.cpu }
-        let rows = Array(sorted(all.filter { !model.flagged.contains($0.pid) && (search.isEmpty || $0.displayName.localizedCaseInsensitiveContains(search)) }, by: sort).prefix(30))
+        // While filtering, every match is listed (not just 30), so what Select all ticks is on screen.
+        let rows = Array(sorted(all.filter { !model.flagged.contains($0.pid) && (search.isEmpty || model.matches($0, search)) }, by: sort).prefix(filtering ? 300 : 30))
         let window = sort.window ?? 900
+        let pick: Binding<Set<Int32>>? = filtering && frozen == nil ? $selected : nil
         // A Section so the menu's scroll view can pin this bar: Filter, Pause, Sort and the
         // column headers stay in view however far the list is scrolled.
         Section {
@@ -78,7 +83,7 @@ struct ProcessesView: View {
             }
             VStack(spacing: 2) {
                 ForEach(Array(rows.enumerated()), id: \.element.pid) { i, s in
-                    ProcessRow(model: model, sample: s, zebra: i.isMultiple(of: 2), window: window, cols: cols)
+                    ProcessRow(model: model, sample: s, zebra: i.isMultiple(of: 2), window: window, cols: cols, selection: pick)
                 }
             }
             Text("CPU is a share of the whole Mac and all its \(Int(CPUScale.cores)) cores, so one core flat out shows as \(Fmt.cpu(100)). Averages count idle time, so they show what has been chewing the CPU, not how hot it runs when it does. GPU is each process's share of the graphics chip since the last reading, where 100% is all of it. Click a column title to sort by it.")
@@ -95,21 +100,46 @@ struct ProcessesView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("Filter", text: $search).textFieldStyle(.plain)
+                        .onExitCommand { search = "" }
+                        .onChange(of: search) { _, _ in selected = [] }
+                    if !search.isEmpty {
+                        Button { search = "" } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain).tip("Clear the filter (Esc)").accessibilityLabel("Clear the filter")
+                    }
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)
                 .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.06)))
                 .frame(width: 170)
-                // Every process the filter matches, by name, script or command line.
-                if search.trimmingCharacters(in: .whitespaces).count >= 2 {
+                // Every process the filter matches, by name, script or command line: tick them,
+                // Select all, then Kill selected.
+                if filtering && frozen == nil {
                     let hits = model.matching(search)
+                    let ids = Set(hits.map(\.pid))
+                    let picked = selected.intersection(ids)
                     if hits.isEmpty {
-                        Text("none to kill").font(.caption).foregroundStyle(.secondary)
+                        Text("none to kill").font(.callout).foregroundStyle(.secondary)
                     } else {
-                        GroupKillMenu(model: model, pids: hits.map(\.pid), label: "Processes matching \u{201C}\(search)\u{201D}", compact: false)
-                        Text("\(hits.count) match").font(.caption).foregroundStyle(.secondary)
+                        Button(picked.count == ids.count ? "Select none" : "Select all") {
+                            selected = picked.count == ids.count ? [] : ids
+                        }
+                        .buttonStyle(.bordered).controlSize(.small).fixedSize()
+                        .tip("\(hits.count) of these can be killed from here")
+                        if picked.isEmpty {
+                            Label("Kill selected", systemImage: "xmark.octagon.fill")
+                                .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(Capsule().fill(Theme.heat(100).opacity(0.35)))
+                                .fixedSize().tip("Tick the processes to kill, or Select all")
+                        } else {
+                            GroupKillMenu(model: model, pids: Array(picked), label: "\(picked.count) selected",
+                                          compact: false, title: "Kill \(picked.count) selected")
+                        }
                     }
                 }
-                pauseButton
+                // Ticking needs the live list: Pause gives way to Select all while filtering.
+                if frozen != nil || !filtering { pauseButton }
                 Spacer()
                 ExportMenu(model: model, only: [.processes], color: Tab.processes.color)
                 sortMenu(sort)
@@ -189,7 +219,7 @@ struct ProcessesView: View {
                 .background(Capsule().fill(on ? Tab.processes.color : Color.primary.opacity(0.06)))
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).fixedSize()
         .tip(on ? "Resume live updates" : "Hold the list still to read it. Sampling and alerts carry on.")
     }
 
@@ -294,6 +324,8 @@ private struct ProcessRow: View {
     /// The average column's window: 15 minutes, or what the list is sorted by.
     var window: TimeInterval = 900
     var cols = ProcessColumns()
+    /// Set while filtering: the row shows a tick box for Kill selected.
+    var selection: Binding<Set<Int32>>? = nil
     @State private var hover = false
     @State private var optimise = false
 
@@ -302,13 +334,26 @@ private struct ProcessRow: View {
         let flagged = model.flagged.contains(s.pid)
         let hot = model.hotFor(s)
         let onFire = flagged || hot != nil
+        let picked = selection?.wrappedValue.contains(s.pid) ?? false
         let avg15 = model.average(s, window)
         HStack(spacing: 8) {
+            if let selection {
+                if Model.groupKillable(s) {
+                    Toggle("", isOn: Binding(get: { selection.wrappedValue.contains(s.pid) },
+                                             set: { on in if on { selection.wrappedValue.insert(s.pid) } else { selection.wrappedValue.remove(s.pid) } }))
+                        .toggleStyle(.checkbox).labelsHidden()
+                        .accessibilityLabel("Select \(model.title(s)), pid \(s.pid)")
+                } else {
+                    Image(systemName: "lock.fill").foregroundStyle(.secondary).frame(width: 16)
+                        .tip("Not killed from here: protected, company software, or another user's (use its own Kill)")
+                }
+            }
             IconView(icon: IconCache.shared.icon(for: s), size: 26)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
-                    Text(s.displayName).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle).layoutPriority(2)
-                        .tip(s.displayName == s.name ? s.path : "\(s.displayName)\n\(s.path)")
+                    let title = model.title(s)
+                    Text(title).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.tail).layoutPriority(2)
+                        .tip(title == s.name ? s.path : "\(title)\n\(Model.args(s).joined(separator: " ").isEmpty ? s.path : Model.args(s).joined(separator: " "))")
                     WhatIsIt(model: model, name: s.name, path: s.path)
                     if flagged { Pill(text: "Flagged", symbol: "exclamationmark.triangle.fill", color: Theme.heat(100), compact: true).tip("Flagged: it stayed over your CPU limit") }
                     if let hot { Pill(text: "Hot for \(hot)", symbol: "flame.fill", color: Theme.heat(50), compact: true) }
@@ -328,6 +373,10 @@ private struct ProcessRow: View {
                     }
                 }
                 Text(subtitle(s)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                if model.script(s) != nil, let f = model.folder(s) {
+                    Label(f, systemImage: "folder").font(.caption2).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.head).tip("Started in \(f)")
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -351,13 +400,13 @@ private struct ProcessRow: View {
         .padding(.horizontal, 6).padding(.vertical, 5)
         .background(
             RoundedRectangle(cornerRadius: 8)
-                .fill(onFire ? Theme.heat(100).opacity(hover ? 0.20 : 0.14)
+                .fill(onFire || picked ? Theme.heat(100).opacity(hover ? 0.20 : 0.14)
                       : hover ? Tab.processes.color.opacity(0.08)
                       : zebra ? Color.primary.opacity(0.025) : .clear)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(Theme.heat(100).opacity(onFire ? 0.45 : 0), lineWidth: 1)
+                .strokeBorder(Theme.heat(100).opacity(onFire || picked ? 0.45 : 0), lineWidth: picked ? 1.5 : 1)
         )
         .onHover { hover = $0 }
         .contextMenu { menu(s) }
@@ -408,7 +457,8 @@ private struct ProcessRow: View {
     }
 
     private func subtitle(_ s: ProcessSample) -> String {
-        var parts = ["pid \(s.pid)"]
+        var parts = model.script(s) == nil ? [] : [s.displayName]
+        parts.append("pid \(s.pid)")
         if let up = model.uptime(s) { parts.append(up) }
         if let w = model.waitReason(s) { parts.append(w.label) }
         return parts.joined(separator: "  ·  ")

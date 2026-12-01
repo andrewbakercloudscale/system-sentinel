@@ -282,6 +282,8 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
 
     /// Set by `--snapshot`: render screens to PNG without writing any of the owner's data.
     static let snapshotDir: String? = argument("--snapshot")
+    /// The Processes filter a snapshot starts with, to picture the filtered list and Kill selected.
+    static let snapshotFilter: String = snapshotDir == nil ? "" : (argument("--snapshot-filter") ?? "")
     /// `--after <seconds>`: how long to sample before rendering. Longer fills the last-hour chart
     /// and sparklines; the README screenshots use several minutes.
     static let snapshotDelay: Double = argument("--after").flatMap(Double.init) ?? 22

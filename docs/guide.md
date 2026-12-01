@@ -266,9 +266,13 @@ The 30 busiest processes, refreshed every 5 seconds.
   groups the busiest processes into families (all the `python3` running one script, every
   Chrome helper) and shows each family's share. Each family has a red **Kill** menu; see
   [Kill many at once](#kill-many-at-once).
-- **Filter** by name. Type 2 letters or more and a red **Kill…** menu appears beside the box
-  for every process that matches, by name, script or full command line, with how many match.
-  It can find more than the list shows, because the list filters on names only.
+- **Filter.** Type 2 letters or more to list every process whose name, script, path or full
+  command line contains them (`python`, `sg_console`, a folder name). Each row then gets a tick
+  box: tick the ones to kill, or **Select all** and untick the ones to keep, then **Kill
+  selected**. Ticked rows turn red. **✕** or Esc clears the filter.
+- **Scripts are named.** A Python, Node, Ruby, Perl or shell process shows the script it runs
+  ("exitrisk serve", "linkedin_relay.mcp_server") with the interpreter beside its pid, and
+  the folder it was started in on a third line. Point at the name for the full command line.
   **Sort** with the **Sort** menu, or click a column title: **Process**
   (name, A to Z), **CPU** (now), the average (click again to switch between 15 minutes,
   1 hour and 6 hours), **memory** or **GPU**. Sorting by an average ranks every process,
@@ -661,11 +665,12 @@ These are in each row's **⋯ Actions** menu.
 
 A runaway script that starts dozens of copies, or a loop that keeps launching Python, needs
 them all stopped together, and often the parent that keeps starting them. The red **Kill**
-menu on each **Why is it slow?** family, and **Kill…** beside the Processes filter, offer:
+menu on each **Why is it slow?** family, and **Kill selected** after ticking rows in the
+Processes filter, offer:
 
 | Choice | What goes |
 |---|---|
-| **Kill all N** | Every process in the family, or every match of the filter: `python` finds every Python script, `my_script.py` only that one. |
+| **Kill all N** | Every process in the family, or every ticked row: filter on `python` for every Python script, on `my_script.py` for only that one. |
 | **Kill all N and their parents** | Those, plus the processes that started them: the shell script or Python process running the loop. Parents are stopped first, so they cannot start new children. |
 | **Stop service (label)** | Shown when a launchd background service starts them. Killing those only brings them straight back; this runs `launchctl bootout` so the service stays stopped until your next login. Remove its plist from `~/Library/LaunchAgents` to stop it for good. |
 
