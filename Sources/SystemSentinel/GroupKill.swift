@@ -73,6 +73,14 @@ extension Model {
         return f.hasPrefix(home) ? "~" + f.dropFirst(home.count) : f
     }
 
+    /// What started `s`, named by its script: "claude (pid 2304)", "bash: run.sh (pid 10)".
+    /// nil for launchd.
+    func parentName(_ s: ProcessSample) -> String? {
+        guard s.ppid > 1, let p = sample(pid: s.ppid) else { return nil }
+        let t = title(p)
+        return "\(t == p.displayName ? t : "\(p.displayName): \(t)") (pid \(p.pid))"
+    }
+
     /// Whether the filter text is in the process's name, script, path or command line.
     func matches(_ s: ProcessSample, _ text: String) -> Bool {
         let t = text.trimmingCharacters(in: .whitespaces)

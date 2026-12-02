@@ -1,6 +1,6 @@
 import Foundation
 
-/// Every process that was heavy (half a core or more, or 1 GB or more) with what it ran, where
+/// Every process that was heavy (a whole core at two readings in a row, or 1 GB or more) with what it ran, where
 /// from and who started it, read while it was still running. A runaway script that has
 /// already ended can then still be named: before, a pid at 4.4 GB that exited was just "Python".
 public final class HeavyLog {
@@ -30,8 +30,9 @@ public final class HeavyLog {
         }
     }
 
-    /// What it takes to be remembered: half a core, or 1 GB of memory.
-    public static let cpu = 50.0
+    /// What it takes to be remembered: a whole core at two readings in a row (one busy
+    /// moment is normal for anything), or 1 GB of memory at any.
+    public static let cpu = 100.0
     public static let memoryKB = 1 << 20
 
     public private(set) var records: [Record] = []
@@ -39,6 +40,8 @@ public final class HeavyLog {
     private let readOnly: Bool
     private let keep: TimeInterval
     private var dirty = false
+    /// Busy at the last reading, not yet kept: kept if still busy at the next.
+    private var pending: [Int32: String] = [:]
     private var lastSave = Date.distantPast
 
     public init(fileURL: URL?, keep: TimeInterval = 7 * 86_400, readOnly: Bool = false) {
@@ -49,7 +52,8 @@ public final class HeavyLog {
            let r = try? JSONDecoder().decode([Record].self, from: data) {
             // One still running at the last quit carries on if its pid runs the same program at
             // the first sample, and is ended there otherwise.
-            records = r
+            // Records under today's thresholds (kept by an earlier, lower one) are dropped.
+            records = r.filter { $0.peakCPU >= Self.cpu || $0.peakKB >= Self.memoryKB }
         }
     }
 
@@ -74,7 +78,7 @@ public final class HeavyLog {
                 records[i].lastSeen = now
                 if s.cpu > records[i].peakCPU { records[i].peakCPU = s.cpu }
                 if s.rssKB > records[i].peakKB { records[i].peakKB = s.rssKB }
-            } else if Self.isHeavy(s) {
+            } else if s.rssKB >= Self.memoryKB || (s.cpu >= Self.cpu && pending[s.pid] == s.path) {
                 let line = arguments(s.pid).joined(separator: " ")
                 var dir = folder(s.pid)
                 let home = NSHomeDirectory()
@@ -86,6 +90,7 @@ public final class HeavyLog {
                 dirty = true
             }
         }
+        pending = Dictionary(samples.filter { $0.cpu >= Self.cpu }.map { ($0.pid, $0.path) }, uniquingKeysWith: { a, _ in a })
         let cutoff = now.addingTimeInterval(-keep)
         if records.first.map({ $0.lastSeen < cutoff }) ?? false { records.removeAll { $0.lastSeen < cutoff }; dirty = true }
         if records.count > 500 { records.removeFirst(records.count - 500) }

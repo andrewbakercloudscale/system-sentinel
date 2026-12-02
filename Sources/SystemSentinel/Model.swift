@@ -429,10 +429,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
             totalCPU = sentinel.totalCPU
             recentLoad.record(sentinel.latest, ticks: CoreLoad.readTicks(), arguments: { arguments[$0] ?? ProcessDetail.arguments($0) }, at: Date())
             heavyLog.observe(sentinel.latest, at: Date(), arguments: { arguments[$0] ?? ProcessDetail.arguments($0) },
-                             folder: ProcessDetail.folder, parent: { s in
-                                 guard s.ppid > 1, let p = self.sample(pid: s.ppid) else { return "" }
-                                 return "\(self.title(p)) (pid \(p.pid))"
-                             })
+                             folder: ProcessDetail.folder, parent: { self.parentName($0) ?? "" })
             let live = Set(sentinel.latest.map(\.pid))
             flagged.formIntersection(live)
             slowed.formIntersection(live)

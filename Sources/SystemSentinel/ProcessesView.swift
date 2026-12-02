@@ -9,6 +9,21 @@ struct ProcessesView: View {
     @State private var search = Model.snapshotFilter
     /// Ticked rows while filtering: what Kill selected takes.
     @State private var selected: Set<Int32> = []
+    /// Script groups opened to show each copy.
+    @State private var expanded: Set<String> = []
+
+    /// The rows by what they run, in the list's order: one group per script or program.
+    private func groups(_ rows: [ProcessSample]) -> [(key: String, members: [ProcessSample])] {
+        var order: [String] = []
+        var by: [String: [ProcessSample]] = [:]
+        for s in rows {
+            let k = model.title(s)
+            if by[k] == nil { order.append(k) }
+            by[k, default: []].append(s)
+        }
+        return order.map { ($0, by[$0]!) }
+    }
+
     private var filtering: Bool { search.trimmingCharacters(in: .whitespaces).count >= 2 }
     /// The list as it stood when Pause was pressed. Sampling, alerts and history carry on;
     /// only what this list shows holds still, so a row does not move away mid-read.
@@ -82,8 +97,28 @@ struct ProcessesView: View {
                 .id("runaway")
             }
             VStack(spacing: 2) {
-                ForEach(Array(rows.enumerated()), id: \.element.pid) { i, s in
-                    ProcessRow(model: model, sample: s, zebra: i.isMultiple(of: 2), window: window, cols: cols, selection: pick)
+                if filtering {
+                    // Copies of one script collapse into one row that ticks or expands them all.
+                    ForEach(Array(groups(rows).enumerated()), id: \.element.key) { i, g in
+                        if g.members.count == 1 {
+                            ProcessRow(model: model, sample: g.members[0], zebra: i.isMultiple(of: 2), window: window, cols: cols, selection: pick)
+                        } else {
+                            ScriptGroupRow(model: model, title: g.key, members: g.members, selection: pick,
+                                           expanded: Binding(get: { expanded.contains(g.key) },
+                                                             set: { if $0 { expanded.insert(g.key) } else { expanded.remove(g.key) } }),
+                                           cols: cols)
+                            if expanded.contains(g.key) {
+                                ForEach(g.members, id: \.pid) { s in
+                                    ProcessRow(model: model, sample: s, zebra: false, window: window, cols: cols, selection: pick)
+                                        .padding(.leading, 22)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    ForEach(Array(rows.enumerated()), id: \.element.pid) { i, s in
+                        ProcessRow(model: model, sample: s, zebra: i.isMultiple(of: 2), window: window, cols: cols, selection: pick)
+                    }
                 }
             }
             Text("CPU is a share of the whole Mac and all its \(Int(CPUScale.cores)) cores, so one core flat out shows as \(Fmt.cpu(100)). Averages count idle time, so they show what has been chewing the CPU, not how hot it runs when it does. GPU is each process's share of the graphics chip since the last reading, where 100% is all of it. Click a column title to sort by it.")
@@ -374,8 +409,9 @@ private struct ProcessRow: View {
                 }
                 Text(subtitle(s)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 if model.script(s) != nil, let f = model.folder(s) {
-                    Label(f, systemImage: "folder").font(.caption2).foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.head).tip("Started in \(f)")
+                    let by = model.parentName(s)
+                    Label(by.map { "\(Self.short(f))  ·  by \($0)" } ?? Self.short(f), systemImage: "folder").font(.caption2).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle).tip("Started in \(f)" + (by.map { ", by \($0)" } ?? ""))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -454,6 +490,12 @@ private struct ProcessRow: View {
                 OptimisePopover(model: model, sample: s) { optimise = false }
             }
         }
+    }
+
+    /// The last two folders of a path, the part that tells projects apart: "github/sg-tightener".
+    static func short(_ folder: String) -> String {
+        let parts = folder.split(separator: "/")
+        return parts.count <= 2 ? folder : parts.suffix(2).joined(separator: "/")
     }
 
     private func subtitle(_ s: ProcessSample) -> String {
@@ -832,4 +874,77 @@ struct ForceKillButton: View {
     }
 
     static func confirm(_ model: Model, _ s: ProcessSample) { model.confirmForceKill(s) }
+}
+
+/// Several copies of one script while filtering: one row that ticks them all (or shows a
+/// dash when some are ticked) and opens to list each copy.
+private struct ScriptGroupRow: View {
+    @ObservedObject var model: Model
+    let title: String
+    let members: [ProcessSample]
+    let selection: Binding<Set<Int32>>?
+    @Binding var expanded: Bool
+    let cols: ProcessColumns
+
+    var body: some View {
+        let killable = Set(members.filter(Model.groupKillable).map(\.pid))
+        let ticked = selection.map { killable.intersection($0.wrappedValue).count } ?? 0
+        let cpu = members.reduce(0) { $0 + $1.cpu }
+        let kb = members.reduce(0) { $0 + $1.rssKB }
+        let folders = Set(members.compactMap(model.folder))
+        let parents = Set(members.compactMap(model.parentName))
+        HStack(spacing: 8) {
+            if let selection {
+                if killable.isEmpty {
+                    Image(systemName: "lock.fill").foregroundStyle(.secondary).frame(width: 16)
+                } else {
+                    Button {
+                        if ticked == killable.count { selection.wrappedValue.subtract(killable) } else { selection.wrappedValue.formUnion(killable) }
+                    } label: {
+                        Image(systemName: ticked == 0 ? "square" : ticked == killable.count ? "checkmark.square.fill" : "minus.square.fill")
+                            .font(.body).foregroundStyle(ticked == 0 ? Color.secondary : Theme.heat(100))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Select all \(members.count) copies of \(title)")
+                    .tip(ticked == killable.count ? "Untick all \(killable.count)" : "Tick all \(killable.count)")
+                }
+            }
+            Button { expanded.toggle() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                    IconView(icon: IconCache.shared.icon(for: members[0]), size: 26)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(title).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.tail)
+                            Text("× \(members.count)").font(.callout.weight(.semibold)).foregroundStyle(Tab.processes.color)
+                        }
+                        Text("\(members[0].displayName == title ? "" : "\(members[0].displayName)  ·  ")\(members.count) processes\(ticked > 0 ? "  ·  \(ticked) ticked" : "")")
+                            .font(.caption2).foregroundStyle(ticked > 0 ? Theme.heat(100) : .secondary).lineLimit(1)
+                        let place = [folders.count == 1 ? ProcessRow.short(folders.first!) : folders.isEmpty ? nil : "in \(folders.count) folders",
+                                     parents.count == 1 ? "started by \(parents.first!)" : parents.isEmpty ? nil : "by \(parents.count) parents"].compactMap { $0 }
+                        if !place.isEmpty {
+                            Label(place.joined(separator: "  ·  "), systemImage: "folder").font(.caption2).foregroundStyle(.secondary)
+                                .lineLimit(1).truncationMode(.middle)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .tip(expanded ? "Hide the copies" : "Show each copy")
+            // The same columns as a process row: trend, now, average, memory, GPU, actions.
+            Color.clear.frame(width: cols.trend, height: 1)
+            Text(Fmt.cpu(cpu)).font(.callout.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.heat(cpu))
+                .frame(width: cols.now, alignment: .trailing)
+            Color.clear.frame(width: cols.avg, height: 1)
+            Text(ReportDocument.bytes(UInt64(kb) * 1024)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                .frame(width: cols.mem, alignment: .trailing)
+            Color.clear.frame(width: cols.gpu + ProcessColumns.actions + 8, height: 1)
+        }
+        .padding(.horizontal, 6).padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 8).fill(ticked > 0 ? Theme.heat(100).opacity(0.14) : Tab.processes.color.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.heat(100).opacity(ticked > 0 ? 0.45 : 0), lineWidth: 1.5))
+    }
 }

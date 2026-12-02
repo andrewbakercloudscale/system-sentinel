@@ -12,7 +12,7 @@ struct HeavyCard: View {
         let all = model.heavyLog.recent
         Card(title: "Heavy processes", symbol: "flame", tint: Tab.events.color) {
             if all.isEmpty {
-                Text("Nothing has used half a core or 1 GB of memory yet. Anything that does is kept here for 7 days, with its command, folder and parent, even after it ends.")
+                Text("Nothing has kept a whole core busy or used 1 GB of memory yet. Anything that does is kept here for 7 days, with its command, folder and parent, even after it ends.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 ForEach(all.prefix(showAll ? 60 : 8)) { r in row(r) }
@@ -26,7 +26,7 @@ struct HeavyCard: View {
                         NSPasteboard.general.setString(all.map(Self.line).joined(separator: "\n"), forType: .string)
                     } label: { Label("Copy all", systemImage: "doc.on.doc") }
                 }
-                Text("Half a core or more, or 1 GB of memory or more, at any reading. Kept 7 days.")
+                Text("A whole core or more at two readings in a row, or 1 GB of memory or more. Kept 7 days.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -40,7 +40,7 @@ struct HeavyCard: View {
                     Text(Self.title(r)).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.tail)
                         .tip(r.command.isEmpty ? r.path : r.command)
                     if r.ended == nil {
-                        Pill(text: "running", symbol: "circle.fill", color: Theme.heat(0), compact: true)
+                        Text("running").font(.caption.weight(.semibold)).foregroundStyle(Theme.heat(0))
                     }
                 }
                 Text(Self.figures(r)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
