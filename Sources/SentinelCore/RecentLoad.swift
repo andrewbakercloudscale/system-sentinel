@@ -152,6 +152,8 @@ public final class RecentLoad {
             fetch(s)
             if s.ppid > 1, let p = byPid[s.ppid] { fetch(p) }
         }
+        // The heavy log names every heavy process, interpreter or not.
+        for s in samples where HeavyLog.isHeavy(s) { fetch(s) }
         return out
     }
     nonisolated(unsafe) private static var argCache: [Int32: (path: String, args: [String])] = [:]

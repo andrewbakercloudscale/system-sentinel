@@ -65,6 +65,8 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     /// Findings from the memory timeline, for the Memory tab.
     @Published var memoryInsights: [Insight] = []
     let memoryHistory: MemoryHistory
+    /// Heavy processes with what they ran and where from, kept after they end.
+    let heavyLog: HeavyLog
     /// "Quit it when it holds more than N GB in the background", per app on the Memory tab.
     let memoryRules = MemoryRuleStore(fileURL: Model.supportDir.appendingPathComponent("memory-rules.json"))
     private let memoryRuleWatch = MemoryRuleWatch()
@@ -319,6 +321,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         gpuUsage = DailyUsage(fileURL: Model.supportDir.appendingPathComponent("gpu-hourly.json"), maxStep: 45,
                               saveEvery: 900, readOnly: Model.snapshotDir != nil)
         memoryHistory = MemoryHistory(fileURL: Model.supportDir.appendingPathComponent("memory-7d.json"), readOnly: Model.snapshotDir != nil)
+        heavyLog = HeavyLog(fileURL: Model.supportDir.appendingPathComponent("heavy-7d.json"), readOnly: Model.snapshotDir != nil)
         healthLog = HealthLog(fileURL: Model.supportDir.appendingPathComponent("battery-health.json"), readOnly: Model.snapshotDir != nil)
         storage = StorageStore(supportDir: Model.supportDir, readOnly: Model.snapshotDir != nil)
         checkup = CheckupStore(readOnly: Model.snapshotDir != nil)
@@ -425,6 +428,11 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
             top = sentinel.top(30)
             totalCPU = sentinel.totalCPU
             recentLoad.record(sentinel.latest, ticks: CoreLoad.readTicks(), arguments: { arguments[$0] ?? ProcessDetail.arguments($0) }, at: Date())
+            heavyLog.observe(sentinel.latest, at: Date(), arguments: { arguments[$0] ?? ProcessDetail.arguments($0) },
+                             folder: ProcessDetail.folder, parent: { s in
+                                 guard s.ppid > 1, let p = self.sample(pid: s.ppid) else { return "" }
+                                 return "\(self.title(p)) (pid \(p.pid))"
+                             })
             let live = Set(sentinel.latest.map(\.pid))
             flagged.formIntersection(live)
             slowed.formIntersection(live)
@@ -1920,6 +1928,7 @@ extension Model {
         gpuUsage.save()
         powerHistory.save()
         memoryHistory.save()
+        heavyLog.save()
         storage.history.save()
     }
 
