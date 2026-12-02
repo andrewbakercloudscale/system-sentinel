@@ -400,15 +400,17 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         sampling = true
         Task.detached {
             let result = Result { try ProcessSampler.sample(foldingInto: getpid()) }
+            // Command lines here, not on the main thread: reading one can wait on ps.
+            let args = RecentLoad.prefetchArguments((try? result.get()) ?? [])
             await MainActor.run {
                 self.sampling = false
-                self.apply(result)
+                self.apply(result, arguments: args)
                 if self.tickAgain { self.tickAgain = false; self.tick() }
             }
         }
     }
 
-    private func apply(_ result: Result<[ProcessSample], Error>) {
+    private func apply(_ result: Result<[ProcessSample], Error>, arguments: [Int32: [String]]) {
         Activity.set("updating after a process sample")
         defer { Activity.set(nil) }
         SelfGuard.record()
@@ -417,7 +419,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
             attentionCache = nil
             top = sentinel.top(30)
             totalCPU = sentinel.totalCPU
-            recentLoad.record(sentinel.latest, ticks: CoreLoad.readTicks(), at: Date())
+            recentLoad.record(sentinel.latest, ticks: CoreLoad.readTicks(), arguments: { arguments[$0] ?? ProcessDetail.arguments($0) }, at: Date())
             let live = Set(sentinel.latest.map(\.pid))
             flagged.formIntersection(live)
             slowed.formIntersection(live)

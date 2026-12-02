@@ -131,6 +131,31 @@ public final class RecentLoad {
         return c.isEmpty ? nil : (c.count > 80 ? String(c.prefix(80)) + "…" : c)
     }
 
+    /// The command lines `record` needs, read ahead off the main thread: every busy runtime and
+    /// its parent (a multiprocessing worker is named after it). `commandLine` may run `ps` and
+    /// wait for it, and waiting on the main thread let the window lay itself out halfway
+    /// through an update, which left the Processes tab blank until it was reopened.
+    /// Each pid is read once while it runs the same program.
+    public static func prefetchArguments(_ samples: [ProcessSample],
+                                         read: (Int32) -> [String] = RecentLoad.commandLine) -> [Int32: [String]] {
+        let byPid = Dictionary(samples.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
+        var out: [Int32: [String]] = [:]
+        func fetch(_ s: ProcessSample) {
+            guard out[s.pid] == nil else { return }
+            if let c = argCache[s.pid], c.path == s.path { out[s.pid] = c.args; return }
+            let a = read(s.pid)
+            if argCache.count > 4000 { argCache = [:] }
+            argCache[s.pid] = (s.path, a)
+            out[s.pid] = a
+        }
+        for s in samples where s.cpu > 0 && AppIdentity.isInterpreter(s.path) {
+            fetch(s)
+            if s.ppid > 1, let p = byPid[s.ppid] { fetch(p) }
+        }
+        return out
+    }
+    nonisolated(unsafe) private static var argCache: [Int32: (path: String, args: [String])] = [:]
+
     /// A process's arguments. The kernel will not give another user's (root's) to an app, so
     /// for those ask ps, which may; split on spaces, which is good enough for a script path.
     public static func commandLine(_ pid: Int32) -> [String] {
