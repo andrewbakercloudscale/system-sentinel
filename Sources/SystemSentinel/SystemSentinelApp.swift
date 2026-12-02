@@ -531,6 +531,7 @@ struct SettingsDraft: Equatable {
     var alarmSwap: Bool, alarmSwapGB: Double
     var alarmPressure: Bool, alarmPressureMinutes: Double
     var alarmDisk: Bool, alarmDiskGB: Double
+    var alarmRunaway: Bool, alarmRunawayGB: Double
     var dnsWorkHost: String, hotspotAlerts: Bool
     var stopIdleScreenHelper: Bool
     var alertHangs: Bool
@@ -546,6 +547,7 @@ struct SettingsDraft: Equatable {
         alarmSwap = m.alarmSwap; alarmSwapGB = m.alarmSwapGB
         alarmPressure = m.alarmPressure; alarmPressureMinutes = m.alarmPressureMinutes
         alarmDisk = m.alarmDisk; alarmDiskGB = m.alarmDiskGB
+        alarmRunaway = m.alarmRunaway; alarmRunawayGB = m.alarmRunawayGB
         dnsWorkHost = m.dnsWorkHost; hotspotAlerts = m.hotspotAlerts
         stopIdleScreenHelper = m.stopIdleScreenHelper
         alertHangs = m.alertHangs
@@ -568,6 +570,7 @@ struct SettingsDraft: Equatable {
         m.alarmSwap = alarmSwap; m.alarmSwapGB = alarmSwapGB
         m.alarmPressure = alarmPressure; m.alarmPressureMinutes = alarmPressureMinutes
         m.alarmDisk = alarmDisk; m.alarmDiskGB = alarmDiskGB
+        m.alarmRunaway = alarmRunaway; m.alarmRunawayGB = alarmRunawayGB
         let hostChanged = m.dnsWorkHost != dnsWorkHost
         m.dnsWorkHost = dnsWorkHost.trimmingCharacters(in: .whitespaces); m.hotspotAlerts = hotspotAlerts
         if hostChanged { m.network.runDNSDoctor() }

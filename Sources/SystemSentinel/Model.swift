@@ -67,6 +67,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     let memoryHistory: MemoryHistory
     /// Heavy processes with what they ran and where from, kept after they end.
     let heavyLog: HeavyLog
+    var memoryRunaway = MemoryRunaway()
     /// "Quit it when it holds more than N GB in the background", per app on the Memory tab.
     let memoryRules = MemoryRuleStore(fileURL: Model.supportDir.appendingPathComponent("memory-rules.json"))
     private let memoryRuleWatch = MemoryRuleWatch()
@@ -263,6 +264,9 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     @AppStorage("alarmPressure") var alarmPressure = true
     @AppStorage("alarmPressureMinutes") var alarmPressureMinutes: Double = 5
     @AppStorage("alarmDisk") var alarmDisk = true
+    /// One process growing fast: this many GB within 3 minutes.
+    @AppStorage("alarmRunaway") var alarmRunaway = true
+    @AppStorage("alarmRunawayGB") var alarmRunawayGB: Double = 2
     @AppStorage("dnsWorkHost") var dnsWorkHost = ""
     @AppStorage("hotspotAlerts") var hotspotAlerts = true
     /// Stop ChatGPT's screen helper (SkyComputerUseService) after 15 minutes without ChatGPT in front.
@@ -430,6 +434,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
             recentLoad.record(sentinel.latest, ticks: CoreLoad.readTicks(), arguments: { arguments[$0] ?? ProcessDetail.arguments($0) }, at: Date())
             heavyLog.observe(sentinel.latest, at: Date(), arguments: { arguments[$0] ?? ProcessDetail.arguments($0) },
                              folder: ProcessDetail.folder, parent: { self.parentName($0) ?? "" })
+            checkMemoryRunaway(Date())
             let live = Set(sentinel.latest.map(\.pid))
             flagged.formIntersection(live)
             slowed.formIntersection(live)
@@ -1839,6 +1844,26 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         case .autoKilled(let s, let outcome):
             notify(s, title: "Auto-killed \(s.displayName)",
                    body: "It was using \(Fmt.cpu(s.cpu)) of the Mac. \(Self.describe(outcome)).", actions: false)
+        }
+    }
+
+    /// A notification, with Kill, for one process whose memory climbs fast.
+    private func checkMemoryRunaway(_ now: Date) {
+        guard Model.snapshotDir == nil else { return }
+        let alerts = memoryRunaway.check(sentinel.latest, at: now, growKB: Int(alarmRunawayGB * 1_048_576))
+        guard alarmRunaway else { return }
+        for a in alerts {
+            let s = a.sample
+            if case .ignore = policy(for: s) { continue }
+            let name = title(s)
+            let grew = ReportDocument.bytes(UInt64(a.grewKB) * 1024)
+            let place = [folder(s).map { "Started in \($0)" }, parentName(s).map { "by \($0)" }].compactMap { $0 }.joined(separator: " ")
+            let text = "\(name) grew \(grew) in \(Model.duration(a.seconds))"
+            alarmLog.insert((.swap, now, text), at: 0)
+            if alarmLog.count > 20 { alarmLog.removeLast() }
+            notify(s, title: text,
+                   body: "It now holds \(ReportDocument.bytes(UInt64(s.rssKB) * 1024)). Growing this fast, it will push the Mac into swap. \(place)",
+                   actions: true)
         }
     }
 

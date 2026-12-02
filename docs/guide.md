@@ -270,9 +270,14 @@ The 30 busiest processes, refreshed every 5 seconds.
   command line contains them (`python`, `sg_console`, a folder name). Each row then gets a tick
   box: tick the ones to kill, or **Select all** and untick the ones to keep, then **Kill
   selected**. Ticked rows turn red. **✕** or Esc clears the filter.
+- **Copies are grouped.** While filtering, several copies of one script (15
+  `linkedin_relay.mcp_server`, say) show as one row with **× 15**, their total CPU and
+  memory, folder and parent. Its tick box ticks them all (a dash means some are ticked);
+  click the row to list each copy.
 - **Scripts are named.** A Python, Node, Ruby, Perl or shell process shows the script it runs
   ("exitrisk serve", "linkedin_relay.mcp_server") with the interpreter beside its pid, and
-  the folder it was started in on a third line. Point at the name for the full command line.
+  the folder it was started in and what started it on a third line. Point at the name for the
+  full command line.
   **Sort** with the **Sort** menu, or click a column title: **Process**
   (name, A to Z), **CPU** (now), the average (click again to switch between 15 minutes,
   1 hour and 6 hours), **memory** or **GPU**. Sorting by an average ranks every process,
@@ -501,6 +506,13 @@ restarts it, or applies a fix known for it.
 **Your week** at the top: core-hours used, hours watched, time on battery, average power
 draw, the five heaviest apps and the busiest day.
 
+**Heavy processes** lists everything that kept a whole core busy (two readings in a row) or
+used 1 GB of memory or more in the last 7 days. Each shows the script it ran, its peak CPU and
+memory, how long it stayed heavy, the folder it was started in and what started it, read
+while it ran. It stays after the process ends, so a runaway script that has already exited
+can still be named. Right-click for **Copy command** or **Reveal folder in Finder**;
+**Copy all** copies the list.
+
 Everything System Sentinel did, or decided not to do:
 
 | Event | Meaning |
@@ -628,6 +640,11 @@ back under the line and at least an hour has passed. All on by default:
 | Swap used | over 8 GB |
 | Memory pressure | Under pressure or Critical for 5 minutes |
 | Disk space low | under 20 GB free |
+| Memory runaway | one process grows 2 GB within 3 minutes and holds 2 GB or more |
+
+**Memory runaway** names the script, its folder and what started it, and the notification
+has **Kill**. It catches a leak or a runaway script before it pushes the Mac into swap, and
+alerts once an hour per process. An app set to **Always ignore** is left out.
 
 Per-app CPU alerts are set at the top of Settings; heat, power and sleep alerts in the cards
 above the alarms.
