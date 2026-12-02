@@ -9,7 +9,10 @@ extension Model {
     /// Shells and the terminals and editors that host them: a parent that is one of these is
     /// the person's own window, not a runaway, so it is never taken along.
     static let shells: Set<String> = ["zsh", "-zsh", "bash", "-bash", "sh", "fish", "dash", "tcsh", "csh"]
-    static let hostNames: Set<String> = ["login", "tmux", "screen", "Terminal", "iTerm2", "ghostty", "Ghostty", "WezTerm", "wezterm-gui", "kitty",
+    /// Ghostty Dock's program is "Ghostty Dock" from 1.0.321 ("ghostty" before), and each of
+    /// its tabs runs under a "ghostty-dock-hold" that keeps the tab alive across app restarts.
+    static let hostNames: Set<String> = ["login", "tmux", "screen", "Terminal", "iTerm2", "ghostty", "Ghostty",
+                                         "Ghostty Dock", "ghostty-dock-hold", "WezTerm", "wezterm-gui", "kitty",
                                          "Alacritty", "Warp", "stable", "Code", "Code Helper", "Cursor", "Cursor Helper", "Xcode"]
 
     /// What a group kill may take: not protected or company software, and only the person's own
