@@ -299,7 +299,7 @@ public enum Updates {
         errPipe.fileHandleForReading.readabilityHandler = { errBuf.append($0.availableData) }
         do { try p.run() } catch { return (-1, Data(), error.localizedDescription) }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        p.waitOffMain()
         errPipe.fileHandleForReading.readabilityHandler = nil
         errBuf.append(errPipe.fileHandleForReading.readDataToEndOfFile())
         return (p.terminationStatus, data, errBuf.text)

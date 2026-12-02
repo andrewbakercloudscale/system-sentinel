@@ -56,7 +56,7 @@ public enum RootStaging {
         p.standardError = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return nil }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        p.waitOffMain()
         guard p.terminationStatus == 0 else { return nil }
         return parse(String(decoding: data, as: UTF8.self))
     }

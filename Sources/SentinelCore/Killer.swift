@@ -62,7 +62,7 @@ public enum Killer {
             task.arguments = ["-e", RootStaging.appleScript(command)]
             task.standardError = FileHandle.nullDevice
             do { try task.run() } catch { return .failed(error.localizedDescription) }
-            task.waitUntilExit()
+            task.waitOffMain()
             guard task.terminationStatus == 0 else { return .failed("admin prompt cancelled or refused") }
         } else if Darwin.kill(s.pid, SIGKILL) != 0 {
             return isAlive(s.pid) ? .failed(String(cString: strerror(errno))) : .forceKilled
@@ -140,7 +140,7 @@ public enum Killer {
         task.arguments = ["-e", RootStaging.appleScript(command)]
         task.standardError = FileHandle.nullDevice
         do { try task.run() } catch { return .failed(error.localizedDescription) }
-        task.waitUntilExit()
+        task.waitOffMain()
         guard task.terminationStatus == 0 else { return .failed("admin prompt cancelled or refused") }
         return waitForExit(s.pid, timeout: 5) ? .terminated : .failed("still running after SIGTERM as admin")
     }
@@ -157,7 +157,7 @@ public enum Killer {
         p.standardError = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return nil }
         let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        p.waitUntilExit()
+        p.waitOffMain()
         let stamp = out.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard p.terminationStatus == 0, stamp.range(of: "\\A[A-Za-z0-9: ]+\\z", options: .regularExpression) != nil else { return nil }
         return stamp

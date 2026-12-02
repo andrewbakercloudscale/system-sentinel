@@ -413,7 +413,7 @@ public enum Spotlight {
             return []
         }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        p.waitOffMain()
         if p.terminationStatus != 0 { Diagnostics.report("storage", "Spotlight search failed (mdfind exit \(p.terminationStatus))") }
         return data.split(separator: 0).compactMap { String(data: Data($0), encoding: .utf8) }
     }

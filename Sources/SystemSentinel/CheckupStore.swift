@@ -751,7 +751,7 @@ final class CheckupStore: ObservableObject {
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return -1 }
-        p.waitUntilExit()
+        p.waitOffMain()
         return p.terminationStatus
     }
 }
@@ -780,7 +780,7 @@ nonisolated func sh(_ path: String, _ args: [String], timeout: TimeInterval = 20
     }
     DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
-    p.waitUntilExit()
+    p.waitOffMain()
     timer.cancel()
     return String(data: data, encoding: .utf8) ?? ""
 }

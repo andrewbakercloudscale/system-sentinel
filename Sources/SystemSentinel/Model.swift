@@ -290,7 +290,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     /// `--expand <n>`: open only the first n insights in snapshots (default: all of them).
     static let snapshotExpand: Int = argument("--expand").flatMap(Int.init) ?? .max
 
-    private static func argument(_ name: String) -> String? {
+    static func argument(_ name: String) -> String? {
         let args = CommandLine.arguments
         guard let i = args.firstIndex(of: name), args.indices.contains(i + 1) else { return nil }
         return args[i + 1]
@@ -341,10 +341,15 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         setUpNotifications()
         tick()
         applyRefreshRates()
+        MainThreadWait.onViolation = { what in Diagnostics.report("main-thread", "Waited on \(what) on the main thread: the window froze meanwhile") }
         if let dir = Model.snapshotDir {
             TweakStore.shared.refresh()
             if let name = Model.argument("--dnsmap") { DNSMapStore.shared.input = name; DNSMapStore.shared.start() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + Model.snapshotDelay) { Snapshot.run(self, into: dir) }
+            if let seconds = Model.argument("--live").flatMap(Double.init) {
+                LiveTest.run(self, seconds: seconds, into: dir)
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Model.snapshotDelay) { Snapshot.run(self, into: dir) }
+            }
         } else {
             watchForCrashes()
             saveOnQuit()
@@ -799,7 +804,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
                 task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
                 task.arguments = ["-e", "do shell script \"/usr/bin/pmset -a lowpowermode 1\" with administrator privileges"]
                 task.standardError = FileHandle.nullDevice
-                let ok = (try? task.run()) != nil && { task.waitUntilExit(); return task.terminationStatus == 0 }()
+                let ok = (try? task.run()) != nil && { task.waitOffMain(); return task.terminationStatus == 0 }()
                 await MainActor.run {
                     comeBack(to: front)
                     self.showToast(Toast(ok: ok, title: ok ? "Low Power Mode is on" : "Low Power Mode was not changed",
@@ -1288,7 +1293,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
                 task.executableURL = URL(fileURLWithPath: "/bin/sh")
                 task.arguments = ["-c", cmd]
                 task.standardError = FileHandle.nullDevice
-                ok = (try? task.run()) != nil && { task.waitUntilExit(); return task.terminationStatus == 0 }()
+                ok = (try? task.run()) != nil && { task.waitOffMain(); return task.terminationStatus == 0 }()
             } else if let staged = RootStaging.run([BackgroundItems.rootRemoval(item, uid: getuid())]) {
                 // Root moved it into its own private folder; the Trash takes it from there, as you.
                 ok = !staged.anyFailed && RootStaging.trashAll(staged.folder).moved > 0
@@ -1321,7 +1326,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
             task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
             task.arguments = ["-e", "do shell script \"/usr/sbin/purge\" with administrator privileges"]
             task.standardError = FileHandle.nullDevice
-            let ok = (try? task.run()) != nil && { task.waitUntilExit(); return task.terminationStatus == 0 }()
+            let ok = (try? task.run()) != nil && { task.waitOffMain(); return task.terminationStatus == 0 }()
             let after = MemoryStatus.read()
             await MainActor.run {
                 comeBack(to: front)

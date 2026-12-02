@@ -379,7 +379,7 @@ final class StorageStore: ObservableObject {
         p.standardError = FileHandle.nullDevice
         p.standardOutput = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return false }
-        p.waitUntilExit()
+        p.waitOffMain()
         return p.terminationStatus == 0
     }
 
@@ -394,7 +394,7 @@ final class StorageStore: ObservableObject {
         p.standardError = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return "" }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        p.waitOffMain()
         return String(data: data, encoding: .utf8) ?? ""
     }
 }

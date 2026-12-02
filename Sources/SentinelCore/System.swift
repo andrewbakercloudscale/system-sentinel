@@ -283,7 +283,7 @@ public enum IOSampler {
         }
         DispatchQueue.global().asyncAfter(deadline: .now() + 8, execute: stop)
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        task.waitUntilExit()
+        task.waitOffMain()
         stop.cancel()
         return parseNettop(String(decoding: data, as: UTF8.self))
     }
@@ -462,7 +462,7 @@ public enum SleepLog {
         task.standardError = FileHandle.nullDevice
         do { try task.run() } catch { return "" }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        task.waitUntilExit()
+        task.waitOffMain()
         return String(decoding: data, as: UTF8.self)
     }
 

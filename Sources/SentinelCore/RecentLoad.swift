@@ -168,7 +168,7 @@ public final class RecentLoad {
         p.standardError = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return [] }
         let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        p.waitOffMain()
         return String(decoding: data, as: UTF8.self).split(whereSeparator: \.isWhitespace).map(String.init)
     }
 

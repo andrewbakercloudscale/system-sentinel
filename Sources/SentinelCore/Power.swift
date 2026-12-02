@@ -142,25 +142,40 @@ public enum PowerReader {
     }
 
     private nonisolated(unsafe) static var healthCache: (at: Date, value: (condition: String?, maxPercent: Int?)?)?
+    private nonisolated(unsafe) static var healthReading = false
+    private static let healthLock = NSLock()
 
     /// The condition and maximum capacity exactly as System Settings shows them, from
-    /// system_profiler. They change slowly, so read at most every 10 minutes.
+    /// system_profiler. They change slowly, so read at most every 10 minutes, and in the
+    /// background: system_profiler takes about a second, and `read()` runs on the main thread.
+    /// Until the first reading arrives this gives nil and the registry's own figures stand.
     static func appleHealth() -> (condition: String?, maxPercent: Int?)? {
-        if let c = healthCache, Date().timeIntervalSince(c.at) < 600 { return c.value }
+        let (cached, start) = healthLock.withLock { () -> ((condition: String?, maxPercent: Int?)??, Bool) in
+            let fresh = healthCache.map { Date().timeIntervalSince($0.at) < 600 } ?? false
+            let start = !fresh && !healthReading
+            if start { healthReading = true }
+            return (healthCache?.value, start)
+        }
+        if start {
+            DispatchQueue.global(qos: .utility).async {
+                let value = readAppleHealth()
+                healthLock.withLock { healthCache = (Date(), value); healthReading = false }
+            }
+        }
+        return cached ?? nil
+    }
+
+    private static func readAppleHealth() -> (condition: String?, maxPercent: Int?)? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
         p.arguments = ["SPPowerDataType", "-json"]
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
-        var value: (condition: String?, maxPercent: Int?)?
-        if (try? p.run()) != nil {
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            p.waitUntilExit()
-            value = parseAppleHealth(data)
-        }
-        healthCache = (Date(), value)
-        return value
+        guard (try? p.run()) != nil else { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitOffMain()
+        return parseAppleHealth(data)
     }
 
     /// Parses `system_profiler SPPowerDataType -json`. "Good" is what Settings calls Normal.
@@ -374,7 +389,7 @@ public enum EnergySampler {
         task.standardError = FileHandle.nullDevice
         do { try task.run() } catch { return [:] }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        task.waitUntilExit()
+        task.waitOffMain()
         return parse(String(decoding: data, as: UTF8.self))
     }
 

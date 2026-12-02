@@ -80,7 +80,7 @@ enum Watchdog {
             open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
             open.arguments = ["-g", app.path, "--args", "--background"]
             try? open.run()
-            open.waitUntilExit()
+            open.waitOffMain()
             exit(0)
         }
         source.setEventHandler { ended() }

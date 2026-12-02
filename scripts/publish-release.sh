@@ -32,6 +32,17 @@ LATEST="dist/System-Sentinel.dmg"
 PKG="dist/System-Sentinel-$VERSION.pkg"
 for f in "$ZIP" "$DMG" "$LATEST" "$PKG"; do [[ -s "$f" ]] || { echo "missing $f" >&2; exit 1; }; done
 
+# The real window, live, for a minute: unit tests and snapshots draw each screen once and
+# cannot see a screen that breaks while samples arrive (the blank Processes tab of 1.0.3).
+# Fails on any wait for a command on the main thread. Reads data, writes none.
+LIVE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/sentinel-live.XXXXXX")
+echo "== live test: 60 s with the window open"
+if ! "build/System Sentinel.app/Contents/MacOS/SystemSentinel" --snapshot "$LIVE_DIR" --live 60 2>/dev/null; then
+  cat "$LIVE_DIR/live.txt" >&2 2>/dev/null || echo "the live test did not finish" >&2
+  exit 1
+fi
+cat "$LIVE_DIR/live.txt"
+
 git tag "$TAG"
 git push -q origin main "$TAG"
 # Checksums, so a download can be checked against what was published.

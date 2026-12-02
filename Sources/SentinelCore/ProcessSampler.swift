@@ -79,7 +79,7 @@ public enum ProcessSampler {
         task.standardError = FileHandle.nullDevice
         try task.run()
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        task.waitUntilExit()
+        task.waitOffMain()
         guard task.terminationStatus == 0 else {
             throw SamplerError.psFailed(task.terminationStatus)
         }
