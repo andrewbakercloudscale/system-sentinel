@@ -192,6 +192,7 @@ public enum ProcessGuide {
             "coreaudiod": Note(headline: "Sound", detail: "Mixes all audio. High CPU usually means an audio app or plug-in is busy.", verdict: .avoid),
             "suggestd": Note(headline: "Siri Suggestions", detail: "Scans mail and messages for contacts and events to suggest. Settles on its own.", verdict: .wait),
             "tccd": Note(headline: "Privacy permissions", detail: "Answers apps asking for camera, screen, files and automation access. A busy tccd means some app is asking very often.", verdict: .wait),
+            "log": Note(headline: "Reading the system log", detail: "Apple's log tool (/usr/bin/log), run by a script, an IT tool or a support command to read or follow the system log (log show, log stream). Filtering every log message costs CPU while it runs. Safe to stop: it only reads; whatever started it may run it again.", verdict: .safe),
             "logd": Note(headline: "System logging", detail: "Busy when some process logs heavily. Find the noisy process rather than logd.", verdict: .avoid),
             "lsd": Note(headline: "Launch Services", detail: "Keeps the list of which app opens which file type and link. It works after you install, update or move apps, and when an app asks it to open files often. Settles on its own; killing it just restarts it.", verdict: .wait),
             "cfprefsd": Note(headline: "Preferences", detail: "Reads and writes app settings. A busy cfprefsd means an app is writing settings in a loop.", verdict: .avoid),

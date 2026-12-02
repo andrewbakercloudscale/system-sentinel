@@ -60,6 +60,7 @@ They run hardest when the Mac is idle and on power, and settle within hours or a
 | `WindowServer` | **Draws everything on your screens.** Rises with screen capture (screenshot tools, screen sharing, AI agents that take screenshots), scaled resolutions on external displays, high refresh rates, transparency and animated content. **Killing it logs you out at once.** See [WindowServer and screen capture](guide.md#example-windowserver-and-screen-capture). | ✋ Do not kill |
 | `kernel_task` | **Your Mac cooling itself.** macOS reserves CPU time here to slow everything else down when it's too hot. It's a symptom, not a cause: find what else is busy, check airflow, unplug a warm charger. | ✋ Do not kill |
 | `coreaudiod` | **Sound.** Mixes all audio. High CPU usually means an audio app or plug-in is busy. | ✋ Do not kill |
+| `log` | **Reading the system log.** Apple's `log` tool (`log show`, `log stream`), run by a script, an IT tool (Nudge, for one) or a support command. Filtering every log message costs CPU while it runs. It only reads, so stopping it is safe; whatever started it may run it again. | ✅ Safe to stop |
 | `logd` | **System logging.** Busy when some process logs heavily; find that process instead. | ✋ Do not kill |
 | `cfprefsd` | **Preferences.** Busy means an app is writing its settings in a loop. | ✋ Do not kill |
 | `PerfPowerServices` | **Energy logging** for battery and energy use. Sometimes gets stuck at high CPU for hours; killing it as admin is safe, launchd restarts it. | ✅ Safe to stop |
