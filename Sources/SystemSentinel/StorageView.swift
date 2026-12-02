@@ -100,11 +100,14 @@ struct RowButton: View {
             Label(title, systemImage: symbol)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(filled ? .white : color)
+                .lineLimit(1)
                 .padding(.horizontal, 8).padding(.vertical, 3)
                 .background(Capsule().fill(filled ? AnyShapeStyle(color.gradient) : AnyShapeStyle(color.opacity(0.13))))
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        // Never squeezed into two lines ("Sho / w"): the row's name gives way instead.
+        .fixedSize()
     }
 }
 
@@ -465,7 +468,7 @@ private struct WhatGrew: View {
                     let abs = store.home.appendingPathComponent(sub).path
                     HStack(spacing: 8) {
                         FileIcon(path: abs, size: 16)
-                        Text(k.name).font(.caption).lineLimit(1).truncationMode(.middle).frame(width: 186, alignment: .leading)
+                        Text(k.name).font(.caption).lineLimit(1).truncationMode(.middle).frame(maxWidth: 186, alignment: .leading)
                         StorageBar(share: Double(k.delta.magnitude) / biggest, color: k.delta > 0 ? amber : Tab.battery.color)
                         Text(signed(k.delta)).font(.caption.weight(.semibold)).monospacedDigit()
                             .foregroundStyle(k.delta > 0 ? amber : Tab.battery.color).frame(width: 70, alignment: .trailing)
@@ -567,10 +570,20 @@ private struct QuickCleanups: View {
 
 private struct DownloadsCard: View {
     @ObservedObject var store: StorageStore
-    @AppStorage("downloadsFilter") private var filter = "Over 3 months"
+    // A new key: the old one remembered "Over 3 months", which often lists nothing.
+    @AppStorage("downloadsFilterV2") private var filter = "All"
     @State private var picked: Set<String> = []
     @State private var showAll = false
     static let filters = ["All", "Over 3 months", "Installers and archives", "Over 100 MB"]
+
+    static func none(_ filter: String) -> String {
+        switch filter {
+        case "Over 3 months": return "Nothing was downloaded more than 3 months ago. All lists everything."
+        case "Installers and archives": return "No installers (.dmg, .pkg) or archives (.zip) here. All lists everything."
+        case "Over 100 MB": return "Nothing here is over 100 MB. All lists everything."
+        default: return "Downloads is empty."
+        }
+    }
 
     var body: some View {
         let now = Date()
@@ -589,7 +602,27 @@ private struct DownloadsCard: View {
              trailing: AnyView(RowButton(title: "Open", symbol: "folder") { store.reveal(store.home.appendingPathComponent("Downloads").path) })) {
             ChipPicker(options: Self.filters, selection: $filter, color: storageTint)
             if items.isEmpty {
-                Text(store.foundAt == nil ? "Measuring…" : "Nothing here matches.").font(.caption).foregroundStyle(.secondary)
+                Text(store.foundAt == nil ? "Measuring…" : Self.none(filter)).font(.caption).foregroundStyle(.secondary)
+            } else {
+                // Select and Move to Trash above the list, where they are seen without scrolling.
+            HStack(spacing: 8) {
+                Button(chosen.count == items.count && !items.isEmpty ? "Select none" : "Select all \(items.count)") {
+                    if chosen.count == items.count { picked.subtract(items.map(\.path)) } else { picked.formUnion(items.map(\.path)) }
+                }
+                .disabled(items.isEmpty)
+                Spacer()
+                RowButton(title: chosen.isEmpty ? "Move to Trash" : "Move \(chosen.count) (\(gb(chosenBytes))) to Trash", symbol: "trash",
+                          color: Theme.heat(100), filled: !chosen.isEmpty, busy: store.working.contains("downloads") ? "Clearing…" : nil) {
+                    guard !chosen.isEmpty else { return }
+                    StorageStore.confirm("Move \(chosen.count) item\(chosen.count == 1 ? "" : "s") to the Trash?",
+                                            "\(gb(chosenBytes)). You can put them back from the Trash until it is emptied.", button: "Move to Trash") {
+                        store.moveToTrash(chosen, key: "downloads")
+                        picked.subtract(chosen.map(\.path))
+                    }
+                }
+                .disabled(chosen.isEmpty)
+                .opacity(chosen.isEmpty ? 0.6 : 1)
+            }
             }
             ForEach(showAll ? items : Array(items.prefix(12))) { i in
                 HStack(spacing: 8) {
@@ -610,24 +643,6 @@ private struct DownloadsCard: View {
                 Button(showAll ? "Show fewer" : "Show all \(items.count)") { showAll.toggle() }
                     .tip(showAll ? "Show only the biggest" : "Show every item found")
                     .buttonStyle(.link).font(.caption)
-            }
-            HStack(spacing: 8) {
-                Button(chosen.count == items.count && !items.isEmpty ? "Select none" : "Select all \(items.count)") {
-                    if chosen.count == items.count { picked.subtract(items.map(\.path)) } else { picked.formUnion(items.map(\.path)) }
-                }
-                .disabled(items.isEmpty)
-                Spacer()
-                RowButton(title: chosen.isEmpty ? "Move to Trash" : "Move \(chosen.count) (\(gb(chosenBytes))) to Trash", symbol: "trash",
-                          color: Theme.heat(100), filled: !chosen.isEmpty, busy: store.working.contains("downloads") ? "Clearing…" : nil) {
-                    guard !chosen.isEmpty else { return }
-                    StorageStore.confirm("Move \(chosen.count) item\(chosen.count == 1 ? "" : "s") to the Trash?",
-                                            "\(gb(chosenBytes)). You can put them back from the Trash until it is emptied.", button: "Move to Trash") {
-                        store.moveToTrash(chosen, key: "downloads")
-                        picked.subtract(chosen.map(\.path))
-                    }
-                }
-                .disabled(chosen.isEmpty)
-                .opacity(chosen.isEmpty ? 0.6 : 1)
             }
         }
     }

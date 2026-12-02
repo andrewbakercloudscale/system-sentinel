@@ -34,7 +34,7 @@ struct WhySlowCard: View {
                 let peak = max(top.first?.cpu ?? 1, r.unseen ?? 0, 1)
                 ForEach(top) { f in
                     row(f.name, cpu: f.cpu, peak: peak, tint: tint,
-                        detail: detail(f), note: f.note, pids: f.pids)
+                        detail: detail(f), note: explainer(f), pids: f.pids)
                 }
                 if let u = r.unseen, u >= 10 {
                     row("Not in any row: kernel and short-lived processes", cpu: u, peak: peak, tint: tint,
@@ -233,8 +233,16 @@ struct WhySlowCard: View {
         }
     }
 
+    /// What the row is, in a line: the family's own note, else the process guide's entry.
+    private func explainer(_ f: RecentLoad.Family) -> String? {
+        if let n = f.note { return n }
+        guard let g = ProcessGuide.note(for: f.examples.first ?? f.name) ?? ProcessGuide.note(for: f.name) else { return nil }
+        return "\(g.headline): \(g.detail)"
+    }
+
     private func detail(_ f: RecentLoad.Family) -> String {
-        let who = f.examples.joined(separator: ", ")
+        // The name again ("log" under "log") says nothing: leave it out.
+        let who = f.examples == [f.name] ? "" : f.examples.joined(separator: ", ")
         let n = f.processes > 1 ? "\(f.processes) processes" : ""
         return [n, who].filter { !$0.isEmpty }.joined(separator: ": ")
     }
@@ -256,6 +264,10 @@ struct WhySlowCard: View {
             }
             if !detail.isEmpty {
                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+            }
+            if let note {
+                Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .tip(note ?? name)

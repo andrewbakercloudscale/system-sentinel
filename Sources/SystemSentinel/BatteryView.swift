@@ -119,7 +119,8 @@ private struct BatteryHero: View {
 
 struct PowerChart: View {
     @ObservedObject var model: Model
-    @AppStorage("powerRange") private var range = "6 hours"
+    // A new key so everyone starts on 8 hours: a working day at a glance.
+    @AppStorage("powerRangeV2") private var range = "8 hours"
 
     struct Bar: Identifiable {
         let start: Date
@@ -131,7 +132,7 @@ struct PowerChart: View {
         var source: String { onBattery ? "On battery" : draining ? "Plugged in, using battery" : "Plugged in" }
     }
 
-    static let ranges: [(String, TimeInterval, Int)] = [("1 hour", 3600, 60), ("6 hours", 6 * 3600, 600),
+    static let ranges: [(String, TimeInterval, Int)] = [("1 hour", 3600, 60), ("8 hours", 8 * 3600, 600),
                                                        ("24 hours", 86_400, 1800), ("7 days", 7 * 86_400, 4 * 3600),
                                                        ("14 days", 14 * 86_400, 8 * 3600), ("28 days", 28 * 86_400, 86_400)]
 
@@ -155,9 +156,13 @@ struct PowerChart: View {
                 Text("Collecting: the chart fills in as System Sentinel runs. Readings are kept for \(model.retentionDays) days.")
                     .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 60)
             } else {
+                // Each bar spans its whole bucket less a gap; a bar one time unit wide was a
+                // hairline when the bucket was longer than the unit.
                 Chart(bars) { b in
-                    BarMark(x: .value("Time", b.start, unit: bucket >= 3600 ? .hour : .minute),
-                            y: .value("Watts", b.watts), width: .ratio(0.85))
+                    let gap = Double(bucket) * 0.08
+                    RectangleMark(xStart: .value("Start", b.start.addingTimeInterval(gap)),
+                                  xEnd: .value("End", b.start.addingTimeInterval(Double(bucket) - gap)),
+                                  yStart: .value("Watts", 0), yEnd: .value("Watts", b.watts))
                         .foregroundStyle(by: .value("Source", b.source))
                         .cornerRadius(2)
                 }

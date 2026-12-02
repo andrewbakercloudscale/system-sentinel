@@ -206,10 +206,16 @@ private struct MemoryTimeline: View {
                         RectangleMark(xStart: .value("Start", picked), xEnd: .value("End", picked.addingTimeInterval(Double(bucket))))
                             .foregroundStyle(Color.primary.opacity(0.1))
                     }
+                    // Each bar spans its whole bucket, less a small gap: a bar one time unit wide
+                    // was a hairline when the bucket was 5 minutes or more.
                     ForEach(buckets) { b in
-                        BarMark(x: .value("Time", b.start, unit: unit), y: .value("MB/s", b.swapOut), width: .ratio(0.8))
+                        let gap = Double(bucket) * 0.12
+                        let x0 = b.start.addingTimeInterval(gap), x1 = b.start.addingTimeInterval(Double(bucket) - gap)
+                        RectangleMark(xStart: .value("Start", x0), xEnd: .value("End", x1),
+                                      yStart: .value("MB/s", 0), yEnd: .value("MB/s", b.swapOut))
                             .foregroundStyle(by: .value("Direction", "Written to swap"))
-                        BarMark(x: .value("Time", b.start, unit: unit), y: .value("MB/s", -b.swapIn), width: .ratio(0.8))
+                        RectangleMark(xStart: .value("Start", x0), xEnd: .value("End", x1),
+                                      yStart: .value("MB/s", 0), yEnd: .value("MB/s", -b.swapIn))
                             .foregroundStyle(by: .value("Direction", "Read back from swap"))
                     }
                 }
@@ -228,7 +234,7 @@ private struct MemoryTimeline: View {
                             }
                     }
                 }
-                .chartForegroundStyleScale(["Written to swap": Color(hex: "#d97706"), "Read back from swap": Theme.heat(100)])
+                .chartForegroundStyleScale(["Written to swap": Color(hex: "#7c3aed"), "Read back from swap": Color(hex: "#dc2626")])
                 .chartXScale(domain: now.addingTimeInterval(-span)...now)
                 .chartYAxis {
                     AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { v in
