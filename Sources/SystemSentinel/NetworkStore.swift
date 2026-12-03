@@ -48,6 +48,13 @@ final class NetworkStore: ObservableObject {
     var traffic: [Int32: AppTraffic] = [:]
     private var rates: [Int32: (down: Double, up: Double)] = [:]
     private var lastTraffic: (at: Date, by: [Int32: AppTraffic])?
+
+    /// Bytes in and out per pid from the last nettop reading, when under 20 s old: the
+    /// Energy tab's disk and network counters use it instead of running nettop a second time.
+    var recentTotals: [Int32: (UInt64, UInt64)]? {
+        guard let l = lastTraffic, Date().timeIntervalSince(l.at) < 20 else { return nil }
+        return l.by.mapValues { ($0.bytesIn, $0.bytesOut) }
+    }
     /// Bytes on each process's open local connections at the last reading.
     private var lastLocal: [Int32: [String: (bytesIn: UInt64, bytesOut: UInt64)]] = [:]
     private var closeWait: [String: Int] = [:]
@@ -101,7 +108,8 @@ final class NetworkStore: ObservableObject {
                 self.throughput.record(rx: rx, tx: tx, at: now)
                 self.watchHotspot(rx: rx, tx: tx, at: now)
                 var wait: [String: Int] = [:]
-                for c in conns where c.state == "CLOSE_WAIT" { wait[self.appName(pid: c.pid, fallback: c.process), default: 0] += 1 }
+                let paths = Dictionary(self.processes().map { ($0.pid, $0.path) }, uniquingKeysWith: { a, _ in a })
+                for c in conns where c.state == "CLOSE_WAIT" { wait[self.appName(pid: c.pid, fallback: c.process, paths: paths), default: 0] += 1 }
                 self.closeWait = wait
                 self.openCount = self.tracker.open.count
                 self.refresh()

@@ -375,7 +375,7 @@ struct HealthTrendCard: View {
     var body: some View {
         let entries = model.healthLog.entries
         let now = Date()
-        let habits = ChargeHabits.from(model.powerHistory.since(now.addingTimeInterval(-7 * 86_400)))
+        let habits = model.chargeHabits()
         Card(title: "Battery wear and charging", symbol: "chart.line.downtrend.xyaxis", tint: Color(hex: "#e11d48")) {
             if entries.count >= 2 {
                 Chart {

@@ -489,7 +489,7 @@ public final class PowerHistory {
         }
         // Every 15 minutes, and at quit (Model.saveAll).
         if lastSave.map({ now.timeIntervalSince($0) >= 900 }) ?? true {
-            save()
+            save(wait: false)
             lastSave = now
         }
     }
@@ -499,9 +499,10 @@ public final class PowerHistory {
         return points.filter { $0.t >= t }
     }
 
-    public func save() {
-        guard !readOnly, let url = fileURL, let data = try? JSONEncoder().encode(points) else { return }
-        Diagnostics.write(data, to: url, what: url.lastPathComponent)
+    /// `wait: false` encodes and writes off the calling thread (the periodic saves).
+    public func save(wait: Bool = true) {
+        guard !readOnly, let url = fileURL else { return }
+        Diagnostics.save(points, to: url, what: url.lastPathComponent, wait: wait)
     }
 }
 

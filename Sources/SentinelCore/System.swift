@@ -542,6 +542,43 @@ public enum SleepLog {
     }
 }
 
+/// Everything the app reads per process from the kernel, in one `proc_pid_rusage` call: the
+/// memory, core and disk readings each used to ask separately, ~3,000 calls a sample.
+public struct ProcessUsage: Sendable {
+    public var footprint: UInt64
+    public var pageins: UInt64
+    public var diskRead: UInt64
+    public var diskWrite: UInt64
+    public var cluster: ClusterTime
+    /// In RAM now; read only for processes of 10 MB or more (see `readAll`).
+    public var resident: UInt64?
+
+    /// nil for processes of other users, which macOS will not describe.
+    public static func read(_ pid: Int32) -> ProcessUsage? {
+        var info = rusage_info_v6()
+        let r = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V6, $0) }
+        }
+        guard r == 0 else { return nil }
+        return ProcessUsage(footprint: info.ri_phys_footprint, pageins: info.ri_pageins,
+                            diskRead: info.ri_diskio_bytesread, diskWrite: info.ri_diskio_byteswritten,
+                            cluster: ClusterTime(machUser: info.ri_user_time + info.ri_system_time,
+                                                 machP: info.ri_user_ptime + info.ri_system_ptime))
+    }
+
+    /// Every pid, meant for a background thread. Resident size only where it can matter.
+    public static func readAll(_ pids: [Int32]) -> [Int32: ProcessUsage] {
+        var out: [Int32: ProcessUsage] = [:]
+        out.reserveCapacity(pids.count)
+        for pid in pids {
+            guard var u = read(pid) else { continue }
+            if u.footprint >= 10 << 20 { u.resident = MemoryStatus.resident(pid) }
+            out[pid] = u
+        }
+        return out
+    }
+}
+
 /// Which kind of core each process ran on. macOS does not say which core an app is on (its
 /// threads hop between cores many times a second), but it does count, per process, how much
 /// of its CPU time was on the performance cores.
@@ -569,10 +606,13 @@ public struct ClusterTime: Equatable, Sendable {
             $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V6, $0) }
         }
         guard r == 0 else { return nil }
-        // These counters are in Mach time units, not nanoseconds, on Apple silicon.
-        let ns = { (t: UInt64) in t / timebase.denom * timebase.numer }
-        return ClusterTime(total: ns(info.ri_user_time + info.ri_system_time),
-                           performance: ns(info.ri_user_ptime + info.ri_system_ptime))
+        return ClusterTime(machUser: info.ri_user_time + info.ri_system_time, machP: info.ri_user_ptime + info.ri_system_ptime)
+    }
+
+    /// From the kernel's counters, which are in Mach time units, not nanoseconds, on Apple silicon.
+    init(machUser: UInt64, machP: UInt64) {
+        let ns = { (t: UInt64) in t / Self.timebase.denom * Self.timebase.numer }
+        self.init(total: ns(machUser), performance: ns(machP))
     }
 
     /// Percent of one core used on the efficiency and performance cores between two readings.

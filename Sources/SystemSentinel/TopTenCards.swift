@@ -122,7 +122,7 @@ struct TopCPUCard: View {
     @AppStorage("topCPURange") private var range = "7 days"
 
     var body: some View {
-        let all = model.sentinel.dailyUsage.summaries(at: Date(), hours: model.topTenHours(range), group: Model.appKey, name: Model.appName)
+        let all = model.usageSummaries(model.sentinel.dailyUsage, hours: model.topTenHours(range), tag: "cpu")
         let total = all.reduce(0) { $0 + $1.coreSeconds }
         TopTenTable(model: model, title: "Top 10 CPU users", symbol: "cpu", tint: Tab.processes.color,
                     columns: [("CPU time", 78), ("Average", 66), ("Peak", 66)],
@@ -146,7 +146,7 @@ struct TopGPUCard: View {
     @AppStorage("topGPURange") private var range = "7 days"
 
     var body: some View {
-        let all = model.gpuUsage.summaries(at: Date(), hours: model.topTenHours(range), group: Model.appKey, name: Model.appName)
+        let all = model.usageSummaries(model.gpuUsage, hours: model.topTenHours(range), tag: "gpu")
             .filter { $0.key != DailyUsage.gpuBusyKey }
         let total = all.reduce(0) { $0 + $1.coreSeconds }
         let hours = model.gpuUsage.sampled(at: Date(), hours: model.topTenHours(range)) / 3600

@@ -868,7 +868,9 @@ struct BackgroundItemsCard: View {
 
     var body: some View {
         let running = Dictionary(model.sentinel.latest.map { ($0.path, $0) }, uniquingKeysWith: { a, b in a.cpu >= b.cpu ? a : b })
-        let usage = Dictionary(model.sentinel.dailyUsage.summaries(at: Date()).map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        let usage = model.memo.value("usageByPath24", ttl: 60) {
+            Dictionary(model.sentinel.dailyUsage.summaries(at: Date()).map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        }
         let items = model.backgroundItems.sorted { a, b in
             let x = usage[a.processPath ?? ""]?.coreSeconds ?? 0, y = usage[b.processPath ?? ""]?.coreSeconds ?? 0
             return x != y ? x > y : a.label.lowercased() < b.label.lowercased()

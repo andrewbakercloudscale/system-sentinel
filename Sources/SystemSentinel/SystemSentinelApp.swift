@@ -65,7 +65,16 @@ struct SystemSentinelApp: App {
 
     /// A red badge with a white plug, or a red outline with a red plug on the off beat, so it
     /// flashes without the icon's width changing.
-    static func plugIcon(lit: Bool) -> NSImage {
+    @MainActor private static var plugIcons: [Bool: NSImage] = [:]
+
+    @MainActor static func plugIcon(lit: Bool) -> NSImage {
+        if let hit = plugIcons[lit] { return hit }
+        let img = drawPlugIcon(lit: lit)
+        plugIcons[lit] = img
+        return img
+    }
+
+    private static func drawPlugIcon(lit: Bool) -> NSImage {
         let red = color(.red)
         let glyph = NSImage(systemSymbolName: "powerplug.fill", accessibilityDescription: "Plug in")?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .bold)
@@ -86,7 +95,18 @@ struct SystemSentinelApp: App {
 
     /// A solid coloured badge with a white chip glyph (a warning triangle when something is
     /// flagged): readable on light and dark menu bars, which a thin coloured outline symbol was not.
-    static func menuIcon(alert: Bool, rag: LoadRAG? = nil, update: Bool = false, symbol: String? = nil) -> NSImage {
+    /// The few icons there are, drawn once each: the menu bar asks on every model change.
+    @MainActor private static var iconCache: [String: NSImage] = [:]
+
+    @MainActor static func menuIcon(alert: Bool, rag: LoadRAG? = nil, update: Bool = false, symbol: String? = nil) -> NSImage {
+        let key = "\(alert)|\(String(describing: rag))|\(update)|\(symbol ?? "")"
+        if let hit = iconCache[key] { return hit }
+        let img = drawMenuIcon(alert: alert, rag: rag, update: update, symbol: symbol)
+        iconCache[key] = img
+        return img
+    }
+
+    private static func drawMenuIcon(alert: Bool, rag: LoadRAG?, update: Bool, symbol: String?) -> NSImage {
         // A blue dot on the top right corner while an update is waiting.
         let size = NSSize(width: update ? 28 : 24, height: 18)
         let fill = color(rag ?? (alert ? .red : .green))

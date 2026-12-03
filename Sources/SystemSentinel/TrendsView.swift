@@ -82,7 +82,7 @@ struct TrendsView: View {
     }
 
     var body: some View {
-        let d = data()
+        let d = model.memo.value("trends-\(range)-\(byApp)-\(model.retentionDays)", ttl: 30) { data() }
         VStack(spacing: 10) {
             HStack {
                 ChipPicker(options: Range.offered(days: model.retentionDays).map(\.rawValue), selection: $range, color: Theme.trends)

@@ -76,8 +76,9 @@ public final class CoreSampler {
     private var last: [CoreLoad.Ticks] = []
     public init() {}
 
-    public func sample() -> CoreLoad? {
-        let now = CoreLoad.readTicks()
+    /// `ticks`: a reading already taken this sample, so the kernel is asked once.
+    public func sample(ticks: [CoreLoad.Ticks]? = nil) -> CoreLoad? {
+        let now = ticks ?? CoreLoad.readTicks()
         defer { last = now }
         guard last.count == now.count, !now.isEmpty else { return nil }
         return CoreLoad.between(last, now, efficiencyCount: CoreLoad.efficiencyCores)

@@ -10,8 +10,10 @@ struct WhySlowCard: View {
     @AppStorage("whySlow.open.v2") private var open = false
 
     var body: some View {
-        let r = model.recentLoad.report(cores: Int(CPUScale.cores))
-        let swap = SwapActivity.of(model.memoryHistory.since(Date().addingTimeInterval(-max(r.span, 60))))
+        let r = model.memo.value("whySlow", stamp: model.sampleGeneration) { model.recentLoad.report(cores: Int(CPUScale.cores)) }
+        let swap = model.memo.value("whySlowSwap-\(Int(r.span))", stamp: model.sampleGeneration) {
+            SwapActivity.of(model.memoryHistory.since(Date().addingTimeInterval(-max(r.span, 60))))
+        }
         // Green normal, amber a bit slow, red slow: the worse of the CPU and swapping.
         let level = max(r.busy == nil ? .normal : r.level, swap?.level ?? .normal)
         let hot = level == .slow

@@ -390,6 +390,8 @@ final class ReportTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
         defer { try? FileManager.default.removeItem(at: url) }
         PowerHistory(fileURL: url).record(BatteryStatus(onBattery: true, percent: 50, watts: 8), at: now)
+        // The periodic save runs on the save queue, off the caller's thread.
+        Diagnostics.saveQueue.sync {}
         XCTAssertEqual(PowerHistory(fileURL: url).points.first?.watts, 8)
     }
 
@@ -568,5 +570,24 @@ final class BatteryETATests: XCTestCase {
         XCTAssertTrue(o.stale(b, at: t.addingTimeInterval(600)))
         var unplugged = b; unplugged.onBattery = true
         XCTAssertTrue(o.stale(unplugged, at: t.addingTimeInterval(5)))
+    }
+}
+
+final class RunningTotalsTests: XCTestCase {
+    /// Whole-Mac totals come from running sums; they must match adding up every entry.
+    func testTotalsMatchEntries() {
+        let u = DailyUsage(fileURL: nil, floor: 0)
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        u.record([], at: t0)
+        for i in 1...40 {
+            let t = t0.addingTimeInterval(Double(i) * 10)
+            u.record([ProcessSample(pid: 1, uid: 0, cpu: 50, path: "/a"), ProcessSample(pid: 2, uid: 0, cpu: Double(i), path: "/b")], at: t)
+        }
+        let now = t0.addingTimeInterval(400)
+        let expected = u.summaries(at: now, hours: 2).reduce(0) { $0 + $1.coreSeconds }
+        let got = u.total(from: Date(timeIntervalSince1970: 0), to: now.addingTimeInterval(7200)).coreSeconds
+        XCTAssertEqual(got, expected, accuracy: 0.0001)
+        let hourly = u.totalHourly(at: now, hours: 2)
+        XCTAssertGreaterThan(hourly.reduce(0, +), 0)
     }
 }

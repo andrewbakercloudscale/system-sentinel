@@ -406,32 +406,80 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     private var tickAgain = false
     /// `attention()` for the current tick, so every redraw does not redo the symptom checks.
     var attentionCache: (key: Int, value: Attention)?
+    /// Counts applied samples: the stamp for `memo` values that follow each sample.
+    private(set) var sampleGeneration = 0
+    /// This sample's kernel readings per pid and core ticks, read off the main thread in `tick`.
+    private var processUsage: [Int32: ProcessUsage] = [:]
+    private var coreTicks: [CoreLoad.Ticks] = []
+    /// Summaries and reports cached between redraws (see `Memo`).
+    let memo = Memo()
+
+    /// The hardware readings due this sample, taken with the process sample off the main
+    /// thread: the IORegistry, HID and SMC calls each held it for milliseconds every tick.
+    struct Hardware: @unchecked Sendable {
+        var power = false, memory = false, gpu = false
+        var battery: BatteryStatus?
+        var memoryStatus: MemoryStatus?
+        var gpuStatus: GPUReader.Status?
+        var gpuUtilization: Double?
+        var chipTemp: ChipTemperature?
+        var parts: PartPower.Watts?
+        var screenLight: ScreenLight?
+
+        mutating func read(parts reader: PartPower?, at now: Date) {
+            if power {
+                battery = PowerReader.read()
+                chipTemp = ChipTemperature.read()
+                if let w = reader?.read(now: now) { parts = w; screenLight = Model.readScreenLight() }
+            }
+            if memory { memoryStatus = MemoryStatus.read() }
+            if gpu {
+                gpuStatus = GPUReader.read()
+                if gpuStatus == nil { gpuUtilization = GPUReader.utilization() }
+            }
+        }
+    }
 
     func tick() {
         guard !sampling else { tickAgain = true; return }
         sampling = true
+        let now = Date()
+        var hw = Hardware()
+        hw.power = due(&lastPowerRead, every: RefreshRates.clamp(refreshPower, RefreshRates.followers), at: now)
+        hw.memory = due(&lastMemoryRead, every: RefreshRates.clamp(refreshMemory, RefreshRates.followers), at: now)
+        hw.gpu = due(&lastGPURead, every: RefreshRates.clamp(refreshGPU, RefreshRates.followers), at: now)
+        let parts = partPower
         Task.detached {
+            var hw = hw
+            hw.read(parts: parts, at: now)
+            let hardware = hw
             let result = Result { try ProcessSampler.sample(foldingInto: getpid()) }
             // Command lines here, not on the main thread: reading one can wait on ps.
             let args = RecentLoad.prefetchArguments((try? result.get()) ?? [])
+            // The per-process kernel readings and the core ticks, here rather than on the main thread.
+            let usage = ProcessUsage.readAll(((try? result.get()) ?? []).map(\.pid))
+            let ticks = CoreLoad.readTicks()
             await MainActor.run {
                 self.sampling = false
-                self.apply(result, arguments: args)
+                self.processUsage = usage
+                self.coreTicks = ticks
+                self.apply(result, arguments: args, hardware: hardware)
                 if self.tickAgain { self.tickAgain = false; self.tick() }
             }
         }
     }
 
-    private func apply(_ result: Result<[ProcessSample], Error>, arguments: [Int32: [String]]) {
+    private func apply(_ result: Result<[ProcessSample], Error>, arguments: [Int32: [String]], hardware hw: Hardware) {
         Activity.set("updating after a process sample")
         defer { Activity.set(nil) }
         SelfGuard.record()
         do {
             let events = sentinel.tick(with: try result.get())
+            sampleGeneration &+= 1
             attentionCache = nil
             top = sentinel.top(30)
             totalCPU = sentinel.totalCPU
-            recentLoad.record(sentinel.latest, ticks: CoreLoad.readTicks(), arguments: { arguments[$0] ?? ProcessDetail.arguments($0) }, at: Date())
+            recentLoad.record(sentinel.latest, ticks: coreTicks, arguments: { arguments[$0] ?? ProcessDetail.arguments($0) }, at: Date())
             heavyLog.observe(sentinel.latest, at: Date(), arguments: { arguments[$0] ?? ProcessDetail.arguments($0) },
                              folder: ProcessDetail.folder, parent: { self.parentName($0) ?? "" })
             checkMemoryRunaway(Date())
@@ -447,7 +495,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
             for e in events { handle(e) }
             checkKills()
             stopIdleScreenHelperIfNeeded(Date())
-            readPower()
+            readPower(hw)
             thermal = ProcessInfo.processInfo.thermalState
             insights = (Insights.generate(insightInput())
                 + memoryInsights.filter { $0.id == "mem-thrash" || $0.id.hasPrefix("mem-grow-") }
@@ -461,11 +509,11 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
 
     // MARK: Power
 
-    private func readPower() {
+    private func readPower(_ hw: Hardware) {
         let now = Date()
-        let powerDue = due(&lastPowerRead, every: RefreshRates.clamp(refreshPower, RefreshRates.followers), at: now)
+        let powerDue = hw.power
         if powerDue {
-            battery = PowerReader.read()
+            battery = hw.battery
             PlugInBlink.shared.active = battery?.needsPlugIn ?? false
             if let b = battery {
                 powerHistory.record(b, at: now)
@@ -476,17 +524,17 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
             }
             checkLowBattery(now)
         }
-        coreLoad = coreSampler.sample() ?? coreLoad
+        coreLoad = coreSampler.sample(ticks: coreTicks.isEmpty ? nil : coreTicks) ?? coreLoad
         readClusters(now)
-        if due(&lastMemoryRead, every: RefreshRates.clamp(refreshMemory, RefreshRates.followers), at: now) {
-            memory = MemoryStatus.read()
+        if hw.memory {
+            memory = hw.memoryStatus
             readMemory(now)
         }
-        if due(&lastGPURead, every: RefreshRates.clamp(refreshGPU, RefreshRates.followers), at: now) { readGPU(now) }
-        if powerDue { chipTemp = ChipTemperature.read() }
-        if powerDue, let w = partPower?.read(now: now) {
+        if hw.gpu { readGPU(now, status: hw.gpuStatus, utilization: hw.gpuUtilization) }
+        if powerDue { chipTemp = hw.chipTemp }
+        if powerDue, let w = hw.parts {
             partWatts = w
-            screenLight = Self.readScreenLight()
+            screenLight = hw.screenLight
             if let g = w.gpu {
                 gpuWattsHistory.append((now, g))
                 gpuWattsHistory.removeAll { now.timeIntervalSince($0.at) > 3600 }
@@ -509,13 +557,16 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         energyRunning = true
         lastEnergy = now
         let pids = sentinel.latest.map(\.pid)
+        // The Network tab's nettop reading, when fresh; nettop is the slowest tool here.
+        let shared = network.recentTotals
+        let disk = processUsage
         Task.detached {
             let readings = EnergySampler.sample()
             let blockers = SleepBlockers.read()
-            let net = IOSampler.network()
+            let net = shared ?? IOSampler.network()
             var counters: [Int32: IOCounters] = [:]
             for pid in pids {
-                let d = IOSampler.disk(pid)
+                let d = disk[pid].map { ($0.diskRead, $0.diskWrite) } ?? IOSampler.disk(pid)
                 let n = net[pid]
                 guard d != nil || n != nil else { continue }
                 counters[pid] = IOCounters(netIn: n?.0 ?? 0, netOut: n?.1 ?? 0, diskRead: d?.0 ?? 0, diskWrite: d?.1 ?? 0)
@@ -552,17 +603,18 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         var back: [String: Double] = [:]
         let seconds = pageinsAt.map { now.timeIntervalSince($0) } ?? 0
         for s in sentinel.latest {
-            if let n = MemoryStatus.pageins(s.pid) {
+            let u = processUsage[s.pid]
+            if let n = u?.pageins {
                 pageins[s.pid] = n
                 if seconds > 0, let b = pageinsBefore[s.pid], n > b {
                     back[Model.memoryName(memoryKey(s)), default: 0] += Double((n - b) * UInt64(vm_page_size)) / seconds
                 }
             }
-            let fp = MemoryStatus.footprint(s.pid)
+            let fp = u?.footprint
             let b = fp ?? UInt64(s.rssKB) * 1024
             guard b >= 10 << 20 else { continue }
             // Resident counts shared libraries too, so this is a floor, never an overstatement.
-            let inRAM = MemoryStatus.resident(s.pid) ?? b
+            let inRAM = u?.resident ?? b
             let away = fp != nil && b > inRAM ? b - inRAM : 0
             let k = memoryKey(s)
             if var g = groups[k] {
@@ -663,18 +715,41 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     func energySummaries(hours: Int) -> [DailyUsage.Summary] {
         // Kept by clock hour, so the last hour also takes the one before: the current hour
         // alone is a few minutes just after it turns.
-        energyUsage.summaries(at: Date(), buckets: hours == 1 ? 2 : hours, group: Model.appKey, name: Model.appName)
+        memo.value("energy-\(hours)", ttl: 60) {
+            energyUsage.summaries(at: Date(), buckets: hours == 1 ? 2 : hours, group: Model.appKey, name: Model.appName)
+        }
+    }
+
+    /// The last 24 hours by app, shared by the insights, Today and the Energy tab.
+    func daily24() -> [DailyUsage.Summary] {
+        memo.value("daily24", ttl: 60) { sentinel.dailyUsage.summaries(at: Date(), group: Model.appKey, name: Model.appName) }
+    }
+
+    /// The last `hours` by app from the hourly CPU or graphics store.
+    func usageSummaries(_ usage: DailyUsage, hours: Int, tag: String) -> [DailyUsage.Summary] {
+        memo.value("usage-\(tag)-\(hours)", ttl: 60) { usage.summaries(at: Date(), hours: hours, group: Model.appKey, name: Model.appName) }
+    }
+
+    /// The week's charging pattern; it moves slowly, so five minutes old is fine.
+    func chargeHabits() -> ChargeHabits {
+        memo.value("chargeHabits", ttl: 300) { ChargeHabits.from(powerHistory.since(Date().addingTimeInterval(-7 * 86_400))) }
     }
 
     func weekly() -> WeeklyReport {
-        WeeklyReport.build(usage: sentinel.dailyUsage, power: powerHistory.points, events: sentinel.history.entries,
-                           group: Model.appKey, name: Model.appName, at: Date())
+        memo.value("weekly", ttl: 300) {
+            WeeklyReport.build(usage: sentinel.dailyUsage, power: powerHistory.points, events: sentinel.history.entries,
+                               group: Model.appKey, name: Model.appName, at: Date())
+        }
     }
 
     func daySummary() -> [String] {
+        memo.value("daySummary", ttl: 60) { makeDaySummary() }
+    }
+
+    private func makeDaySummary() -> [String] {
         let now = Date()
         let usage = sentinel.dailyUsage
-        return DaySummary.lines(daily: usage.summaries(at: now, group: Model.appKey, name: Model.appName),
+        return DaySummary.lines(daily: daily24(),
                                 sampled: usage.sampled(at: now), totalHourly: usage.totalHourly(at: now),
                                 hourStarts: DailyUsage.hourStarts(at: now, hours: 24).map { Date(timeIntervalSince1970: Double($0)) },
                                 power: BatterySummary.from(powerHistory.since(now.addingTimeInterval(-86_400))),
@@ -917,8 +992,8 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     /// is often several unrelated things at once.
     func jobs(_ pids: [Int32]) -> [ProcessDetail.Job] {
         let readings = pids.map { pid -> ProcessDetail.Reading in
-            let b = MemoryStatus.footprint(pid) ?? UInt64(sample(pid: pid)?.rssKB ?? 0) * 1024
-            let inRAM = MemoryStatus.resident(pid) ?? b
+            let b = processUsage[pid]?.footprint ?? MemoryStatus.footprint(pid) ?? UInt64(sample(pid: pid)?.rssKB ?? 0) * 1024
+            let inRAM = processUsage[pid]?.resident ?? MemoryStatus.resident(pid) ?? b
             return ProcessDetail.Reading(pid: pid, args: ProcessDetail.arguments(pid), folder: ProcessDetail.folder(pid),
                                          bytes: b, outOfRAM: b > inRAM ? b - inRAM : 0)
         }
@@ -1149,8 +1224,15 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         return (live + sentinel.recentUsage.total(from: now.addingTimeInterval(-3600), to: now.addingTimeInterval(-live)).seconds) / 60
     }
 
+    /// Each process's average over `window`, worked out once a sample for all of them: a
+    /// list sorted by the 6 hour average otherwise rescanned every history on each redraw.
     func average(_ s: ProcessSample, _ window: TimeInterval) -> Double {
-        sentinel.cpuHistory.average(s.pid, over: window, at: Date())
+        let all = memo.value("avg-\(Int(window))", stamp: sampleGeneration) { () -> [Int32: Double] in
+            let now = Date()
+            return Dictionary(sentinel.latest.map { ($0.pid, sentinel.cpuHistory.average($0.pid, over: window, at: now)) },
+                              uniquingKeysWith: { a, _ in a })
+        }
+        return all[s.pid] ?? sentinel.cpuHistory.average(s.pid, over: window, at: Date())
     }
 
     func sparkline(_ s: ProcessSample, minutes: Double = 15, buckets: Int = 30) -> [Double] {
@@ -1209,7 +1291,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
             total1m: totalAverage(60, at: now), total15m: totalAverage(900, at: now),
             total60m: totalAverage(3600, at: now), avg15m: avg15,
             recordedMinutes: hist.recorded(at: now) / 60,
-            daily: usage.summaries(at: now, group: Model.appKey, name: Model.appName),
+            daily: daily24(),
             dailySampled: usage.sampled(at: now),
             totalHourly: usage.totalHourly(at: now),
             hourStarts: DailyUsage.hourStarts(at: now, hours: 24).map { Date(timeIntervalSince1970: Double($0)) },
@@ -1220,10 +1302,10 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         input.battery = battery
         input.blockers = blockers
         input.energy = energy
-        input.typicalTotal = sentinel.dailyUsage.typicalTotal(at: now)
+        input.typicalTotal = memo.value("typicalTotal", ttl: 300) { sentinel.dailyUsage.typicalTotal(at: now) }
         input.memory = memory
         input.sleep = sleepReport
-        input.charge = ChargeHabits.from(powerHistory.since(now.addingTimeInterval(-7 * 86_400)))
+        input.charge = chargeHabits()
         input.healthProjection = HealthLog.projection(healthLog.entries)
         input.unusual = unusualApps(now)
         input.gpuApps = gpuInsightApps()
@@ -1253,7 +1335,9 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         let names = Dictionary(sentinel.latest.map { ($0.pid, $0.displayName) }, uniquingKeysWith: { a, _ in a })
         var out: [Int32: String] = [:]
         for s in sentinel.latest where s.cpu >= 0.5 {
-            guard let pp = ProcessSampler.parentPID(of: s.pid), pp > 1, let n = names[pp] else { continue }
+            // `ps` already gave the parent; ask the kernel only for a sample without one.
+            let parent = s.ppid > 0 ? s.ppid : ProcessSampler.parentPID(of: s.pid)
+            guard let pp = parent, pp > 1, let n = names[pp] else { continue }
             out[s.pid] = "\(n) (pid \(pp))"
         }
         return out
@@ -1261,7 +1345,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
 
     /// The first IODisplayParameters in the registry that knows its brightness in nits: the
     /// built-in panel. External screens do not report it.
-    static func readScreenLight() -> ScreenLight? {
+    nonisolated static func readScreenLight() -> ScreenLight? {
         let root = IORegistryGetRootEntry(kIOMainPortDefault)
         defer { IOObjectRelease(root) }
         guard let p = IORegistryEntrySearchCFProperty(root, kIOServicePlane, "IODisplayParameters" as CFString, nil,
@@ -1406,7 +1490,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         var e: [String: (cpu: Double, top: ProcessSample, topCPU: Double)] = [:], p = e
         let seconds = clusterTimesAt.map { now.timeIntervalSince($0) } ?? 0
         for s in sentinel.latest {
-            guard let t = ClusterTime.read(s.pid) else { continue }
+            guard let t = processUsage[s.pid]?.cluster else { continue }
             next[s.pid] = t
             guard let before = clusterTimes[s.pid], let u = ClusterTime.usage(from: before, to: t, seconds: seconds) else { continue }
             let k = Model.appKey(s.path)
@@ -1427,10 +1511,10 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         if seconds > 0 { clusterApps = (list(e), list(p)) }
     }
 
-    private func readGPU(_ now: Date) {
+    private func readGPU(_ now: Date, status: GPUReader.Status?, utilization: Double?) {
         let before = gpuStatus?.gpuTime ?? [:]
         let seconds = gpuTimesAt.map { now.timeIntervalSince($0) } ?? 0
-        guard let s = GPUReader.read() else { gpu = GPUReader.utilization(); return }
+        guard let s = status else { gpu = utilization; return }
         gpuStatus = s
         gpuTimesAt = now
         gpu = s.busy

@@ -43,6 +43,15 @@ public final class DailyUsage {
     public private(set) var entries: [String: Entry] = [:]
     /// Bucket start to seconds actually sampled in it.
     public private(set) var coverage: [Int: Double] = [:]
+    /// Bucket start to core-seconds across every entry, kept as ticks arrive, so whole-Mac
+    /// totals do not walk every entry (a week is ~1,400 entries by 168 hours).
+    private var totals: [Int: Double] = [:]
+
+    private func rebuildTotals() {
+        var t: [Int: Double] = [:]
+        for e in entries.values { for (h, v) in e.hours { t[h, default: 0] += v } }
+        totals = t
+    }
 
     public let floor: Double
     /// The longest gap a tick may stand for: a Mac waking from sleep must not count the
@@ -77,6 +86,7 @@ public final class DailyUsage {
             entries = stored.entries
             coverage = stored.coverage
         }
+        rebuildTotals()
     }
 
     /// Removes buckets holding an impossible sample (a `top` glitch once read syslogd at 167
@@ -92,6 +102,7 @@ public final class DailyUsage {
             }
             entries[key] = e.hours.isEmpty ? nil : e
         }
+        if n > 0 { rebuildTotals() }
         return n
     }
 
@@ -126,6 +137,7 @@ public final class DailyUsage {
             let key = Self.key(for: s)
             var e = entries[key] ?? Entry(name: Self.label(for: s), hours: [:], peaks: [:])
             e.hours[h, default: 0] += s.cpu / 100 * step
+            totals[h, default: 0] += s.cpu / 100 * step
             e.peaks[h] = max(e.peaks[h] ?? 0, s.cpu)
             entries[key] = e
         }
@@ -134,7 +146,7 @@ public final class DailyUsage {
             lastPrunedHour = h
         }
         if lastSave.map({ now.timeIntervalSince($0) >= saveEvery }) ?? true {
-            save()
+            save(wait: false)
             lastSave = now
         }
     }
@@ -194,7 +206,7 @@ public final class DailyUsage {
         var cs = 0.0, secs = 0.0
         for (h, c) in coverage where Double(h) >= lo && Double(h + bucket) <= hi {
             secs += c
-            cs += entries.values.reduce(0) { $0 + ($1.hours[h] ?? 0) }
+            cs += totals[h] ?? 0
         }
         return (cs, secs)
     }
@@ -204,7 +216,7 @@ public final class DailyUsage {
         starts(at: now, count: count(hours)).map { h in
             let c = coverage[h] ?? 0
             guard c > 0 else { return 0 }
-            return entries.values.reduce(0) { $0 + ($1.hours[h] ?? 0) } / c * 100
+            return (totals[h] ?? 0) / c * 100
         }
     }
 
@@ -223,10 +235,10 @@ public final class DailyUsage {
         return entries[key]?.peaks.filter { $0.key >= since }.values.max()
     }
 
-    public func save() {
-        guard !readOnly, let url = fileURL,
-              let data = try? JSONEncoder().encode(Stored(entries: entries, coverage: coverage)) else { return }
-        Diagnostics.write(data, to: url, what: url.lastPathComponent)
+    /// `wait: false` encodes and writes off the calling thread (the periodic saves).
+    public func save(wait: Bool = true) {
+        guard !readOnly, let url = fileURL else { return }
+        Diagnostics.save(Stored(entries: entries, coverage: coverage), to: url, what: url.lastPathComponent, wait: wait)
     }
 
     static func key(for s: ProcessSample) -> String { s.path }
@@ -238,6 +250,7 @@ public final class DailyUsage {
     private func prune(_ now: Date) {
         let since = start(now) - retainHours * 3600 + bucket
         coverage = coverage.filter { $0.key >= since }
+        totals = totals.filter { $0.key >= since }
         for (key, var e) in entries {
             e.hours = e.hours.filter { $0.key >= since }
             e.peaks = e.peaks.filter { $0.key >= since }

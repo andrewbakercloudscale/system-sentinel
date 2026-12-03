@@ -539,7 +539,8 @@ struct LastHourChart: View {
     }
 
     var body: some View {
-        let (points, topKeys, gaps) = series(zoomed: zoomed)
+        // Once per sample, not per redraw: hovering the larger chart redraws it on every move.
+        let (points, topKeys, gaps) = model.memo.value("lastHour-\(zoomed)", stamp: model.sampleGeneration) { series(zoomed: zoomed) }
         let now = Date()
         let window: TimeInterval = 3600
         let start = now.addingTimeInterval(-window)

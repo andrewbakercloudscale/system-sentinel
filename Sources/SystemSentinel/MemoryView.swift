@@ -10,7 +10,7 @@ struct MemoryView: View {
     var body: some View {
         VStack(spacing: 10) {
             if let m = model.memory {
-                MemoryHero(memory: m, swapSince: MemoryAnalysis.summary(model.memoryHistory.points).swapSince)
+                MemoryHero(memory: m, swapSince: model.memo.value("swapSince", ttl: 30) { MemoryAnalysis.summary(model.memoryHistory.points).swapSince })
                 CleanUp(model: model, memory: m)
                 InsightList(model: model, only: model.insights.filter { $0.id == "memory" } + model.memoryInsights,
                             title: "Memory insights")
@@ -114,9 +114,11 @@ private struct MemoryTimeline: View {
         let offered = Self.ranges.filter { $0.1 <= Double(model.retentionDays) * 86_400 }
         let (_, span, bucket) = offered.first { $0.0 == range } ?? offered[1]
         let now = Date()
-        let points = model.memoryHistory.since(now.addingTimeInterval(-span))
-        let buckets = Self.buckets(points, size: bucket)
-        let s = MemoryAnalysis.summary(points)
+        // The history is per minute: rebuilding it on each redraw copied megabytes.
+        let (buckets, s) = model.memo.value("memChart-\(Int(span))-\(bucket)", ttl: 20) {
+            let points = model.memoryHistory.since(now.addingTimeInterval(-span))
+            return (Self.buckets(points, size: bucket), MemoryAnalysis.summary(points))
+        }
         let total = Double(model.memory?.total ?? 0) / 1_073_741_824
         Card(title: "Memory and swap over time", symbol: "chart.xyaxis.line", tint: Tab.memory.color,
              trailing: AnyView(ChipPicker(options: offered.map(\.0), selection: $range, color: Tab.memory.color))) {
@@ -247,7 +249,7 @@ private struct MemoryTimeline: View {
                 .frame(height: 80)
                 if let picked {
                     SwapMoment(start: picked, size: bucket, bucket: buckets.first { $0.start == picked },
-                               moved: MemoryAnalysis.moved(points, from: Int(picked.timeIntervalSince1970),
+                               moved: MemoryAnalysis.moved(model.memoryHistory.since(picked), from: Int(picked.timeIntervalSince1970),
                                                            to: Int(picked.timeIntervalSince1970) + bucket)) { self.picked = nil }
                 }
             }

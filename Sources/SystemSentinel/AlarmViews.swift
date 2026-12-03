@@ -95,7 +95,12 @@ struct AlarmsSettingsCard: View {
 
 extension Model {
     /// Every material risk at once, for the menu bar colour and the header.
+    /// Once per sample: the menu bar icon and the header both ask on every redraw.
     var health: HealthRAG {
+        memo.value("health", ttl: 2, stamp: sampleGeneration) { makeHealth() }
+    }
+
+    private func makeHealth() -> HealthRAG {
         var s = HealthRAG.Signals()
         s.load = machineAverage(60)
         s.flagged = flagged.count

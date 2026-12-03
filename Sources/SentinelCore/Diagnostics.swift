@@ -117,6 +117,20 @@ public enum Diagnostics {
         log?.record(area, message)
     }
 
+    /// History files are written here, one at a time, so a several-MB encode never holds the
+    /// main thread, and a later write never lands before an earlier one.
+    public static let saveQueue = DispatchQueue(label: "consulting.cloudscale.systemsentinel.save", qos: .utility)
+
+    /// Encodes and writes `value` on `saveQueue`. `wait` blocks until written: at quit, and in
+    /// tests; the periodic saves while running do not wait.
+    public static func save<T: Encodable>(_ value: T, to url: URL, what: String, wait: Bool) {
+        let work = {
+            guard let data = try? JSONEncoder().encode(value) else { return }
+            _ = write(data, to: url, what: what)
+        }
+        if wait { saveQueue.sync(execute: work) } else { saveQueue.async(execute: work) }
+    }
+
     /// Writes a file and says so when it cannot, instead of failing silently.
     @discardableResult
     public static func write(_ data: Data, to url: URL, what: String) -> Bool {
