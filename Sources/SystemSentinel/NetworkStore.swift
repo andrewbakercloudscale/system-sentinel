@@ -16,6 +16,8 @@ final class NetworkStore: ObservableObject {
     @Published var problems: [ConnectionProblem] = []
     @Published var flows: [ConnectionTracker.Flow] = []
     @Published var insights: [Insight] = []
+    /// Every problem raised, with when and on which network (7 days).
+    let issueLog = NetIssueLog(fileURL: Model.snapshotDir == nil ? Model.supportDir.appendingPathComponent("network-issues-7d.json") : nil)
     @Published var openCount = 0
     /// Reverse lookups: address to host name, filled in the background.
     @Published var names: [String: String] = [:]
@@ -337,6 +339,11 @@ final class NetworkStore: ObservableObject {
         flows = tracker.flows(since: now.addingTimeInterval(-3600))
         insights = NetworkAnalysis.insights(link: link, health: health, problems: problems, apps: apps, closeWait: closeWait, at: now)
             + doctorInsights(paths: paths, at: now)
+        if link.interface != nil {
+            issueLog.observe(insights.filter { $0.tone >= .warning }.map {
+                (key: $0.id, title: $0.title, detail: $0.detail, why: $0.why, steps: $0.steps, tone: $0.tone.rawValue)
+            }, network: link.label, at: now)
+        }
         lookUp(Array(Set(flows.prefix(40).map(\.host) + tracker.events.suffix(60).map(\.host))))
     }
 

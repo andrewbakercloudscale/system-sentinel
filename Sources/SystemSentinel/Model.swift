@@ -2035,6 +2035,7 @@ extension Model {
         powerHistory.save()
         memoryHistory.save()
         heavyLog.save()
+        network.issueLog.save()
         storage.history.save()
     }
 

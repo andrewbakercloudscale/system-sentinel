@@ -579,6 +579,15 @@ public struct NetworkLink: Equatable, Sendable {
     /// An iPhone or iPad sharing its connection: data may be metered.
     public var isHotspot: Bool { gateway == "172.20.10.1" }
 
+    /// The network by name, for the issue log: "Wi-Fi “Office” via Zscaler", "Personal Hotspot".
+    public var label: String {
+        var s = kind
+        // macOS gives the Wi-Fi name only with Location access; the router's address tells networks apart otherwise.
+        if !isHotspot, let n = wifi?.ssid, !n.isEmpty { s += " “\(n)”" } else if !isHotspot, let g = gateway { s += " (router \(g))" }
+        if let v = vpn { s += " via \(v)" }
+        return s
+    }
+
     public var kind: String {
         guard let i = interface else { return "Offline" }
         if isHotspot { return "Personal Hotspot" }

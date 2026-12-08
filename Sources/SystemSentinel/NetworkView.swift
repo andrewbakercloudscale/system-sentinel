@@ -46,47 +46,64 @@ private struct NetworkHero: View {
     @ObservedObject var model: Model
     @ObservedObject var store: NetworkStore
 
-    /// The worst finding, which the hero names and opens when clicked.
-    private var top: Insight? { store.insights.filter { $0.tone >= .warning }.max { $0.tone < $1.tone } }
+    /// Open: every current problem in full, with when it started and on which network.
+    @AppStorage("netHero.details") private var details = false
+
+    /// The findings worth a look, worst first.
+    private var issues: [Insight] { store.insights.filter { $0.tone >= .warning }.sorted { $0.tone > $1.tone } }
+    private var top: Insight? { issues.first }
 
     var body: some View {
         let tone = store.insights.map(\.tone).max() ?? .good
-        if let top, store.link.interface != nil {
-            // Opens the finding in Network issues below, so "something to check" is never a riddle.
-            Button { model.focus = "net-issues:\(top.id)" } label: { hero(tone) }
-                .buttonStyle(.plain)
-                .tip("Show what to check")
-        } else {
-            hero(tone)
-        }
-    }
-
-    private func hero(_ tone: Insight.Tone) -> some View {
         let now = store.throughput.latest
-        return HStack(spacing: 16) {
-            Image(systemName: store.link.wifi != nil ? "wifi" : (store.link.interface == nil ? "wifi.slash" : "network"))
-                .font(.system(size: 30, weight: .semibold)).foregroundStyle(.white).frame(width: 56)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verdict(tone)).font(.title3.weight(.bold)).foregroundStyle(.white)
-                if let top, store.link.interface != nil {
-                    Label {
-                        Text(top.title + (others > 0 ? " (+\(others) more)" : ""))
-                            .lineLimit(2).multilineTextAlignment(.leading)
-                    } icon: { Image(systemName: "chevron.right.circle.fill") }
-                        .font(.callout.weight(.semibold)).foregroundStyle(.white)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 16) {
+                Image(systemName: store.link.wifi != nil ? "wifi" : (store.link.interface == nil ? "wifi.slash" : "network"))
+                    .font(.system(size: 30, weight: .semibold)).foregroundStyle(.white).frame(width: 56)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verdict(tone)).font(.title3.weight(.bold)).foregroundStyle(.white)
+                    Text(summary).font(.callout).foregroundStyle(.white.opacity(0.92)).lineLimit(2)
                 }
-                Text(summary).font(.callout).foregroundStyle(.white.opacity(0.92)).lineLimit(2)
+                Spacer()
+                HStack(spacing: 14) {
+                    speed("arrow.down", now?.down)
+                    speed("arrow.up", now?.up)
+                }
+                .fixedSize()
             }
-            Spacer()
-            HStack(spacing: 14) {
-                speed("arrow.down", now?.down)
-                speed("arrow.up", now?.up)
+            // The problem by name, full width so it is never cut short, and a button for the detail.
+            if let top, store.link.interface != nil {
+                HStack(alignment: .center, spacing: 10) {
+                    Image(systemName: top.tone == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                        .font(.body.weight(.semibold)).foregroundStyle(.white)
+                    Text(top.title + (others > 0 ? "  ·  and \(others) more" : ""))
+                        .font(.callout.weight(.semibold)).foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button { withAnimation(.easeInOut(duration: 0.2)) { details.toggle() } } label: {
+                        Label(details ? "Hide details" : "Show details", systemImage: details ? "chevron.up" : "chevron.down")
+                            .font(.callout.weight(.semibold)).foregroundStyle(colors(tone)[0])
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(Capsule().fill(.white))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain).fixedSize()
+                    .tip("What exactly is wrong, since when, and on which network")
+                }
+                .padding(.leading, 72)
+                if details || Model.snapshotDir != nil {
+                    VStack(spacing: 8) {
+                        ForEach(issues) { i in IssueDetail(insight: i, record: store.issueLog.latest(i.id)) }
+                        let earlier = store.issueLog.recent.filter { !$0.ongoing && Date().timeIntervalSince($0.ended ?? .distantPast) < 86_400 }
+                        if !earlier.isEmpty {
+                            EarlierIssues(records: Array(earlier.prefix(12)))
+                        }
+                    }
+                }
             }
-            .fixedSize()
         }
         .padding(16)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LinearGradient(colors: colors(tone), startPoint: .topLeading, endPoint: .bottomTrailing)))
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     /// Other findings worth a look besides `top`.
@@ -128,6 +145,87 @@ private struct NetworkHero: View {
         case .warning: return [Color(hex: "#d97706"), Color(hex: "#b45309")]
         default: return [Color(hex: "#0284c7"), Color(hex: "#075985")]
         }
+    }
+}
+
+/// One current problem in full: what, since when, on which network, why and what to do.
+private struct IssueDetail: View {
+    let insight: Insight
+    let record: NetIssueLog.Record?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Circle().fill(insight.tone == .critical ? Color(hex: "#dc2626") : Color(hex: "#d97706")).frame(width: 9, height: 9)
+                Text(insight.title).font(.callout.weight(.bold)).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Text(insight.tone == .critical ? "Problem" : "Worth a look").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            if let r = record {
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 3) {
+                    GridRow {
+                        Text("Since").foregroundStyle(.secondary)
+                        Text(IssueText.when(r.started) + " (" + IssueText.span(from: r.started, to: Date()) + ")")
+                    }
+                    GridRow {
+                        Text("Network").foregroundStyle(.secondary)
+                        Text(r.network + (r.otherNetworks.isEmpty ? "" : ", then " + r.otherNetworks.joined(separator: ", ")))
+                    }
+                }
+                .font(.callout)
+            }
+            Text(insight.detail).font(.callout).fixedSize(horizontal: false, vertical: true)
+            if let why = insight.why, !why.isEmpty {
+                Text(why).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if !insight.steps.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("What to do").font(.callout.weight(.semibold))
+                    ForEach(Array(insight.steps.enumerated()), id: \.offset) { n, step in
+                        Text("\(n + 1). \(step)").font(.callout).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: .windowBackgroundColor)))
+    }
+}
+
+/// Problems that have cleared in the last 24 hours: when, how long, and on which network.
+private struct EarlierIssues: View {
+    let records: [NetIssueLog.Record]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Cleared in the last 24 hours").font(.callout.weight(.bold))
+            ForEach(records) { r in
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(r.title).font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                    Text("\(IssueText.when(r.started)) to \(IssueText.when(r.ended ?? r.lastSeen)) (\(IssueText.span(from: r.started, to: r.ended ?? r.lastSeen))) · \(r.network)")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: .windowBackgroundColor)))
+    }
+}
+
+enum IssueText {
+    /// "10:32", or "Mon 10:32" before today.
+    static func when(_ d: Date) -> String {
+        Calendar.current.isDateInToday(d) ? d.formatted(date: .omitted, time: .shortened)
+                                          : d.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+    }
+
+    /// "under a minute", "9 min", "2 h 5 min".
+    static func span(from a: Date, to b: Date) -> String {
+        let m = Int(b.timeIntervalSince(a) / 60)
+        if m < 1 { return "under a minute" }
+        return m < 60 ? "\(m) min" : "\(m / 60) h" + (m % 60 > 0 ? " \(m % 60) min" : "")
     }
 }
 
