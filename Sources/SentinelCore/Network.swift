@@ -677,6 +677,22 @@ public enum TCPPing {
         return ms
     }
 
+    /// Addresses tried when 1.1.1.1 gets no answer: some networks block Cloudflare's resolver
+    /// (Zscaler on a phone hotspot does) while the internet works. Google DNS, then Apple.
+    public static let fallbacks = ["8.8.8.8", "17.253.144.10"]
+
+    /// The internet as TCP handshakes: 1.1.1.1 first, then each fallback until one answers.
+    /// Down only when none does. Returns which address answered.
+    public static func internet(count: Int = 5) -> (loss: Double, avg: Double?, host: String) {
+        let first = ping("1.1.1.1", count: count)
+        if first.loss < 100 { return (first.loss, first.avg, "1.1.1.1") }
+        for h in fallbacks {
+            let r = ping(h, count: 3)
+            if r.loss < 100 { return (r.loss, r.avg, h) }
+        }
+        return (100, nil, "1.1.1.1")
+    }
+
     /// `count` handshakes: loss and average, the same shape as a parsed ping.
     public static func ping(_ host: String, port: UInt16 = 443, count: Int = 5, interval: TimeInterval = 0.2,
                             timeout: TimeInterval = 2) -> (loss: Double, avg: Double?) {
@@ -847,8 +863,8 @@ public enum NetworkAnalysis {
                 out.append(Insight(id: "net-down", tone: .critical, symbol: "icloud.slash",
                                    title: "Internet is not reachable",
                                    detail: link.zeroTrust && (h.routerLoss ?? 100) < 100
-                                    ? "Neither pings nor connections to 1.1.1.1 get through, yet the router answers. Check \(link.vpn ?? "the zero trust client") is connected and signed in."
-                                    : h.routerLoss.map { $0 < 100 ? "The router answers, so the problem is beyond it: the internet line, the provider or the VPN." : "The router does not answer either: reconnect Wi-Fi or check the cable." } ?? "Pings and connections to 1.1.1.1 get no answer."))
+                                    ? "Neither pings nor connections to 1.1.1.1, Google or Apple get through, yet the router answers. Check \(link.vpn ?? "the zero trust client") is connected and signed in."
+                                    : h.routerLoss.map { $0 < 100 ? "The router answers, so the problem is beyond it: the internet line, the provider or the VPN." : "The router does not answer either: reconnect Wi-Fi or check the cable." } ?? "Pings and connections to 1.1.1.1, Google and Apple get no answer."))
             } else if routerBad {
                 var x = Insight(id: "net-router", tone: .warning, symbol: "wifi.router",
                                 title: "The link to the router is poor: \(Int(h.routerMs ?? 0)) ms, \(Int(h.routerLoss ?? 0))% loss",

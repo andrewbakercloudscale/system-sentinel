@@ -755,6 +755,8 @@ struct InsightList: View {
     /// Show these instead of the Overview's list.
     var only: [Insight]?
     var title = "Insights"
+    /// `model.focus` of "<focusKey>:<insight id>" opens that insight (the Network hero's button).
+    var focusKey: String?
     private var live: [Insight] { only ?? model.insights }
     private var items: [Insight] { held?.items ?? live }
     /// Which insights are open. Kept by id, since the list is rebuilt every 5 seconds.
@@ -784,6 +786,10 @@ struct InsightList: View {
                         set: { if $0 { open.insert(i.id) } else { open.remove(i.id) } }))
                 }
             }
+        }
+        .onChange(of: model.focus) { _, f in
+            guard let focusKey, let f, f.hasPrefix(focusKey + ":") else { return }
+            open.insert(String(f.dropFirst(focusKey.count + 1)))
         }
         // In the title row, over the layout rather than in it: a line appearing above the
         // text would move it, the very thing holding still is for.

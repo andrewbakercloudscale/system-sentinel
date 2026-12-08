@@ -349,15 +349,16 @@ final class CheckupStore: ObservableObject {
         let gateway = route.gateway.flatMap { g in g.contains(":") ? nil : CheckParse.ping(sh("/sbin/ping", ["-c", "5", "-i", "0.2", "-t", "4", g], timeout: 8)) }
         // Zero trust networks (Zscaler and the like) drop pings: time TCP handshakes instead, as tcping does.
         let ztn = zeroTrustClient()
-        let tcp = (icmp?.loss ?? 100) >= 100 ? TCPPing.ping("1.1.1.1", count: 5) : nil
+        let tcpRun = (icmp?.loss ?? 100) >= 100 ? TCPPing.internet() : nil
+        let tcp = tcpRun.map { (loss: $0.loss, avg: $0.avg) }
         let viaTCP = (tcp?.loss ?? 100) < 100
         let internet = viaTCP ? tcp : icmp
-        let how = viaTCP ? " Pings are blocked \(ztn.map { "by \($0) (zero trust)" } ?? "on this network"), so this is a TCP handshake to port 443." : ""
+        let how = viaTCP ? " Pings are blocked \(ztn.map { "by \($0) (zero trust)" } ?? "on this network"), so this is a TCP handshake to port 443\(tcpRun.map { $0.host == "1.1.1.1" ? "" : " of \($0.host) (1.1.1.1 is blocked here)" } ?? "")." : ""
         if let i = internet {
             let gw = gateway.map { g in " Router: \(Int(g.loss))% loss\(g.avg.map { ", \(Int($0)) ms" } ?? "")." } ?? ""
             if i.loss >= 100 {
                 out.append(Check(id: "net-internet", area: .network, title: "Internet is not reachable", status: .problem,
-                                 detail: "Pings and connections to 1.1.1.1 get no answer.\(gw)",
+                                 detail: "Pings and connections to 1.1.1.1, Google (8.8.8.8) and Apple get no answer.\(gw)",
                                  steps: gateway.map { $0.loss < 100 ? [ztn.map { "The router answers, so check \($0) is connected and signed in." } ?? "The router answers, so the problem is the internet connection or the ISP: restart the router or call the provider."] : ["The router does not answer either: reconnect Wi-Fi or check the cable."] } ?? []))
             } else if i.loss >= 10 || (i.avg ?? 0) >= 150 {
                 let local = (gateway?.loss ?? 0) >= 10 || (gateway?.avg ?? 0) >= 50

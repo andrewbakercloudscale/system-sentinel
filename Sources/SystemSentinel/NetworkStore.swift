@@ -242,7 +242,7 @@ final class NetworkStore: ObservableObject {
             }
             let (r, icmp) = await (router, internet)
             // Zero trust networks drop pings: time TCP handshakes instead, as tcping does.
-            let tcp = (icmp?.loss ?? 100) >= 100 ? TCPPing.ping("1.1.1.1", count: 5) : nil
+            let tcp = (icmp?.loss ?? 100) >= 100 ? { let r = TCPPing.internet(); return (loss: r.loss, avg: r.avg) }() : nil
             let i = (tcp?.loss ?? 100) < 100 ? tcp : icmp
             var mtu = known
             if sweep, let icmp, icmp.loss < 100, let iface, let ifMTU = CheckParse.mtu(sh("/sbin/ifconfig", [iface], timeout: 3)) {

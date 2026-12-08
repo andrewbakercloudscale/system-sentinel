@@ -10,9 +10,10 @@ struct NetworkView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            NetworkHero(store: store)
+            NetworkHero(model: model, store: store)
             if !store.insights.isEmpty {
-                InsightList(model: model, only: store.insights, title: "Network issues")
+                InsightList(model: model, only: store.insights, title: "Network issues", focusKey: "net-issues")
+                    .id("net-issues")
             }
             ThroughputChart(store: store)
             AppDataChart(store: store)
@@ -42,16 +43,38 @@ private func bytes(_ b: UInt64) -> String { ReportDocument.bytes(b) }
 // MARK: Hero
 
 private struct NetworkHero: View {
+    @ObservedObject var model: Model
     @ObservedObject var store: NetworkStore
 
+    /// The worst finding, which the hero names and opens when clicked.
+    private var top: Insight? { store.insights.filter { $0.tone >= .warning }.max { $0.tone < $1.tone } }
+
     var body: some View {
-        let now = store.throughput.latest
         let tone = store.insights.map(\.tone).max() ?? .good
-        HStack(spacing: 16) {
+        if let top, store.link.interface != nil {
+            // Opens the finding in Network issues below, so "something to check" is never a riddle.
+            Button { model.focus = "net-issues:\(top.id)" } label: { hero(tone) }
+                .buttonStyle(.plain)
+                .tip("Show what to check")
+        } else {
+            hero(tone)
+        }
+    }
+
+    private func hero(_ tone: Insight.Tone) -> some View {
+        let now = store.throughput.latest
+        return HStack(spacing: 16) {
             Image(systemName: store.link.wifi != nil ? "wifi" : (store.link.interface == nil ? "wifi.slash" : "network"))
                 .font(.system(size: 30, weight: .semibold)).foregroundStyle(.white).frame(width: 56)
             VStack(alignment: .leading, spacing: 3) {
                 Text(verdict(tone)).font(.title3.weight(.bold)).foregroundStyle(.white)
+                if let top, store.link.interface != nil {
+                    Label {
+                        Text(top.title + (others > 0 ? " (+\(others) more)" : ""))
+                            .lineLimit(2).multilineTextAlignment(.leading)
+                    } icon: { Image(systemName: "chevron.right.circle.fill") }
+                        .font(.callout.weight(.semibold)).foregroundStyle(.white)
+                }
                 Text(summary).font(.callout).foregroundStyle(.white.opacity(0.92)).lineLimit(2)
             }
             Spacer()
@@ -63,7 +86,11 @@ private struct NetworkHero: View {
         }
         .padding(16)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LinearGradient(colors: colors(tone), startPoint: .topLeading, endPoint: .bottomTrailing)))
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
+
+    /// Other findings worth a look besides `top`.
+    private var others: Int { max(store.insights.filter { $0.tone >= .warning }.count - 1, 0) }
 
     private func speed(_ symbol: String, _ v: Double?) -> some View {
         VStack(alignment: .trailing, spacing: 1) {
@@ -89,9 +116,8 @@ private struct NetworkHero: View {
         case .critical: return "Connection problem"
         case .warning:
             // Checkup can say the internet is healthy (no loss, quick) while a warning here is about
-            // something else, such as resent packets; say it works, and that there is something to see.
-            let n = store.insights.filter { $0.tone >= .warning }.count
-            return "Working, \(n) thing\(n == 1 ? "" : "s") to check"
+            // something else, such as resent packets; say it works, and name it on the next line.
+            return "Working, but worth a look"
         default: return "Connection is healthy"
         }
     }
