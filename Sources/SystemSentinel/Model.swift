@@ -333,6 +333,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         super.init()
         folderChurn.start()
         Model.current = self
+        if Model.snapshotDir == nil { DispatchQueue.main.async { Look.apply() } }
         storage.toast = { [weak self] in self?.showToast($0) }
         checkup.toast = { [weak self] in self?.showToast($0) }
         storage.ran = { [weak self] in self?.taskHealth.ran($0) }

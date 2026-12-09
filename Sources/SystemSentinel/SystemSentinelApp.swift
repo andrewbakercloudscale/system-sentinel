@@ -138,6 +138,9 @@ struct SystemSentinelApp: App {
 
 struct MenuView: View {
     @ObservedObject var model: Model
+    @AppStorage(Look.key) private var look = Look.system.rawValue
+    private var dazzle: Bool { look == Look.dazzle.rawValue }
+    @Environment(\.colorScheme) private var colorScheme
     /// Opens where it was left, across relaunches; Checkup only the first time.
     @State var tab: Tab = MenuView.lastTab
     /// Snapshots pick the page inside a tab rather than using the remembered one.
@@ -260,6 +263,9 @@ struct MenuView: View {
             footer
         }
         .padding(14)
+        .background { if dazzle { DazzleBackdrop() } }
+        // Dazzle is always dark underneath, whatever the window was given.
+        .environment(\.colorScheme, dazzle ? .dark : colorScheme)
         // The panel is fixed; the window fills whatever size it is dragged to. Never narrower than
         // the panel: the Processes columns are laid out for at least that width.
         .frame(minWidth: Self.width, maxWidth: inWindow ? .infinity : Self.width,
@@ -284,7 +290,7 @@ struct MenuView: View {
                 HStack(spacing: 10) {
                     SymbolTile(symbol: "cpu", color: Color(hex: "#dc2626"), size: 28)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("System Sentinel").font(.headline)
+                        Text("System Sentinel").font(.headline).dazzleText(dazzle)
                         if let rel = model.update {
                             Text("v\(Model.appVersion) is out of date  ·  v\(rel.version) is out").font(.caption.weight(.semibold)).foregroundStyle(Self.updateColor)
                         } else {
@@ -557,6 +563,7 @@ struct SettingsDraft: Equatable {
     var alertHangs: Bool
     var historyDays: Int
     var refresh: RefreshDraft
+    var appearance: String
 
     @MainActor init(_ m: Model) {
         threshold = m.threshold; window = m.windowSeconds; login = m.launchAtLogin
@@ -572,6 +579,7 @@ struct SettingsDraft: Equatable {
         stopIdleScreenHelper = m.stopIdleScreenHelper
         alertHangs = m.alertHangs
         historyDays = m.retentionDays
+        appearance = Look.current.rawValue
         refresh = RefreshDraft(processes: RefreshRates.clamp(m.refreshProcesses, RefreshRates.processes),
                                memory: RefreshRates.clamp(m.refreshMemory, RefreshRates.followers),
                                gpu: RefreshRates.clamp(m.refreshGPU, RefreshRates.followers),
@@ -601,6 +609,10 @@ struct SettingsDraft: Equatable {
         m.refreshSleep = refresh.sleep
         if m.refreshProcesses != refresh.processes { m.refreshProcesses = refresh.processes }
         if m.refreshEnergy != refresh.energy { m.refreshEnergy = refresh.energy }
+        if appearance != Look.current.rawValue {
+            UserDefaults.standard.set(appearance, forKey: Look.key)
+            Look.apply()
+        }
     }
 }
 
@@ -710,6 +722,7 @@ struct SettingsView: View {
                 Text("Trends and insights only cover the time System Sentinel is running. If it ever crashes it opens again by itself; quitting it from the menu keeps it quit.")
                     .font(.caption2).foregroundStyle(.secondary)
             }
+            AppearanceCard(look: draft.appearance)
             MenuBarSettingsCard(model: model, draft: draft)
             AlarmsSettingsCard(model: model, draft: draft)
             Card(title: "Network", symbol: "network", tint: Tab.network.color) {
