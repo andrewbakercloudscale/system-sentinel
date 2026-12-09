@@ -862,6 +862,20 @@ enum Snapshot {
             try? rep.representation(using: .png, properties: [:])?
                 .write(to: URL(fileURLWithPath: dir).appendingPathComponent("about-\(appearance == .aqua ? "light" : "dark").png"))
         }
+        // The permissions window.
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let host = NSHostingView(rootView: PermissionsSheet(permissions: model.permissions).background(Color(nsColor: .windowBackgroundColor)))
+            host.appearance = NSAppearance(named: appearance)
+            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 900), styleMask: [.borderless], backing: .buffered, defer: false)
+            win.appearance = NSAppearance(named: appearance)
+            win.contentView = host
+            host.frame = NSRect(x: 0, y: 0, width: 600, height: 900)
+            host.layoutSubtreeIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?
+                .write(to: URL(fileURLWithPath: dir).appendingPathComponent("permissions-\(appearance == .aqua ? "light" : "dark").png"))
+        }
         // The welcome, each step.
         for step in 0..<WelcomeView.steps {
             let host = NSHostingView(rootView: WelcomeView(model: model, permissions: model.permissions, step: step)

@@ -8,5 +8,8 @@
 <dict>
     <key>com.apple.security.automation.apple-events</key>
     <true/>
+    <!-- Location, only so macOS reveals the Wi-Fi network's name (Settings, Permissions). -->
+    <key>com.apple.security.personal-information.location</key>
+    <true/>
 </dict>
 </plist>

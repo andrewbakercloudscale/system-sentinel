@@ -34,6 +34,10 @@
 	<string>System Sentinel measures folder sizes to show where disk space goes and to offer cleanups. Nothing leaves your Mac.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>CloudScale Consulting</string>
+	<key>NSLocationUsageDescription</key>
+	<string>System Sentinel uses Location only to read the Wi-Fi network name, which macOS hides without it, to name the network on the Network tab and in its problem log. It never records where you are.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>System Sentinel uses Location only to read the Wi-Fi network name, which macOS hides without it. It never records where you are.</string>
 	<key>NSRemovableVolumesUsageDescription</key>
 	<string>System Sentinel measures folder sizes to show where disk space goes and to offer cleanups. Nothing leaves your Mac.</string>
 </dict>

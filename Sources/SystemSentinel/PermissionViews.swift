@@ -1,4 +1,5 @@
 import AppKit
+import CoreLocation
 import SentinelCore
 import SwiftUI
 import UserNotifications
@@ -16,6 +17,31 @@ final class Permissions: ObservableObject {
         let why: String
         let symbol: String
         var state: State
+        /// Shown with an OPTIONAL badge; not asked for by Grant All and not nagged about.
+        var optional = false
+    }
+
+    /// Folders macOS asks about one at a time unless Full Disk Access is on.
+    static let folders: [(id: String, title: String, why: String, symbol: String, dir: FileManager.SearchPathDirectory)] = [
+        ("desktop", "Desktop folder", "Measure what is on your Desktop in Storage.", "menubar.dock.rectangle", .desktopDirectory),
+        ("documents", "Documents folder", "Measure Documents in Storage and find its biggest files.", "doc.on.doc", .documentDirectory),
+        ("downloads", "Downloads folder", "List old and large downloads, and move the ones you pick to the Trash.", "arrow.down.circle", .downloadsDirectory),
+    ]
+
+    private static func asked(_ id: String) -> Bool { UserDefaults.standard.bool(forKey: "perm.asked.\(id)") }
+    private static func canList(_ dir: FileManager.SearchPathDirectory) -> Bool {
+        guard let u = FileManager.default.urls(for: dir, in: .userDomainMask).first else { return false }
+        return (try? FileManager.default.contentsOfDirectory(atPath: u.path)) != nil
+    }
+
+    /// Location, only for the Wi-Fi network's name: macOS hides it from apps without it.
+    private let location = CLLocationManager()
+    private var locationState: State {
+        switch location.authorizationStatus {
+        case .authorizedAlways, .authorized: .granted
+        case .denied, .restricted: .denied
+        default: .notAsked
+        }
     }
 
     @Published var items: [Item] = []
@@ -37,8 +63,11 @@ final class Permissions: ObservableObject {
         }
     }
 
-    /// Not granted yet. Unknown (an app that is not running) does not nag.
-    var missing: [Item] { items.filter { $0.state == .notAsked || $0.state == .denied } }
+    /// Not granted yet. Unknown (an app that is not running) and optional ones do not nag.
+    var missing: [Item] { items.filter { !$0.optional && ($0.state == .notAsked || $0.state == .denied) } }
+
+    /// The permissions window: every permission on one screen, as Easy FTP has it.
+    func showWindow() { PermissionsWindow.show(self) }
 
     func refresh() {
         var list: [Item] = [
@@ -46,6 +75,14 @@ final class Permissions: ObservableObject {
                  why: "Measures the Trash, Mail, Messages and other apps' data, and stops macOS asking about Desktop, Documents and Downloads one folder at a time. Without it, Storage leaves those folders out.",
                  symbol: "lock.open.fill", state: Self.hasFullDiskAccess() ? .granted : .notAsked),
         ]
+        let fda = Self.hasFullDiskAccess()
+        for f in Self.folders {
+            // Reading a folder is what makes macOS ask, so only after Allow was pressed once.
+            let s: State = fda ? .granted : Self.asked(f.id) ? (Self.canList(f.dir) ? .granted : .denied) : .notAsked
+            list.append(Item(id: f.id, title: f.title, why: f.why, symbol: f.symbol, state: s, optional: true))
+        }
+        list.append(Item(id: "location", title: "Wi-Fi name", why: "macOS shows an app the Wi-Fi network's name only with Location access. System Sentinel uses it to name the network in Network and in its problem log, nothing else.",
+                         symbol: "location.fill", state: locationState, optional: true))
         for a in Self.automated where a.id == "com.apple.finder" || NSWorkspace.shared.urlForApplication(withBundleIdentifier: a.id) != nil {
             let s: State
             switch Self.automation(a.id, ask: false) {
@@ -54,7 +91,7 @@ final class Permissions: ObservableObject {
             case OSStatus(errAEEventWouldRequireUserConsent): s = .notAsked
             default: s = .unknown // the app is not running, so macOS cannot say
             }
-            list.append(Item(id: a.id, title: "Control \(a.name)", why: a.why, symbol: "applescript.fill", state: s))
+            list.append(Item(id: a.id, title: "Control \(a.name)", why: a.why, symbol: "applescript.fill", state: s, optional: true))
         }
         let current = items.first { $0.id == "notifications" }?.state ?? .unknown
         list.insert(Item(id: "notifications", title: "Notifications", why: "Alarms, runaway processes, updates and the weekly report. Without it, you only see them when you open System Sentinel.",
@@ -87,7 +124,7 @@ final class Permissions: ObservableObject {
         case .granted: break
         default: askNotifications()
         }
-        let ids = items.filter { $0.id.contains(".") && $0.state != .granted }.map(\.id)
+        let ids = items.filter { $0.id.contains(".") && !$0.optional && $0.state != .granted }.map(\.id)
         Task.detached {
             for id in ids { await Permissions.askAutomation(id) }
             await MainActor.run {
@@ -100,6 +137,19 @@ final class Permissions: ObservableObject {
     func request(_ item: Item) {
         switch item.id {
         case "fda": openFullDiskAccess()
+        case "location":
+            if item.state == .denied { Permissions.showSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices") }
+            else {
+                location.requestWhenInUseAuthorization()
+                for d in [2.0, 6.0, 15.0] { DispatchQueue.main.asyncAfter(deadline: .now() + d) { self.refresh() } }
+            }
+        case let id where Self.folders.contains { $0.id == id }:
+            guard let f = Self.folders.first(where: { $0.id == id }) else { return }
+            let had = Self.asked(id)
+            UserDefaults.standard.set(true, forKey: "perm.asked.\(id)")
+            // macOS asks only once; after a no, only System Settings can change it.
+            if !Self.canList(f.dir), had { Permissions.showSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") }
+            refresh()
         case "notifications":
             if item.state == .denied { Permissions.showNotificationSettings() } else { askNotifications() }
         default:
@@ -252,6 +302,14 @@ struct PermissionsBanner: View {
             }
             .buttonStyle(.plain)
             .tip("Hide this banner. Settings, Permissions has the same buttons")
+            Button { permissions.showWindow() } label: {
+                Label("Review", systemImage: "list.bullet.rectangle")
+                    .font(.callout.weight(.medium)).foregroundStyle(.white)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(Capsule().strokeBorder(.white.opacity(0.8), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .tip("Every permission on one screen: what each is for, and which are allowed")
             Button { permissions.requestAll() } label: {
                 Label("Grant all", systemImage: "hand.raised.fill")
                     .font(.callout.weight(.semibold)).foregroundStyle(tint)
@@ -272,7 +330,11 @@ struct PermissionsCard: View {
 
     var body: some View {
         Card(title: "Permissions", symbol: "checkmark.shield.fill", tint: Color(hex: "#7c3aed"),
-             trailing: AnyView(Button("Check again") { permissions.refresh() }.buttonStyle(.link).font(.caption))) {
+             trailing: AnyView(HStack(spacing: 10) {
+                 Button("Check again") { permissions.refresh() }.buttonStyle(.link).font(.caption)
+                 Button("Show all") { permissions.showWindow() }.buttonStyle(.link).font(.caption)
+                     .tip("Every permission on one screen, with Grant All")
+             })) {
             ForEach(permissions.items) { p in
                 HStack(spacing: 10) {
                     Image(systemName: p.state == .granted ? "checkmark.circle.fill" : (p.state == .denied ? "xmark.circle.fill" : "circle.dashed"))
@@ -336,5 +398,99 @@ struct PermissionsGate: View {
     @ObservedObject var permissions: Permissions
     var body: some View {
         if !permissions.dismissed, !permissions.missing.isEmpty { PermissionsBanner(permissions: permissions) }
+    }
+}
+
+/// Every permission on one screen with Grant All, in its own window (copied from Easy FTP's).
+struct PermissionsSheet: View {
+    @ObservedObject var permissions: Permissions
+    var close: () -> Void = {}
+    private let poll = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: "lock.shield.fill").font(.system(size: 30)).foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Permissions").font(.title2.weight(.bold))
+                    Text("macOS asks for each one; System Sentinel never gets more than you allow.").font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            .padding(20)
+            Divider()
+            ScrollView {
+                VStack(spacing: 10) {
+                    ForEach(permissions.items) { p in row(p) }
+                }
+                .padding(20)
+            }
+            Divider()
+            HStack {
+                Button("Open Privacy Settings") { Permissions.showSettings("x-apple.systempreferences:com.apple.preference.security?Privacy") }
+                Spacer()
+                Button("Done") { close() }.keyboardShortcut(.cancelAction)
+                Button("Grant All") { permissions.requestAll() }
+                    .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                    .disabled(permissions.missing.isEmpty)
+            }
+            .controlSize(.large)
+            .padding(16)
+        }
+        .frame(width: 600)
+        .onReceive(poll) { _ in permissions.refresh() }
+    }
+
+    private func row(_ p: Permissions.Item) -> some View {
+        HStack(alignment: .center, spacing: 14) {
+            Image(systemName: p.symbol).font(.system(size: 18)).foregroundStyle(Color.accentColor).frame(width: 28)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text(p.title).font(.headline)
+                    if p.optional {
+                        Text("OPTIONAL").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                            .padding(.horizontal, 6).padding(.vertical, 1)
+                            .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.6)))
+                    }
+                }
+                Text(p.why).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 10)
+            switch p.state {
+            case .granted:
+                Label("Allowed", systemImage: "checkmark.circle.fill").font(.callout.weight(.semibold)).foregroundStyle(.green)
+            case .denied:
+                Button(p.id == "fda" ? "Open Settings" : "Fix in Settings") { permissions.request(p) }
+            case .notAsked:
+                Button(p.id == "fda" ? "Open Settings" : "Allow") { permissions.request(p) }
+            case .unknown:
+                Button("Allow") { permissions.request(p) }
+                    .tip("macOS can only say once the app is running; Allow opens it in the background and asks")
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.2)))
+    }
+}
+
+@MainActor
+enum PermissionsWindow {
+    private static var window: NSWindow?
+
+    static func show(_ permissions: Permissions) {
+        permissions.refresh()
+        if window == nil {
+            let host = NSHostingController(rootView: PermissionsSheet(permissions: permissions) { PermissionsWindow.window?.close() })
+            let w = NSWindow(contentViewController: host)
+            w.title = "System Sentinel Permissions"
+            w.styleMask = [.titled, .closable]
+            w.isReleasedWhenClosed = false
+            w.setContentSize(NSSize(width: 600, height: 720))
+            w.center()
+            w.dropContentOnClose { window = nil }
+            window = w
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
     }
 }
