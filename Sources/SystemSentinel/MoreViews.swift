@@ -654,6 +654,7 @@ struct MenuBarSettingsCard: View {
             Text("The figures at the top of this panel, beside All clear. Each is coloured green, amber or red, and opens the tab that explains it.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
+        .environment(\.cardSave, model.cardSave(.menuBar))
         Card(title: "Heat and power alerts", symbol: "thermometer.sun.fill", tint: Theme.heat(90)) {
             Toggle("Pop up an alert when the Mac runs hot or draws a lot of power", isOn: $draft.alertHeat).toggleStyle(.switch)
             VStack(alignment: .leading, spacing: 4) {
@@ -668,6 +669,7 @@ struct MenuBarSettingsCard: View {
             .disabled(!draft.alertHeat)
             Text(heatHelp).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
+        .environment(\.cardSave, model.cardSave(.heat))
         Card(title: "Sleep blockers", symbol: "moon.zzz.fill", tint: Color(hex: "#6366f1")) {
             Toggle("Notify when something keeps the Mac awake too long", isOn: $draft.alertBlockers).toggleStyle(.switch)
             Stepper("After \(Int(draft.blockerHours)) \(draft.blockerHours == 1 ? "hour" : "hours")", value: $draft.blockerHours, in: 1...24)
@@ -675,6 +677,7 @@ struct MenuBarSettingsCard: View {
             Text("Once per hold: a forgotten caffeinate, a stuck download, a video call left open.")
                 .font(.caption2).foregroundStyle(.secondary)
         }
+        .environment(\.cardSave, model.cardSave(.blockers))
     }
 }
 

@@ -1,5 +1,6 @@
 import AppKit
 import CoreLocation
+import CoreWLAN
 import SentinelCore
 import SwiftUI
 import UserNotifications
@@ -96,6 +97,8 @@ final class Permissions: ObservableObject {
         let current = items.first { $0.id == "notifications" }?.state ?? .unknown
         list.insert(Item(id: "notifications", title: "Notifications", why: "Alarms, runaway processes, updates and the weekly report. Without it, you only see them when you open System Sentinel.",
                          symbol: "bell.badge.fill", state: current), at: 0)
+        // A test result from before a permission changed would contradict its new tick.
+        for i in list where items.first(where: { $0.id == i.id })?.state != i.state { tested[i.id] = nil }
         if list != items { items = list }
         // Outside an app bundle (the bare binary from a dev build) the notification center
         // aborts the process on first use.
@@ -195,6 +198,18 @@ final class Permissions: ObservableObject {
             let ok = Permissions.hasFullDiskAccess()
             tested[item.id] = ok ? (true, "Read the Trash and Safari's folder: access works.")
                                  : (false, "Still blocked. Turn System Sentinel on in Full Disk Access, then quit and reopen it.")
+        case "location":
+            // Location only matters for reading the Wi-Fi name, so test exactly that.
+            let state = locationState
+            let ssid = CWWiFiClient.shared().interface()?.ssid()
+            tested[item.id] = ssid != nil ? (true, "Read the Wi-Fi name, \"\(ssid!)\": access works.")
+                : state == .granted ? (true, "Allowed. No Wi-Fi name to read right now (on Ethernet or Wi-Fi off).")
+                : state == .denied ? (false, "Refused. Turn System Sentinel on in Privacy & Security, Location Services. Optional: without it, networks show without their name.")
+                : (false, "Not allowed yet. Optional: without it, networks show without their name.")
+        case let id where Permissions.folders.contains { $0.id == id }:
+            let f = Permissions.folders.first { $0.id == id }!
+            tested[id] = Self.canList(f.dir) ? (true, "Read the folder: access works.")
+                : (false, "Blocked. Turn it on in Privacy & Security, Files and Folders, or give Full Disk Access.")
         default:
             let id = item.id
             let name = Permissions.automated.first { $0.id == id }?.name ?? id

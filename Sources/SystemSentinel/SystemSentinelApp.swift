@@ -619,6 +619,58 @@ struct SettingsDraft: Equatable {
     }
 }
 
+/// The Settings cards, each saved on its own.
+enum SettingsSection {
+    case badActor, startup, appearance, menuBar, heat, blockers, alarms, network, reports, refresh, history, cleanup, updates
+
+    /// Copies this card's fields from `e` into `d`.
+    func copy(into d: inout SettingsDraft, from e: SettingsDraft) {
+        switch self {
+        case .badActor: d.threshold = e.threshold; d.window = e.window; d.stopIdleScreenHelper = e.stopIdleScreenHelper; d.alertHangs = e.alertHangs
+        case .startup: d.login = e.login
+        case .appearance: d.appearance = e.appearance
+        case .menuBar: d.menuBarShows = e.menuBarShows; d.headerChips = e.headerChips
+        case .heat: d.alertHeat = e.alertHeat; d.heatWatts = e.heatWatts; d.heatMinutes = e.heatMinutes
+        case .blockers: d.alertBlockers = e.alertBlockers; d.blockerHours = e.blockerHours
+        case .alarms:
+            d.alarmCPU = e.alarmCPU; d.alarmCPUPercent = e.alarmCPUPercent; d.alarmCPUMinutes = e.alarmCPUMinutes
+            d.alarmSwap = e.alarmSwap; d.alarmSwapGB = e.alarmSwapGB
+            d.alarmPressure = e.alarmPressure; d.alarmPressureMinutes = e.alarmPressureMinutes
+            d.alarmDisk = e.alarmDisk; d.alarmDiskGB = e.alarmDiskGB
+            d.alarmRunaway = e.alarmRunaway; d.alarmRunawayGB = e.alarmRunawayGB
+        case .network: d.dnsWorkHost = e.dnsWorkHost; d.hotspotAlerts = e.hotspotAlerts
+        case .reports: d.weeklyReport = e.weeklyReport
+        case .refresh: d.refresh = e.refresh
+        case .history: d.historyDays = e.historyDays
+        case .cleanup: d.cleanup = e.cleanup
+        case .updates: d.autoUpdateCheck = e.autoUpdateCheck
+        }
+    }
+}
+
+extension Model {
+    /// Save and Revert for one Settings card: only that card's changes, the others' stay pending.
+    @MainActor func cardSave(_ section: SettingsSection) -> CardSave {
+        let saved = SettingsDraft(self)
+        var mine = saved
+        if let e = settingsEdits { section.copy(into: &mine, from: e) }
+        return CardSave(dirty: mine != saved,
+            save: { [weak self] in
+                guard let self, let e = self.settingsEdits else { return }
+                var only = SettingsDraft(self)
+                section.copy(into: &only, from: e)
+                only.apply(to: self)
+                if e == SettingsDraft(self) { self.settingsEdits = nil }
+                self.lastAction = "Settings saved"
+            },
+            revert: { [weak self] in
+                guard let self, var e = self.settingsEdits else { return }
+                section.copy(into: &e, from: SettingsDraft(self))
+                self.settingsEdits = e == SettingsDraft(self) ? nil : e
+            })
+    }
+}
+
 /// How often each kind of reading is taken, as edited in Settings.
 struct RefreshDraft: Equatable {
     var processes: Double, memory: Double, gpu: Double, power: Double, energy: Double, sleep: Double
@@ -684,7 +736,6 @@ struct SettingsView: View {
     }
     private var t: Double { draft.wrappedValue.threshold }
     private var w: Double { draft.wrappedValue.window }
-    private var dirty: Bool { edits.map { $0 != SettingsDraft(model) } ?? false }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -719,13 +770,15 @@ struct SettingsView: View {
                 Text("A notification when an app shows the spinning wheel for 10 seconds, with the likely reason. Every hang is listed on the Events tab either way.")
                     .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            .environment(\.cardSave, model.cardSave(.badActor))
             Card(title: "Startup", symbol: "power", tint: Tab.processes.color) {
                 Toggle("Launch System Sentinel at login", isOn: draft.login)
                     .toggleStyle(.switch)
                 Text("Trends and insights only cover the time System Sentinel is running. If it ever crashes it opens again by itself; quitting it from the menu keeps it quit.")
                     .font(.caption2).foregroundStyle(.secondary)
             }
-            AppearanceCard(look: draft.appearance)
+            .environment(\.cardSave, model.cardSave(.startup))
+            AppearanceCard(look: draft.appearance).environment(\.cardSave, model.cardSave(.appearance))
             MenuBarSettingsCard(model: model, draft: draft)
             AlarmsSettingsCard(model: model, draft: draft)
             Card(title: "Network", symbol: "network", tint: Tab.network.color) {
@@ -737,37 +790,20 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Toggle("Notify when the Mac joins a phone's hotspot, and as mobile data adds up", isOn: draft.hotspotAlerts).toggleStyle(.switch)
             }
+            .environment(\.cardSave, model.cardSave(.network))
             Card(title: "Reports", symbol: "calendar.badge.clock", tint: Tab.events.color) {
                 Toggle("Weekly report notification, Monday morning", isOn: draft.weeklyReport).toggleStyle(.switch)
                 Text("Top apps, CPU hours, time on battery and average power draw for the last 7 days. The same report is always on the Events tab.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            RefreshSettingsCard(rates: draft.refresh)
-            HistorySettingsCard(days: draft.historyDays)
-            CleanupSettingsCard(store: model.storage.cleanup, settings: draft.cleanup, dirty: dirty)
-            UpdatesCard(model: model, auto: draft.autoUpdateCheck)
+            .environment(\.cardSave, model.cardSave(.reports))
+            RefreshSettingsCard(rates: draft.refresh).environment(\.cardSave, model.cardSave(.refresh))
+            HistorySettingsCard(days: draft.historyDays).environment(\.cardSave, model.cardSave(.history))
+            CleanupSettingsCard(store: model.storage.cleanup, settings: draft.cleanup, dirty: model.cardSave(.cleanup).dirty)
+                .environment(\.cardSave, model.cardSave(.cleanup))
+            UpdatesCard(model: model, auto: draft.autoUpdateCheck).environment(\.cardSave, model.cardSave(.updates))
             PermissionsCard(permissions: model.permissions)
             DiagnosticsCard(model: model)
-            HStack(spacing: 8) {
-                if dirty {
-                    Label("Unsaved changes", systemImage: "pencil.circle.fill").font(.caption.weight(.semibold)).foregroundStyle(Tab.events.color)
-                }
-                Spacer()
-                Button("Revert") { edits = nil }
-                    .disabled(!dirty)
-                    .tip("Throw away the changes on this page")
-                Button {
-                    edits?.apply(to: model)
-                    edits = nil
-                    model.lastAction = "Settings saved"
-                } label: {
-                    Label("Save", systemImage: "checkmark").frame(minWidth: 60)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.rules)
-                .keyboardShortcut(.defaultAction)
-                .disabled(!dirty)
-            }
             Card(title: "Safety", symbol: "shield.lefthalf.filled", tint: Tab.settings.color) {
                 Text("Protected and never killed automatically: WindowServer, kernel_task, launchd, loginwindow, Finder, Dock and other core macOS processes; these get a sudo button instead. Root processes can be killed by hand (asks for your password), never automatically. Auto-kill stops after 3 kills of the same app in an hour.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

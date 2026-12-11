@@ -80,6 +80,7 @@ struct AlarmsSettingsCard: View {
                 }
             }
         }
+        .environment(\.cardSave, model.cardSave(.alarms))
     }
 
     private func row<C: View>(on: Binding<Bool>, title: String, now: String, @ViewBuilder limits: () -> C) -> some View {

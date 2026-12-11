@@ -100,6 +100,7 @@ struct Card<Content: View>: View {
     var fill = false
     @ViewBuilder var content: Content
     @AppStorage(Look.key) private var look = Look.system.rawValue
+    @Environment(\.cardSave) private var cardSave
 
     var body: some View {
         let dazzle = look == Look.dazzle.rawValue
@@ -121,7 +122,10 @@ struct Card<Content: View>: View {
             }
             // One stack for the content: padding a bare list of views pads each one, which put
             // 24 points between every line of a card.
-            VStack(alignment: .leading, spacing: 10) { content }.padding(12)
+            VStack(alignment: .leading, spacing: 10) {
+                content.environment(\.cardSave, nil)
+                if let save = cardSave, save.dirty { CardSaveBar(save: save, tint: tint) }
+            }.padding(12)
         }
         .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil, alignment: .topLeading)
         // The shadow belongs to the card's shape alone: on the whole card it was worked out
@@ -134,6 +138,38 @@ struct Card<Content: View>: View {
             if dazzle { DazzleRim(angle: Double(title?.count ?? 0) * 47) }
             else { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.cardStroke, lineWidth: 1.5) }
         }
+    }
+}
+
+/// Save and Revert for one Settings card, shown inside it while it has unsaved changes.
+struct CardSave {
+    var dirty: Bool
+    var save: () -> Void
+    var revert: () -> Void
+}
+
+private struct CardSaveKey: EnvironmentKey { static let defaultValue: CardSave? = nil }
+extension EnvironmentValues {
+    var cardSave: CardSave? {
+        get { self[CardSaveKey.self] }
+        set { self[CardSaveKey.self] = newValue }
+    }
+}
+
+struct CardSaveBar: View {
+    let save: CardSave
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Label("Unsaved changes", systemImage: "pencil.circle.fill").font(.callout.weight(.semibold)).foregroundStyle(tint)
+            Spacer()
+            Button("Revert", action: save.revert).tip("Throw away the changes in this panel")
+            Button(action: save.save) { Label("Save", systemImage: "checkmark").frame(minWidth: 60) }
+                .buttonStyle(.borderedProminent).tint(Theme.rules)
+        }
+        .padding(.top, 4)
+        .overlay(alignment: .top) { Rectangle().fill(tint.opacity(0.35)).frame(height: 1).offset(y: -4) }
     }
 }
 
