@@ -1,67 +1,82 @@
 # Plan: Auto Clean-up
 
-Decided (2026-12-11):
-- A safe set cleans itself weekly; everything else is opt-in.
-- Caches, temp files and logs are deleted. Downloads, installers and the Trash's own items follow their own rules (below).
-- Under 10% free (configurable), the enabled categories run at once.
+## Rules (owner, 2026-12-11)
+
+- **Nothing is automatic until the user turns it on.** Every category starts off.
+- **Nothing is deleted.** Clean-up only ever moves files to the Trash, where they can be put back.
+- **Emptying the Trash is its own permission**, off by default, and never empties all of it:
+  it removes only items that have been in the Trash longer than a minimum the user sets
+  (default 7 days). Newer items always stay.
+- The user is asked once: a setup screen at first launch (new installs) or the first launch
+  after the update that adds this (existing installs). Afterwards it lives in Settings, Clean-up.
+- Under 10% free (configurable), the categories the user turned on run at once.
+
+## Setup screen (first launch)
+
+"Set up automatic clean-up": one row per category with its size on this Mac today, a tick-box
+(all unticked), and the age limit. Buttons: "Save" and "Not now". "Not now" leaves everything
+off and shows a one-line reminder on the Storage tab, not a nag. It can be opened again from
+Settings, Clean-up ("Review choices").
 
 ## What this Mac holds today (measured)
 
-| Place | Size | Safe? |
-|---|---|---|
-| ~/Library/Caches | 22 GB (go-build 11 GB, Google 3 GB, codex 2 GB, trivy 1.7 GB, Playwright 1.6 GB, Homebrew 1 GB) | Rebuilt by their apps |
-| ~/.cache | 9 GB (uv 4.9 GB, puppeteer 1.9 GB, codex runtimes 1.2 GB, zig 0.7 GB) | Rebuilt on next use |
-| ~/.npm | 2.3 GB | Rebuilt |
-| Chrome Service Worker | 3.3 GB | Rebuilt per site |
-| Docker | 4.3 GB | Not ours to clean (images) |
-| Xcode DerivedData | 1 GB | Rebuilt |
-| $TMPDIR | 0.4 GB | Old files only |
-| Logs | 0.3 GB | Yes |
-| Photos Library | 60 GB | **Never touched**: user content |
+| Place | Size |
+|---|---|
+| ~/Library/Caches | 22 GB (go-build 11 GB, Google 3 GB, codex 2 GB, trivy 1.7 GB, Playwright 1.6 GB, Homebrew 1 GB) |
+| ~/.cache | 9 GB (uv 4.9 GB, puppeteer 1.9 GB, codex runtimes 1.2 GB, zig 0.7 GB) |
+| ~/.npm | 2.3 GB |
+| Chrome Service Worker | 3.3 GB |
+| Xcode DerivedData | 1 GB |
+| $TMPDIR | 0.4 GB |
+| Logs | 0.3 GB |
+| Photos Library | 60 GB: **never touched** |
 
-About 35 GB is rebuildable cache: the "432 GB used" the recommender saw is really ~395 GB.
+## Categories (all off until chosen; every one moves to the Trash)
 
-## Categories
+1. Temporary files: `$TMPDIR` items not modified for N days (default 3).
+2. Logs: `~/Library/Logs` files over N days (default 30).
+3. Developer caches: Xcode DerivedData, Homebrew, npm/yarn/pnpm, pip/uv, go-build, Playwright/Puppeteer browsers unused for 30 days.
+4. App caches of apps that are not running (the existing Caches card, on a schedule).
+5. Browser caches while the browser is closed.
+6. Old downloads: not opened in N days (default 90).
+7. Installers: `.dmg`/`.pkg`/`.zip` of apps already installed.
+8. Old `node_modules` (project untouched 90 days).
 
-**Safe set (on by default, weekly):**
-1. Temporary files: `$TMPDIR` and `/private/var/tmp` items not modified for 3 days.
-2. Logs: `~/Library/Logs` files over 30 days.
-3. Trash: items in the Trash for more than 30 days (date put back from `.DS_Store`/ctime).
-4. Developer caches: Xcode DerivedData, old simulators (`xcrun simctl delete unavailable`), Homebrew (`brew cleanup`), npm/yarn/pnpm, pip/uv, go-build, Playwright/Puppeteer browsers not used in 30 days.
+**Separate permission: Empty old Trash items.** Off by default. "Keep at least [7] days in the
+Trash." Removes only items whose time in the Trash (ctime, which the move into the Trash sets;
+the app also records when it trashed something itself) is past that. Needs Full Disk Access,
+which macOS requires to read the Trash; without it the row says so and links to the
+Permissions window.
 
-**Opt-in:**
-5. App caches (`~/Library/Caches/*`) of apps that are not running: the existing Caches card, on a schedule.
-6. Browser caches (Chrome, Edge, Brave, Safari) while the browser is closed.
-7. Old downloads: not opened in N days (default 90) → Trash.
-8. Installers: `.dmg`/`.pkg`/`.zip` of apps already installed → Trash.
-9. Old `node_modules` (project untouched 90 days) → delete.
-10. Time Machine local snapshots: thin when space is low.
+**Never:** Photos, Music, Movies, Documents, Desktop, Mail, iCloud Drive, Docker images, iOS
+backups, anything outside the folders above, symlinks, open files.
 
-**Never:** Photos, Music, Movies, Documents, Desktop, Mail, iCloud Drive, Docker images, iOS backups (shown, not cleaned).
+## Settings (Settings, Clean-up, via Save/Revert)
 
-## Settings (Settings › Clean-up, via Save/Revert)
-
-- Master switch, schedule (daily / weekly / monthly) and the low-space level (10%).
-- One row per category: tick-box, age threshold, current size, "Clean now".
-- Exclusions list (folders or cache ids never to touch).
-- "Quit apps first" off: running apps' caches are skipped instead.
+- Schedule (daily / weekly / monthly) and the low-space level (10%).
+- One row per category: tick-box, age limit, size now, "Clean now".
+- Trash: tick-box "Empty items older than [7] days", size of those items now.
+- Exclusions (folders or cache ids never touched).
+- "Review choices" reopens the setup screen.
 
 ## Safety
 
-- Every run writes a log (what, where, bytes), kept 30 days, shown as "Last clean-up freed 18 GB" with Show details.
-- Dry-run preview before the first automatic run: what would go, with sizes.
-- Skips anything open (`lsof` check for caches), anything outside the listed folders, and symlinks.
-- Trash and Downloads go to the Trash, so they can be undone; caches are deleted (moving them frees nothing).
+- Every run is logged (what, where, bytes), kept 30 days: "Last clean-up moved 18 GB to the
+  Trash" with Show details and Put back (Finder's put-back for items still in the Trash).
+- A caches move skips apps that are running and files open (`lsof`).
+- The Trash empty never touches items newer than the minimum, even under low space.
 
-## Where it shows
+## Note on freed space
 
-- Storage tab: a "Clean-up" card with the reclaimable total per category and the last run.
-- Recommender: SSD sized without the reclaimable total (already done for clutter; extend to these categories).
-- Menu bar: no extra icon; a notification after a low-space run only.
+Moving to the Trash frees nothing until the Trash is emptied. With Trash emptying off, the
+Storage card says "18 GB in the Trash: freed once you empty it" with an Empty Trash button
+(the existing one, which asks).
 
 ## Build order
 
-1. `SentinelCore/Cleanup.swift`: categories, scan (size + age), plan, run, log; unit tests with a temp home.
-2. Storage tab card + Settings card (SettingsDraft).
-3. Scheduler in the storage timer + low-space trigger.
-4. Recommender uses the reclaimable total.
+1. `SentinelCore/Cleanup.swift`: categories, scan (size + age), plan, move to Trash, old-Trash
+   empty with the minimum age, run log; unit tests in a temporary home folder.
+2. Setup screen (first launch / first launch after update) and Settings, Clean-up (SettingsDraft).
+3. Storage tab Clean-up card.
+4. Scheduler in the storage timer, and the low-space trigger.
+5. Recommender subtracts what the chosen categories can free.
