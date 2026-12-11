@@ -57,6 +57,10 @@ extension Model {
 
         let disk = storage.disk
         let diskPoints = storage.history.since(now.addingTimeInterval(-30 * 86_400))
+        let diskDays = diskPoints.first.map { Double(Int(now.timeIntervalSince1970) - $0.t) / 86_400 } ?? 0
+        let kinds: [StorageAnalysis.Kind] = [.installers, .oldDownloads, .oldNodeModules, .unusedApps, .oldMovies]
+        let clutter = kinds.flatMap { StorageAnalysis.items($0, in: storage.found, at: now) }.reduce(UInt64(0)) { $0 + $1.bytes }
+            + (storage.caches ?? []).reduce(UInt64(0)) { $0 + $1.bytes }
         return DeviceAdvisor.Workload(
             days: sampledDays, cores: Int(cores), memory: ProcessInfo.processInfo.physicalMemory,
             disk: disk?.total ?? 0, diskUsed: disk.map { $0.total - min($0.available, $0.total) } ?? 0,
@@ -65,7 +69,8 @@ extension Model {
             memoryNeed: UInt64(DeviceAdvisor.percentile(need, 0.95)), memoryPeak: UInt64(need.max() ?? 0),
             pressureShare: mem.isEmpty ? 0 : Double(pressured) / Double(mem.count),
             gpuTypical: gpuFigures?.0, gpuBusy: gpuFigures?.1, gpuPeak: gpuFigures?.2,
-            gpuHours: gpu.isEmpty ? (recentGPU.isEmpty ? 0 : 1) : gpuHours, profiles: profiles)
+            gpuHours: gpu.isEmpty ? (recentGPU.isEmpty ? 0 : 1) : gpuHours, profiles: profiles,
+            diskDays: diskDays, diskClutter: clutter)
     }
 
     /// The built-in screen's diagonal in inches, rounded. nil on a desktop Mac or with the lid shut.

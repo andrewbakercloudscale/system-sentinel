@@ -108,6 +108,11 @@ public enum DeviceAdvisor {
         public var diskUsed: UInt64
         /// Bytes a day the disk is filling (negative when it is emptying). nil under a day of readings.
         public var diskGrowthPerDay: Double?
+        /// Days of disk history behind that growth.
+        public var diskDays: Double
+        /// Bytes of the used space that can simply be cleared: caches, installers, old
+        /// downloads and movies, unused apps, old node_modules.
+        public var diskClutter: UInt64
         /// CPU in cores busy: the middle hour, a busy hour (95th percentile) and the busiest.
         public var cpuTypical: Double
         public var cpuBusy: Double
@@ -130,7 +135,8 @@ public enum DeviceAdvisor {
         public init(days: Double, cores: Int, memory: UInt64, disk: UInt64, diskUsed: UInt64, diskGrowthPerDay: Double?,
                     cpuTypical: Double, cpuBusy: Double, cpuPeak: Double, memoryNeed: UInt64, memoryPeak: UInt64,
                     pressureShare: Double, gpuTypical: Double? = nil, gpuBusy: Double? = nil, gpuPeak: Double? = nil,
-                    gpuHours: Double = 0, profiles: [ProfileShare] = []) {
+                    gpuHours: Double = 0, profiles: [ProfileShare] = [], diskDays: Double = 30, diskClutter: UInt64 = 0) {
+            self.diskDays = diskDays; self.diskClutter = diskClutter
             self.days = days; self.cores = cores; self.memory = memory; self.disk = disk; self.diskUsed = diskUsed
             self.diskGrowthPerDay = diskGrowthPerDay; self.cpuTypical = cpuTypical; self.cpuBusy = cpuBusy
             self.cpuPeak = cpuPeak; self.memoryNeed = memoryNeed; self.memoryPeak = memoryPeak
@@ -211,6 +217,8 @@ public enum DeviceAdvisor {
 
     /// Days of history wanted before advising at all.
     public static let minimumDays = 2.0
+    /// Days of disk history before its growth rate sizes the SSD: a week can be one big download.
+    public static let minimumDiskDays = 14.0
 
     static let gb = 1_073_741_824.0
 
@@ -222,8 +230,12 @@ public enum DeviceAdvisor {
         guard w.days >= minimumDays else { return nil }
         let ram = Double(w.memory) / gb
         let needGB = Double(w.memoryNeed) / gb
-        let growth = max(w.diskGrowthPerDay ?? 0, 0)
+        // The SSD is the easy part: space can be cleared, so it never moves the chip, sizes
+        // for what is kept rather than clutter, and trusts a growth rate only after two weeks.
+        let growth = w.diskDays >= minimumDiskDays ? max(w.diskGrowthPerDay ?? 0, 0) : 0
         let usedGB = Double(w.diskUsed) / gb
+        let clutterGB = min(Double(w.diskClutter) / gb, usedGB)
+        let keptGB = usedGB - clutterGB
         let sustained = w.main.filter(\.sustained)
         let short = w.pressureShare >= shortOfMemory
         let gpu = w.gpuBusy ?? 0
@@ -252,7 +264,8 @@ public enum DeviceAdvisor {
         // Memory macOS fills is not memory the work needs: what matters is whether it ran
         // short. Not short: what busy minutes used. Short: a step above this Mac.
         let budgetMem = short ? max(needGB, ram) * 1.25 : needGB
-        let budgetDisk = (usedGB + growth * 730 / gb) * 1.3
+        // Everything on it today still fits, before any clearing.
+        let budgetDisk = max((keptGB + growth * 365 / gb) * 1.25, usedGB * 1.1)
         // The Neo only for light work: six cores, and no room above 8 GB later.
         let neoFits = budgetRung == 0 && w.cpuBusy < 3 && gpu < 15 && sustained.isEmpty
         var budget = pick(rung: budgetRung, large: large, memoryGB: budgetMem, storageGB: budgetDisk, neo: neoFits)
@@ -262,13 +275,13 @@ public enum DeviceAdvisor {
         budgetWhy.append(short
             ? String(format: "%d GB memory: this Mac's %.0f GB ran low %.0f%% of the time.", budget.memoryGB, ram, w.pressureShare * 100)
             : String(format: "%d GB memory: busy minutes use %.0f GB and memory rarely ran low.", budget.memoryGB, needGB))
-        budgetWhy.append(storageReason(budget.storageGB, usedGB: usedGB, growth: growth, years: 2))
+        budgetWhy.append(storageReason(budget.storageGB, usedGB: usedGB, clutterGB: clutterGB, growth: growth, years: 1))
         budget.reasons = budgetWhy
 
         // Gold Plated: one step up in chip and in memory, and four years of disk growth.
         // The Max chip only for work that uses it.
         let wantsMax = w.main.contains(where: \.wantsMax) || gpu >= 60
-        let goldDisk = (usedGB + growth * 1460 / gb) * 1.5
+        let goldDisk = (keptGB + growth * 730 / gb) * 1.5
         var goldWhy: [String] = []
         var gold: Pick
         if budget.model.chip == "A18 Pro" {
@@ -293,7 +306,7 @@ public enum DeviceAdvisor {
             gold = pick(rung: goldRung, large: large, memoryGB: goldMem, storageGB: goldDisk)
         }
         goldWhy.append(String(format: "%d GB memory: a step above what it needs today, for the next four years of bigger apps.", gold.memoryGB))
-        goldWhy.append(storageReason(gold.storageGB, usedGB: usedGB, growth: growth, years: 4))
+        goldWhy.append(storageReason(gold.storageGB, usedGB: usedGB, clutterGB: clutterGB, growth: growth, years: 2))
         gold.reasons = goldWhy
         return Advice(budget: budget, gold: gold, verdict: verdict(w))
     }
@@ -305,12 +318,15 @@ public enum DeviceAdvisor {
     static func list(_ p: [Profile]) -> String {
         p.map(\.rawValue).joined(separator: " and ")
     }
-    static func storageReason(_ gb: Int, usedGB: Double, growth: Double, years: Int) -> String {
+    static func storageReason(_ gb: Int, usedGB: Double, clutterGB: Double, growth: Double, years: Int) -> String {
         let size = gb >= 1024 ? "\(gb / 1024) TB" : "\(gb) GB"
+        var used = String(format: "%.0f GB in use", usedGB)
+        if clutterGB >= 5 { used += String(format: " (%.0f GB of it caches and old files you can clear)", clutterGB) }
         if growth / Self.gb >= 0.1 {
-            return String(format: "%@ SSD: %.0f GB in use, growing about %.1f GB a day, leaves room for %d years.", size, usedGB, growth / Self.gb, years)
+            return String(format: "%@ SSD: %@, growing about %.1f GB a day, leaves room for %@.", size, used, growth / Self.gb,
+                          years == 1 ? "a year" : "\(years) years")
         }
-        return String(format: "%@ SSD: %.0f GB in use with room to spare.", size, usedGB)
+        return "\(size) SSD: \(used), with room to spare."
     }
 
     /// The cheapest configuration of the rung's model (or a higher one when the memory asked

@@ -53,6 +53,17 @@ final class DeviceAdvisorTests: XCTestCase {
         XCTAssertEqual(a.gold.model.name, "MacBook Pro 16-inch")
     }
 
+    func testShortDiskHistoryAndClutterDoNotInflateTheSSD() throws {
+        // 6 days of history at 2.2 GB a day, 432 GB used, 100 GB of it clearable: 512 GB still holds it all.
+        var x = w(busy: 1, need: 10, peak: 12, used: 432, growth: 2.2 * Double(g))
+        x.diskDays = 6
+        x.diskClutter = 100 * g
+        let a = try XCTUnwrap(DeviceAdvisor.advise(x))
+        XCTAssertEqual(a.budget.storageGB, 512)
+        XCTAssertTrue(a.budget.reasons.last?.contains("100 GB of it caches and old files you can clear") ?? false)
+        XCTAssertTrue(a.budget.model.name.hasPrefix("MacBook Air"), "the disk never moves the chip")
+    }
+
     func testDiskGrowthSizesTheSSD() throws {
         let a = try XCTUnwrap(DeviceAdvisor.advise(w(busy: 1, need: 10, peak: 12, used: 600, growth: 2 * Double(g))))
         XCTAssertGreaterThanOrEqual(a.budget.storageGB, 2048)
