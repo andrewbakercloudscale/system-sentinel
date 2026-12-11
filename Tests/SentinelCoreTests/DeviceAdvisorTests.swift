@@ -79,10 +79,19 @@ final class DeviceAdvisorTests: XCTestCase {
     }
 
     func testBusyGraphicsChipWantsTheProChipAndGoldGoesMax() throws {
-        let a = try XCTUnwrap(DeviceAdvisor.advise(w(busy: 2, need: 12, peak: 16, gpu: 55)))
+        let a = try XCTUnwrap(DeviceAdvisor.advise(w(busy: 2, need: 12, peak: 16, gpu: 75)))
         XCTAssertEqual(a.budget.model.chip, "M5 Pro")
         XCTAssertEqual(a.gold.model.chip, "M5 Max")
-        XCTAssertEqual(a.verdict.gpu, .tight)
+        XCTAssertEqual(a.verdict.gpu, .short)
+    }
+
+    func testAThirdBusyGraphicsChipStaysOnTheAir() throws {
+        // An Air at 27% graphics in a busy hour feels fine: no Pro for that.
+        let a = try XCTUnwrap(DeviceAdvisor.advise(w(busy: 2, need: 12, peak: 16, gpu: 27)))
+        XCTAssertTrue(a.budget.model.name.hasPrefix("MacBook Air"))
+        let b = try XCTUnwrap(DeviceAdvisor.advise(w(busy: 2, need: 12, peak: 16, gpu: 55)))
+        XCTAssertTrue(b.budget.model.name.hasPrefix("MacBook Pro"))
+        XCTAssertEqual(b.budget.model.chip, "M5", "fans, not the Pro chip, at half busy")
     }
 
     func testProfilesMatchWholeWordsAndRankByShare() {

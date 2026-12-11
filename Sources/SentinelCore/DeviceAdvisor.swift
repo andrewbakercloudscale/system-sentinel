@@ -232,16 +232,18 @@ public enum DeviceAdvisor {
         // where this one is short.
         var budgetRung = 0
         var budgetWhy: [String] = []
-        if w.cpuBusy >= 7 || gpu >= 50 {
+        // The graphics chip counts only when it is really busy: an Air at a third busy is
+        // nowhere near slowing down, and feels fine.
+        if w.cpuBusy >= 7 || gpu >= 70 {
             budgetRung = 2
-            budgetWhy.append(gpu >= 50
+            budgetWhy.append(gpu >= 70
                 ? String(format: "A busy hour keeps the graphics chip %.0f%% busy: the Pro chip has twice the graphics cores.", gpu)
                 : String(format: "Busy hours keep %.0f cores working: a Pro chip has the cores to spare.", w.cpuBusy))
-        } else if !sustained.isEmpty || w.cpuBusy >= 5 || gpu >= 25 {
+        } else if !sustained.isEmpty || w.cpuBusy >= 5 || gpu >= 50 {
             budgetRung = 1
             budgetWhy.append(!sustained.isEmpty
                 ? "\(list(sustained)) work runs flat out for minutes: a MacBook Pro's fans keep it at full speed, where the fanless Air slows down."
-                : gpu >= 25
+                : gpu >= 50
                 ? String(format: "A busy hour keeps the graphics chip %.0f%% busy: a MacBook Pro's fans hold full speed, where the fanless Air slows down.", gpu)
                 : String(format: "Busy hours keep %.0f cores working: a MacBook Pro's fans hold full speed, where the fanless Air slows down.", w.cpuBusy))
         } else {
@@ -265,7 +267,7 @@ public enum DeviceAdvisor {
 
         // Gold Plated: one step up in chip and in memory, and four years of disk growth.
         // The Max chip only for work that uses it.
-        let wantsMax = w.main.contains(where: \.wantsMax) || gpu >= 40
+        let wantsMax = w.main.contains(where: \.wantsMax) || gpu >= 60
         let goldDisk = (usedGB + growth * 1460 / gb) * 1.5
         var goldWhy: [String] = []
         var gold: Pick
@@ -280,7 +282,7 @@ public enum DeviceAdvisor {
                 goldRung += 1
             }
             switch goldRung {
-            case 3: goldWhy.append(gpu >= 40
+            case 3: goldWhy.append(gpu >= 60
                 ? String(format: "The Max chip has four times the M5's graphics cores: a busy hour keeps this one %.0f%% busy.", gpu)
                 : "The Max chip doubles the graphics cores and memory speed for \(list(w.main.filter(\.wantsMax)).lowercased()) work.")
             case 2: goldWhy.append("The Pro chip has more performance cores, twice the graphics cores and faster memory: builds and exports finish sooner.")
