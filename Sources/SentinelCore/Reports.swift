@@ -411,6 +411,8 @@ public struct HealthRAG: Equatable, Sendable {
         public var thermal = 0
         public var battery: Double?
         public var onBattery = false
+        /// Plugged in, but the battery is still going down (the charger cannot keep up).
+        public var losingOnPower = false
         /// Checkup findings marked as problems (FileVault off, repeated panics…).
         public var checkupProblems = 0
         public init() {}
@@ -434,9 +436,19 @@ public struct HealthRAG: Equatable, Sendable {
         else if s.disk == 1 { r.append(.init(rag: .amber, symbol: "internaldrive", text: "disk low, \(ReportDocument.bytes(s.diskFree)) free")) }
         if s.thermal >= 3 { r.append(.init(rag: .red, symbol: "thermometer.high", text: "Mac is very hot")) }
         else if s.thermal == 2 { r.append(.init(rag: .amber, symbol: "thermometer.medium", text: "Mac is hot")) }
-        if s.onBattery, let b = s.battery {
-            if b <= 10 { r.append(.init(rag: .red, symbol: "battery.0percent", text: "battery \(Int(b))%")) }
-            else if b <= 20 { r.append(.init(rag: .amber, symbol: "battery.25percent", text: "battery \(Int(b))%")) }
+        if let b = s.battery {
+            let symbol = b <= 10 ? "battery.0percent" : "battery.25percent"
+            if s.onBattery {
+                if b <= 10 { r.append(.init(rag: .red, symbol: symbol, text: "battery \(Int(b))%")) }
+                else if b <= 20 { r.append(.init(rag: .amber, symbol: symbol, text: "battery \(Int(b))%")) }
+            } else if s.losingOnPower {
+                // Plugged in and still draining: as bad as being unplugged, worse when low.
+                if b <= 20 { r.append(.init(rag: .red, symbol: symbol, text: "battery \(Int(b))%, charger not keeping up")) }
+                else { r.append(.init(rag: .amber, symbol: symbol, text: "battery \(Int(b))%, charger not keeping up")) }
+            } else if b <= 20 {
+                // Charging, but almost empty: not all clear until it has some charge in it.
+                r.append(.init(rag: .amber, symbol: symbol, text: "battery \(Int(b))%, charging"))
+            }
         }
         if s.checkupProblems > 0 { r.append(.init(rag: .amber, symbol: "stethoscope", text: "\(s.checkupProblems) checkup problem\(s.checkupProblems == 1 ? "" : "s")")) }
         let sorted = r.enumerated().sorted { ($0.element.rag == .red ? 0 : 1, $0.offset) < ($1.element.rag == .red ? 0 : 1, $1.offset) }.map(\.element)

@@ -205,6 +205,21 @@ final class EnergyTests: XCTestCase {
         XCTAssertEqual(HealthRAG.of(s).reasons.first?.symbol, "square.stack.3d.up.fill")
     }
 
+    func testHealthRAGLowBatteryIsNeverGreen() {
+        var s = HealthRAG.Signals()
+        s.battery = 8
+        s.onBattery = true
+        XCTAssertEqual(HealthRAG.of(s).rag, .red)
+        s.onBattery = false
+        XCTAssertEqual(HealthRAG.of(s).rag, .amber, "charging at 8% is not all clear")
+        XCTAssertEqual(HealthRAG.of(s).reasons.first?.text, "battery 8%, charging")
+        s.losingOnPower = true
+        XCTAssertEqual(HealthRAG.of(s).rag, .red, "plugged in but still draining")
+        s.losingOnPower = false
+        s.battery = 60
+        XCTAssertEqual(HealthRAG.of(s).rag, .green)
+    }
+
     func testHealthRAGTakesTheWorstRisk() {
         var s = HealthRAG.Signals()
         XCTAssertEqual(HealthRAG.of(s).rag, .green)
@@ -222,7 +237,7 @@ final class EnergyTests: XCTestCase {
         s.battery = 8
         XCTAssertEqual(HealthRAG.of(s).rag, .red)
         s.onBattery = false
-        XCTAssertEqual(HealthRAG.of(s).rag, .green, "low battery on the charger is fine")
+        XCTAssertEqual(HealthRAG.of(s).rag, .amber, "almost empty on the charger is not all clear")
     }
 
     func testLoadRAG() {
