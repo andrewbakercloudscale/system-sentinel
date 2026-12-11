@@ -176,7 +176,11 @@ enum WelcomeWindow {
             w.styleMask = [.titled, .closable]
             w.isReleasedWhenClosed = false
             w.center()
-            w.dropContentOnClose { window = nil }
+            w.dropContentOnClose {
+                window = nil
+                // Then the clean-up choices, once.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { CleanupSetupWindow.showOnce(model.storage.cleanup) }
+            }
             window = w
         }
         NSApp.activate()

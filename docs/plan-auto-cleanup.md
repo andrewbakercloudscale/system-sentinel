@@ -72,6 +72,22 @@ Moving to the Trash frees nothing until the Trash is emptied. With Trash emptyin
 Storage card says "18 GB in the Trash: freed once you empty it" with an Empty Trash button
 (the existing one, which asks).
 
+## Status (2026-12-11)
+
+Built: steps 1 to 4 (`SentinelCore/Cleanup.swift` with tests, `SystemSentinel/CleanupStore.swift`).
+Changes from the plan while building:
+- Caches of closed apps move each app's cache folder whole, and only when nothing in it was
+  touched for the age limit: moving part of a cache (a database without its journal) could
+  leave the app a broken one.
+- Installers match only "<app name><version or words like macOS, universal>", so
+  claude-burst.zip is not taken for Claude's installer.
+- A run moves nothing when lsof cannot say which files are open.
+- Temporary items named after an open app are left alone, open files or not.
+- The schedule counts from the first save; ticking a box never starts a run at once.
+- node_modules may be taken from Documents or Desktop (projects live there); nothing else is.
+
+Not built: step 5 (the recommender already leaves out caches and clutter).
+
 ## Build order
 
 1. `SentinelCore/Cleanup.swift`: categories, scan (size + age), plan, move to Trash, old-Trash

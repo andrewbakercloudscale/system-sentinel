@@ -564,6 +564,7 @@ struct SettingsDraft: Equatable {
     var historyDays: Int
     var refresh: RefreshDraft
     var appearance: String
+    var cleanup: CleanupSettings
 
     @MainActor init(_ m: Model) {
         threshold = m.threshold; window = m.windowSeconds; login = m.launchAtLogin
@@ -580,6 +581,7 @@ struct SettingsDraft: Equatable {
         alertHangs = m.alertHangs
         historyDays = m.retentionDays
         appearance = Look.current.rawValue
+        cleanup = m.storage.cleanup.settings
         refresh = RefreshDraft(processes: RefreshRates.clamp(m.refreshProcesses, RefreshRates.processes),
                                memory: RefreshRates.clamp(m.refreshMemory, RefreshRates.followers),
                                gpu: RefreshRates.clamp(m.refreshGPU, RefreshRates.followers),
@@ -613,6 +615,7 @@ struct SettingsDraft: Equatable {
             UserDefaults.standard.set(appearance, forKey: Look.key)
             Look.apply()
         }
+        if cleanup != m.storage.cleanup.settings { m.storage.cleanup.save(cleanup) }
     }
 }
 
@@ -741,6 +744,7 @@ struct SettingsView: View {
             }
             RefreshSettingsCard(rates: draft.refresh)
             HistorySettingsCard(days: draft.historyDays)
+            CleanupSettingsCard(store: model.storage.cleanup, settings: draft.cleanup, dirty: dirty)
             UpdatesCard(model: model, auto: draft.autoUpdateCheck)
             PermissionsCard(permissions: model.permissions)
             DiagnosticsCard(model: model)
@@ -906,6 +910,21 @@ enum Snapshot {
             try? rep.representation(using: .png, properties: [:])?
                 .write(to: URL(fileURLWithPath: dir).appendingPathComponent("0-welcome-\(step + 1)-light.png"))
         }
+        // The clean-up setup screen.
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let host = NSHostingView(rootView: CleanupSetupView(store: model.storage.cleanup, settings: model.storage.cleanup.settings)
+                .background(Color(nsColor: .windowBackgroundColor)))
+            host.appearance = NSAppearance(named: appearance)
+            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 760), styleMask: [.borderless], backing: .buffered, defer: false)
+            win.appearance = NSAppearance(named: appearance)
+            win.contentView = host
+            host.frame = NSRect(x: 0, y: 0, width: 620, height: 760)
+            host.layoutSubtreeIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?
+                .write(to: URL(fileURLWithPath: dir).appendingPathComponent("cleanup-setup-\(appearance == .aqua ? "light" : "dark").png"))
+        }
         // The DNS map window, when `--dnsmap <name>` started one.
         if let r = DNSMapStore.shared.result {
             try? DNSMap.report(r).write(to: URL(fileURLWithPath: dir).appendingPathComponent("dnsmap.txt"), atomically: true, encoding: .utf8)
@@ -955,6 +974,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The welcome shows once, even on a launch at login, so people who installed before it existed see it too.
         if Model.snapshotDir == nil, !WelcomeWindow.seen {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if let m = Model.current { WelcomeWindow.showOnce(m) } }
+        } else if Model.snapshotDir == nil, !CleanupStore.asked {
+            // Installs from before clean-up existed are asked once too; new installs after the welcome.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if let m = Model.current { CleanupSetupWindow.showOnce(m.storage.cleanup) } }
         }
         guard !atLogin, Model.snapshotDir == nil else { return }
         // The model is created with the menu bar scene; give it a moment.

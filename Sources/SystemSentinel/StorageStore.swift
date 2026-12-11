@@ -25,6 +25,8 @@ final class StorageStore: ObservableObject {
     @Published var cachesMeasuring = false
 
     let history: StorageHistory
+    /// Automatic clean-up: CleanupStore.swift.
+    let cleanup: CleanupStore
     private let treeURL: URL
     private let scanURL: URL
     private var timer: Timer?
@@ -38,6 +40,7 @@ final class StorageStore: ObservableObject {
 
     init(supportDir: URL, readOnly: Bool) {
         history = StorageHistory(fileURL: supportDir.appendingPathComponent("storage-90d.json"), readOnly: readOnly)
+        cleanup = CleanupStore(supportDir: supportDir, readOnly: readOnly)
         treeURL = supportDir.appendingPathComponent("storage-tree.json")
         if let d = try? Data(contentsOf: treeURL), let t = try? JSONDecoder().decode(FolderTree.self, from: d) { tree = t }
         // The last scan, so a relaunch does not walk the disk again within 6 hours.
@@ -48,6 +51,7 @@ final class StorageStore: ObservableObject {
             foundAt = s.at
         }
         readDisk()
+        cleanup.storage = self
         // Snapshots run from a throwaway, ad-hoc signed copy that macOS sees as a new app every
         // build, so scanning Downloads and Documents there asks for permission every time.
         guard !readOnly else { return }
@@ -68,6 +72,7 @@ final class StorageStore: ObservableObject {
 
     private func periodic() {
         readDisk()
+        cleanup.tick(disk: disk)
         let now = Date()
         // Full Disk Access just granted: measure the folders that were left out.
         if !fullAccess, !scanning, Permissions.hasFullDiskAccess() { fullAccess = true; scan() }
