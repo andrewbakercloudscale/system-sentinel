@@ -78,9 +78,15 @@ private struct BatteryHero: View {
         }
         .padding(16)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(
-            LinearGradient(colors: battery.netDraw != nil || minutesLeft != nil
-                           ? [Color(hex: "#dc2626"), Color(hex: "#9f1239")]
-                           : [Color(hex: "#15803d"), Color(hex: "#0f766e")], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            LinearGradient(colors: heroColors, startPoint: .topLeading, endPoint: .bottomTrailing)))
+    }
+
+    /// Red while the battery is going down; amber while charging but still almost empty
+    /// (20% or less), matching the window's health colour; green otherwise.
+    private var heroColors: [Color] {
+        if battery.netDraw != nil || minutesLeft != nil { return [Color(hex: "#dc2626"), Color(hex: "#9f1239")] }
+        if battery.percent <= 20 { return [Color(hex: "#d97706"), Color(hex: "#b45309")] }
+        return [Color(hex: "#15803d"), Color(hex: "#0f766e")]
     }
 
     private var headline: String {
