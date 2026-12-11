@@ -445,7 +445,10 @@ public struct ReportDocument: Equatable, Sendable {
 
     public static func bytes(_ b: UInt64) -> String {
         let g = Double(b) / 1_073_741_824
-        return g >= 1 ? String(format: "%.1f GB", g) : String(format: "%.0f MB", Double(b) / 1_048_576)
+        if g >= 1 { return String(format: "%.1f GB", g) }
+        // Under half a megabyte, "0 MB" would read as nothing there at all.
+        if b >= 524_288 || b == 0 { return String(format: "%.0f MB", Double(b) / 1_048_576) }
+        return b < 1024 ? "\(b) bytes" : String(format: "%.0f KB", Double(b) / 1024)
     }
 }
 
