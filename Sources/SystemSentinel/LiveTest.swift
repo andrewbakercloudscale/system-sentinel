@@ -11,7 +11,9 @@ import SwiftUI
 enum LiveTest {
     static func run(_ model: Model, seconds: Double, into dir: String) {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        let tabs = Tab.allCases
+        // `--live-tab settings` stays on one tab: for timing a single screen.
+        let only = Model.argument("--live-tab").flatMap { n in Tab.allCases.first { "\($0)".lowercased() == n.lowercased() } }
+        let tabs = only.map { [$0] } ?? Tab.allCases
         let win = NSWindow(contentRect: NSRect(x: 80, y: 80, width: MenuView.width, height: 820),
                            styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         win.title = "System Sentinel live test"
@@ -23,10 +25,14 @@ enum LiveTest {
         }
         show(0)
         win.orderFrontRegardless()
+        // Timing one screen: in front and active, as when someone is using it (animations run).
+        if only != nil { NSApp.activate(ignoringOtherApps: true); win.makeKeyAndOrderFront(nil) }
         let step = max(1, seconds / Double(tabs.count * 2))
         var i = 0
-        Timer.scheduledTimer(withTimeInterval: step, repeats: true) { _ in
-            MainActor.assumeIsolated { i += 1; show(i) }
+        if only == nil {
+            Timer.scheduledTimer(withTimeInterval: step, repeats: true) { _ in
+                MainActor.assumeIsolated { i += 1; show(i) }
+            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
             let waits = MainThreadWait.violations

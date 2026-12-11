@@ -34,10 +34,14 @@ enum Look: String, CaseIterable, Identifiable {
 }
 
 /// Dazzle's backdrop: a slowly drifting aurora of neon colour behind the panel, with a few
-/// twinkling sparkles. 15 frames a second at most, and only while Dazzle is on.
+/// twinkling sparkles. Drawn by Metal at 10 frames a second, and paused while the window is
+/// not in front. The cards over it are still: an animated rim and glow on every card redrew
+/// each card and its shadow 15 times a second, which on Settings took 1.5 cores.
 struct DazzleBackdrop: View {
+    @Environment(\.controlActiveState) private var active
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 15)) { ctx in
+        TimelineView(.animation(minimumInterval: 1.0 / 10, paused: active == .inactive)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
             Canvas { g, size in
                 g.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(hex: "#0b0618")))
@@ -58,24 +62,36 @@ struct DazzleBackdrop: View {
                     g.fill(Path(ellipseIn: CGRect(x: p.x - s / 2, y: p.y - s / 2, width: s, height: s)), with: .color(.white.opacity(0.75 * a)))
                 }
             }
+            .drawingGroup()
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
     }
 }
 
-/// A colour-cycling glowing rim, for cards and the selected tab in Dazzle.
+/// A rainbow rim, for cards (still) and the selected tab (turning, the one moving rim).
 struct DazzleRim: View {
     var cornerRadius: CGFloat = 12
     var width: CGFloat = 2
+    var turning = false
+    /// Where the still rim's rainbow starts, so neighbouring cards differ.
+    var angle: Double = 0
+    @Environment(\.controlActiveState) private var active
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 15)) { ctx in
-            let angle = Angle.degrees(ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 8) / 8 * 360)
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(AngularGradient(colors: Look.neon, center: .center, angle: angle), lineWidth: width)
+        if turning {
+            TimelineView(.animation(minimumInterval: 1.0 / 10, paused: active == .inactive)) { ctx in
+                rim(.degrees(ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 8) / 8 * 360))
+            }
+            .allowsHitTesting(false)
+        } else {
+            rim(.degrees(angle)).allowsHitTesting(false)
         }
-        .allowsHitTesting(false)
+    }
+
+    private func rim(_ a: Angle) -> some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .strokeBorder(AngularGradient(colors: Look.neon, center: .center, angle: a), lineWidth: width)
     }
 }
 

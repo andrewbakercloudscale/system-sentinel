@@ -124,14 +124,16 @@ struct Card<Content: View>: View {
             VStack(alignment: .leading, spacing: 10) { content }.padding(12)
         }
         .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil, alignment: .topLeading)
+        // The shadow belongs to the card's shape alone: on the whole card it was worked out
+        // from every line of text in it, again whenever anything in the card changed.
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
             .fill(dazzle ? AnyShapeStyle(LinearGradient(colors: [Color(hex: "#1a1030").opacity(0.88), tint.opacity(0.22)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                         : AnyShapeStyle(Theme.cardFill)))
+                         : AnyShapeStyle(Theme.cardFill))
+            .shadow(color: dazzle ? tint.opacity(0.55) : .black.opacity(0.14), radius: dazzle ? 10 : 4, y: dazzle ? 0 : 2))
         .overlay {
-            if dazzle { DazzleRim() }
+            if dazzle { DazzleRim(angle: Double(title?.count ?? 0) * 47) }
             else { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.cardStroke, lineWidth: 1.5) }
         }
-        .shadow(color: dazzle ? tint.opacity(0.55) : .black.opacity(0.14), radius: dazzle ? 10 : 4, y: dazzle ? 0 : 2)
     }
 }
 
@@ -317,8 +319,12 @@ struct TabBar: View {
                             .fill(on ? AnyShapeStyle(LinearGradient(colors: [tab.color, tab.color.opacity(0.8)], startPoint: .top, endPoint: .bottom))
                                      : AnyShapeStyle(tab.color.opacity(hover == tab ? 0.14 : 0.06)))
                     )
-                    .overlay { if on && look == Look.dazzle.rawValue { DazzleRim(cornerRadius: 9, width: 1.5) } }
-                    .shadow(color: on && look == Look.dazzle.rawValue ? tab.color.opacity(0.9) : .clear, radius: 8)
+                    .background {
+                        if on && look == Look.dazzle.rawValue {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tab.color).shadow(color: tab.color.opacity(0.9), radius: 8)
+                        }
+                    }
+                    .overlay { if on && look == Look.dazzle.rawValue { DazzleRim(cornerRadius: 9, width: 1.5, turning: true) } }
                     .overlay(alignment: .topTrailing) {
                         if let n = badges[tab], n > 0 {
                             Text("\(n)").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
