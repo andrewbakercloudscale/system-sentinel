@@ -134,7 +134,8 @@ struct PowerChart: View {
 
     static let ranges: [(String, TimeInterval, Int)] = [("1 hour", 3600, 60), ("8 hours", 8 * 3600, 600),
                                                        ("24 hours", 86_400, 1800), ("7 days", 7 * 86_400, 4 * 3600),
-                                                       ("14 days", 14 * 86_400, 8 * 3600), ("28 days", 28 * 86_400, 86_400)]
+                                                       ("14 days", 14 * 86_400, 8 * 3600), ("28 days", 28 * 86_400, 86_400),
+                                                       ("90 days", 90 * 86_400, 3 * 86_400)]
 
     var body: some View {
         let offered = Self.ranges.filter { $0.1 <= Double(model.retentionDays) * 86_400 }

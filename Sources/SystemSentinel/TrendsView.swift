@@ -11,7 +11,7 @@ struct TrendsView: View {
 
     enum Range: String, CaseIterable {
         case halfHour = "30 min", threeHours = "3 hours", sixHours = "6 hours", day = "24 hours", week = "7 days"
-        case twoWeeks = "14 days", fourWeeks = "28 days"
+        case twoWeeks = "14 days", fourWeeks = "28 days", threeMonths = "90 days"
 
         /// The ranges the kept history covers (Settings, History).
         static func offered(days: Int) -> [Range] { allCases.filter { $0.span <= Double(days) * 86_400 } }
@@ -27,6 +27,7 @@ struct TrendsView: View {
             case .week: return 7 * 24 * 3600
             case .twoWeeks: return 14 * 24 * 3600
             case .fourWeeks: return 28 * 24 * 3600
+            case .threeMonths: return 90 * 24 * 3600
             }
         }
         /// Store buckets per bar, so every range has 24 to 36 bars.
@@ -38,6 +39,7 @@ struct TrendsView: View {
             case .week: return 6
             case .twoWeeks: return 12
             case .fourWeeks: return 24
+            case .threeMonths: return 72
             }
         }
         var barTitle: String {
@@ -49,6 +51,7 @@ struct TrendsView: View {
             case .week: return "CPU per 6 hours"
             case .twoWeeks: return "CPU per 12 hours"
             case .fourWeeks: return "CPU per day"
+            case .threeMonths: return "CPU per 3 days"
             }
         }
     }
@@ -288,8 +291,8 @@ private struct TrendChart: View {
                     AxisGridLine().foregroundStyle(Color.primary.opacity(0.06))
                     AxisValueLabel(format: .dateTime.weekday(.abbreviated)).font(.system(size: 9))
                 }
-            case .twoWeeks, .fourWeeks:
-                AxisMarks(values: .stride(by: .day, count: d.range == .twoWeeks ? 2 : 4)) { _ in
+            case .twoWeeks, .fourWeeks, .threeMonths:
+                AxisMarks(values: .stride(by: .day, count: d.range == .twoWeeks ? 2 : d.range == .fourWeeks ? 4 : 15)) { _ in
                     AxisGridLine().foregroundStyle(Color.primary.opacity(0.06))
                     AxisValueLabel(format: .dateTime.day().month(.abbreviated)).font(.system(size: 9))
                 }

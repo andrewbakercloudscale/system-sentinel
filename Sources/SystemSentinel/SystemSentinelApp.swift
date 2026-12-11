@@ -786,7 +786,7 @@ struct HistorySettingsCard: View {
                 Spacer()
                 Text("about \(HistoryRetention.megabytes(days: days)) MB").font(.callout.weight(.semibold))
             }
-            Text("CPU, memory, energy, power and DNS readings. The CPU, memory, power and energy charts get 14 and 28 day ranges to match. A shorter setting deletes the older readings within a few minutes. CPU minute by minute is kept for 6 hours whatever this says.")
+            Text("CPU, memory, energy, power and DNS readings. The CPU, memory, power and energy charts get 14, 28 and 90 day ranges to match. Past 28 days, memory and power are kept in 10 minute steps and the smallest apps of each hour are grouped as Other apps. A shorter setting deletes the older readings within a few minutes. CPU minute by minute is kept for 6 hours whatever this says.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }

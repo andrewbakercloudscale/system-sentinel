@@ -155,12 +155,48 @@ final class ClusterTimeTests: XCTestCase {
 final class RetentionTests: XCTestCase {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    func testDaysFallBackToAWeek() {
+    func testDaysFallBackToThreeMonths() {
         XCTAssertEqual(HistoryRetention.days(14), 14)
-        XCTAssertEqual(HistoryRetention.days(0), 7)
-        XCTAssertEqual(HistoryRetention.days(30), 7)
-        XCTAssertEqual(HistoryRetention.megabytes(days: 7), 11)
-        XCTAssertLessThan(HistoryRetention.megabytes(days: 28), 40)
+        XCTAssertEqual(HistoryRetention.days(7), 7)
+        XCTAssertEqual(HistoryRetention.days(0), 90)
+        XCTAssertEqual(HistoryRetention.days(30), 90)
+        XCTAssertEqual(HistoryRetention.megabytes(days: 7), 7)
+        XCTAssertEqual(HistoryRetention.megabytes(days: 28), 15)
+        XCTAssertEqual(HistoryRetention.megabytes(days: 90), 23)
+    }
+
+    func testMemoryAndPowerFoldIntoTenMinutesPastFourWeeks() {
+        let mem = MemoryHistory(fileURL: nil, retain: 90 * 86_400)
+        let pow = PowerHistory(fileURL: nil, retain: 90 * 86_400)
+        let start = now.addingTimeInterval(-40 * 86_400)
+        for i in 0..<60 {   // an hour of minutes, 40 days ago
+            let at = start.addingTimeInterval(Double(i) * 60)
+            mem.record(MemoryStatus(pressure: .normal, total: 16 * GB, used: UInt64(4 + i % 2) * GB, compressed: 0, swapUsed: 0, swapTotal: 0), apps: [], at: at)
+            pow.record(BatteryStatus(onBattery: true, percent: 50, watts: Double(i % 2 == 0 ? 10 : 20)), at: at)
+        }
+        mem.record(MemoryStatus(pressure: .normal, total: 16 * GB, used: 4 * GB, compressed: 0, swapUsed: 0, swapTotal: 0), apps: [], at: now)
+        pow.record(BatteryStatus(onBattery: true, percent: 50, watts: 10), at: now)
+        XCTAssertEqual(mem.points.count, 7, "six 10 minute points and the latest minute")
+        XCTAssertEqual(pow.points.count, 7)
+        XCTAssertEqual(pow.points[0].watts, 15, accuracy: 0.01)
+        XCTAssertEqual(pow.points[0].n, 10)
+        XCTAssertEqual(Double(mem.points[0].used) / Double(GB), 4.5, accuracy: 0.01)
+    }
+
+    func testOldHoursFoldSmallAppsIntoOther() {
+        let u = DailyUsage(fileURL: nil, retainHours: 90 * 24)
+        let old = now.addingTimeInterval(-10 * 86_400)
+        u.record([], at: old)
+        u.record([ProcessSample(pid: 1, uid: 0, cpu: 100, path: "/big"), ProcessSample(pid: 2, uid: 0, cpu: 0.2, path: "/tiny")],
+                 at: old.addingTimeInterval(10))
+        u.record([], at: now)
+        u.record([ProcessSample(pid: 1, uid: 0, cpu: 100, path: "/big"), ProcessSample(pid: 2, uid: 0, cpu: 0.2, path: "/tiny")],
+                 at: now.addingTimeInterval(10))
+        let tiny = u.entries[AppIdentity.groupKey(of: "/tiny")] ?? u.entries["/tiny"]
+        XCTAssertEqual(tiny?.hours.count, 1, "the recent hour keeps the tiny app")
+        XCTAssertNotNil(u.entries[DailyUsage.otherKey], "the old hour folded it into Other apps")
+        let total = u.total(from: old.addingTimeInterval(-3600), to: old.addingTimeInterval(3600)).coreSeconds
+        XCTAssertEqual(total, 10.02, accuracy: 0.001, "totals unchanged")
     }
 
     func testMemoryKeepsAppsHourlyPastAWeek() {

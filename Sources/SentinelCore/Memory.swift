@@ -107,6 +107,7 @@ public final class MemoryHistory {
             if lastThinned != minute / 3600 {
                 thin(before: minute - 86_400, every: 600)
                 thin(before: minute - Int(HistoryRetention.fullDetail), every: 3600)
+                fold(before: minute - Int(HistoryRetention.minuteDetail), every: 600)
                 lastThinned = minute / 3600
             }
         }
@@ -130,6 +131,33 @@ public final class MemoryHistory {
         }
     }
 
+    /// Older than `before`, one point per `every` seconds: averages of the minutes in it, the
+    /// worst pressure, the last swap and app list. Keeps 90 days to a few MB.
+    public func fold(before: Int, every: Int = 600) {
+        guard let first = points.first, first.t < before else { return }
+        var out: [Point] = []
+        out.reserveCapacity(points.count)
+        for p in points {
+            guard p.t < before, var last = out.last, last.t / every == p.t / every, last.t < before else {
+                var q = p
+                if p.t < before { q.t = p.t / every * every }
+                out.append(q)
+                continue
+            }
+            let a = Double(last.n), b = Double(p.n), n = a + b
+            last.used = UInt64((Double(last.used) * a + Double(p.used) * b) / n)
+            last.compressed = UInt64((Double(last.compressed) * a + Double(p.compressed) * b) / n)
+            last.swapIn = (last.swapIn * a + p.swapIn * b) / n
+            last.swapOut = (last.swapOut * a + p.swapOut * b) / n
+            last.swap = p.swap
+            last.pressure = max(last.pressure, p.pressure)
+            if !p.apps.isEmpty { last.apps = p.apps }
+            last.n += p.n
+            out[out.count - 1] = last
+        }
+        points = out
+    }
+
     public func since(_ date: Date) -> [Point] {
         let t = Int(date.timeIntervalSince1970)
         return points.filter { $0.t >= t }
@@ -145,17 +173,26 @@ public final class MemoryHistory {
 /// How long the timelines are kept: 7 days unless Settings says 14 or 28. Only the minute by
 /// minute CPU detail stays at 6 hours whatever the setting.
 public enum HistoryRetention {
-    public static let choices = [7, 14, 28]
-    public static let defaultDays = 7
+    public static let choices = [7, 14, 28, 90]
+    public static let defaultDays = 90
     /// Memory keeps its per-minute app list this long; older minutes keep one an hour.
     public static let fullDetail: TimeInterval = 7 * 86_400
+    /// Memory and power keep every minute this long; older readings are folded into 10 minutes.
+    public static let minuteDetail: TimeInterval = 28 * 86_400
+    /// Hourly by-app stores keep every app for a week; older hours keep the apps that did at
+    /// least this share of the hour's work and fold the rest into "Other apps".
+    public static let smallShare = 0.005
 
     public static func days(_ stored: Int) -> Int { choices.contains(stored) ? stored : defaultDays }
 
-    /// Rough disk use, from a busy Mac: about 11 MB for the first week (memory 6, CPU by app 3,
-    /// energy 1.6, power 0.6) and 6.5 MB for each week after it, with the memory app list thinned.
+    /// Rough disk use, measured on a busy Mac: about 7 MB for the first week (CPU by app 2.3,
+    /// memory 1.8, energy 1.3, power 0.7), 2.7 MB a week to 28 days (memory 1.4 and power 0.7
+    /// a minute each, small apps folded) and 0.85 MB a week after (10 minute steps). Kept
+    /// unfolded, 90 days would be about 75 MB.
     public static func megabytes(days: Int) -> Int {
-        Int((11 + Double(max(days - 7, 0)) / 7 * 6.5).rounded())
+        let toMonth = Double(min(max(days - 7, 0), 21)) / 7 * 2.7
+        let after = Double(max(days - 28, 0)) / 7 * 0.85
+        return Int((7 + toMonth + after).rounded())
     }
 }
 

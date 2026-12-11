@@ -486,12 +486,42 @@ public final class PowerHistory {
             points.append(Point(t: minute, watts: w, onBattery: s.onBattery, percent: s.percent, n: 1, draining: s.losingOnPower ? true : nil))
             let cutoff = minute - Int(retain)
             if let i = points.firstIndex(where: { $0.t >= cutoff }), i > 0 { points.removeFirst(i) }
+            if lastFolded != minute / 3600 {
+                fold(before: minute - Int(HistoryRetention.minuteDetail), every: 600)
+                lastFolded = minute / 3600
+            }
         }
         // Every 15 minutes, and at quit (Model.saveAll).
         if lastSave.map({ now.timeIntervalSince($0) >= 900 }) ?? true {
             save(wait: false)
             lastSave = now
         }
+    }
+
+    private var lastFolded: Int?
+
+    /// Older than `before`, one point per `every` seconds: the average watts, the last charge
+    /// and plug state, draining if any minute was.
+    public func fold(before: Int, every: Int = 600) {
+        guard let first = points.first, first.t < before else { return }
+        var out: [Point] = []
+        out.reserveCapacity(points.count)
+        for p in points {
+            guard p.t < before, var last = out.last, last.t / every == p.t / every, last.t < before else {
+                var q = p
+                if p.t < before { q.t = p.t / every * every }
+                out.append(q)
+                continue
+            }
+            let a = Double(last.n), b = Double(p.n)
+            last.watts = (last.watts * a + p.watts * b) / (a + b)
+            last.n += p.n
+            last.onBattery = p.onBattery
+            last.percent = p.percent
+            if p.draining == true { last.draining = true }
+            out[out.count - 1] = last
+        }
+        points = out
     }
 
     public func since(_ date: Date) -> [Point] {

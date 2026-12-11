@@ -256,5 +256,33 @@ public final class DailyUsage {
             e.peaks = e.peaks.filter { $0.key >= since }
             entries[key] = e.hours.isEmpty ? nil : e
         }
+        if bucket == 3600 { foldSmall(before: start(now) - 7 * 86_400) }
+    }
+
+    /// Stands for the apps folded out of old hours, so totals still add up.
+    public static let otherKey = "#other"
+    private var foldedThrough = Int.min
+
+    /// Hours older than `before`: apps under `HistoryRetention.smallShare` of the hour's work
+    /// move into "Other apps". Nine in ten app-hours are that small, a tenth of the work, so
+    /// 90 days stays a few MB. Each hour is folded once.
+    public func foldSmall(before: Int) {
+        guard before > foldedThrough else { return }
+        let from = foldedThrough
+        foldedThrough = before
+        var other = entries[Self.otherKey] ?? Entry(name: "Other apps", hours: [:], peaks: [:])
+        for (key, var e) in entries where !key.hasPrefix("#") {
+            var changed = false
+            for (h, v) in e.hours where h < before && h >= from {
+                guard let t = totals[h], t > 0, v < t * HistoryRetention.smallShare else { continue }
+                other.hours[h, default: 0] += v
+                other.peaks[h] = max(other.peaks[h] ?? 0, e.peaks[h] ?? 0)
+                e.hours[h] = nil
+                e.peaks[h] = nil
+                changed = true
+            }
+            if changed { entries[key] = e.hours.isEmpty ? nil : e }
+        }
+        if !other.hours.isEmpty { entries[Self.otherKey] = other }
     }
 }

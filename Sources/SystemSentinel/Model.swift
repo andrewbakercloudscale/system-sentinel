@@ -1253,6 +1253,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
 
     static func appName(_ key: String) -> String {
         if key.hasPrefix("job:") { return String(key.dropFirst(4)) }
+        if key == DailyUsage.otherKey { return "Other apps" }
         if key.contains("Google Chrome Helper (Renderer)") { return "Chrome tabs" }
         if AppIdentity.bundlePath(of: key) != nil { return AppIdentity.appName(of: key) }
         if let cached = tidyNames[key] { return cached }
