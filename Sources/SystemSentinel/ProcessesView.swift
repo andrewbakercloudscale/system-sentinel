@@ -9,6 +9,8 @@ struct ProcessesView: View {
     @State private var search = Model.snapshotFilter
     /// Ticked rows while filtering: what Kill selected takes.
     @State private var selected: Set<Int32> = []
+    /// The row last clicked, highlighted so the click visibly lands.
+    @State private var focused: Int32?
     /// Script groups opened to show each copy.
     @State private var expanded: Set<String> = []
 
@@ -101,7 +103,7 @@ struct ProcessesView: View {
                     // Copies of one script collapse into one row that ticks or expands them all.
                     ForEach(Array(groups(rows).enumerated()), id: \.element.key) { i, g in
                         if g.members.count == 1 {
-                            ProcessRow(model: model, sample: g.members[0], zebra: i.isMultiple(of: 2), window: window, cols: cols, selection: pick)
+                            ProcessRow(model: model, sample: g.members[0], zebra: i.isMultiple(of: 2), window: window, cols: cols, selection: pick, focus: $focused)
                         } else {
                             ScriptGroupRow(model: model, title: g.key, members: g.members, selection: pick,
                                            expanded: Binding(get: { expanded.contains(g.key) },
@@ -109,7 +111,7 @@ struct ProcessesView: View {
                                            cols: cols)
                             if expanded.contains(g.key) {
                                 ForEach(g.members, id: \.pid) { s in
-                                    ProcessRow(model: model, sample: s, zebra: false, window: window, cols: cols, selection: pick)
+                                    ProcessRow(model: model, sample: s, zebra: false, window: window, cols: cols, selection: pick, focus: $focused)
                                         .padding(.leading, 22)
                                 }
                             }
@@ -117,7 +119,7 @@ struct ProcessesView: View {
                     }
                 } else {
                     ForEach(Array(rows.enumerated()), id: \.element.pid) { i, s in
-                        ProcessRow(model: model, sample: s, zebra: i.isMultiple(of: 2), window: window, cols: cols, selection: pick)
+                        ProcessRow(model: model, sample: s, zebra: i.isMultiple(of: 2), window: window, cols: cols, selection: pick, focus: $focused)
                     }
                 }
             }
@@ -361,6 +363,8 @@ private struct ProcessRow: View {
     var cols = ProcessColumns()
     /// Set while filtering: the row shows a tick box for Kill selected.
     var selection: Binding<Set<Int32>>? = nil
+    /// The clicked row, shared across the list.
+    var focus: Binding<Int32?>? = nil
     @State private var hover = false
     @State private var optimise = false
 
@@ -370,6 +374,8 @@ private struct ProcessRow: View {
         let hot = model.hotFor(s)
         let onFire = flagged || hot != nil
         let picked = selection?.wrappedValue.contains(s.pid) ?? false
+        let chosen = picked || focus?.wrappedValue == s.pid
+        let accent = Color.accentColor
         let avg15 = model.average(s, window)
         HStack(spacing: 8) {
             if let selection {
@@ -436,14 +442,28 @@ private struct ProcessRow: View {
         .padding(.horizontal, 6).padding(.vertical, 5)
         .background(
             RoundedRectangle(cornerRadius: 8)
-                .fill(onFire || picked ? Theme.heat(100).opacity(hover ? 0.20 : 0.14)
+                .fill(chosen ? accent.opacity(hover ? 0.30 : 0.24)
+                      : onFire ? Theme.heat(100).opacity(hover ? 0.20 : 0.14)
                       : hover ? Tab.processes.color.opacity(0.08)
                       : zebra ? Color.primary.opacity(0.025) : .clear)
         )
+        .overlay(alignment: .leading) {
+            if chosen {
+                RoundedRectangle(cornerRadius: 2).fill(accent).frame(width: 4).padding(.vertical, 4)
+            }
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(Theme.heat(100).opacity(onFire || picked ? 0.45 : 0), lineWidth: picked ? 1.5 : 1)
+                .strokeBorder(chosen ? accent : Theme.heat(100).opacity(onFire ? 0.45 : 0), lineWidth: chosen ? 2 : 1)
         )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if let selection, Model.groupKillable(s) {
+                if picked { selection.wrappedValue.remove(s.pid) } else { selection.wrappedValue.insert(s.pid) }
+            }
+            if let focus { focus.wrappedValue = focus.wrappedValue == s.pid ? nil : s.pid }
+        }
+        .animation(.easeOut(duration: 0.12), value: chosen)
         .onHover { hover = $0 }
         .contextMenu { menu(s) }
     }
