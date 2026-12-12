@@ -107,8 +107,10 @@ AV="$(defaults read "$APP/Contents/Info" CFBundleShortVersionString)"
 [[ "$AV" == "$V" ]] || { echo "!! the app in the zip is $AV, not $V" >&2; exit 1; }
 codesign --verify --strict --deep "$APP" || { echo "!! the app's signature is not valid" >&2; exit 1; }
 if [[ -n "$TAG" && -z "$TEAM" ]]; then
-    # This project's release: its publisher's certificate, as install.sh checks.
-    codesign --verify --strict -R='identifier "consulting.cloudscale.systemsentinel" and certificate leaf = H"8d7fbbb7fa351e97aebea46f65d73e69c1adab89"' "$APP" \
+    # This project's release: its publisher's Developer ID team, or the self-signed certificate
+    # used before 1.0.14, as install.sh checks.
+    PUBTEAM="$(sed -n 's/^PUBLISHER_TEAM="\(.*\)"$/\1/p' install.sh)"
+    codesign --verify --strict -R="identifier \"consulting.cloudscale.systemsentinel\" and (certificate leaf = H\"8d7fbbb7fa351e97aebea46f65d73e69c1adab89\" or (anchor apple generic and certificate leaf[subject.OU] = \"$PUBTEAM\"))" "$APP" \
         || { echo "!! not signed by System Sentinel's publisher" >&2; exit 1; }
 fi
 if [[ -n "$TEAM" ]]; then

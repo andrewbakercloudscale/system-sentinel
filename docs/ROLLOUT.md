@@ -44,9 +44,8 @@ Choose where the app comes from (details in `docs/SELF-HOSTING.md`):
 - [ ] Download `System-Sentinel-VERSION.pkg` and `SHA256SUMS-VERSION.txt` from
       https://github.com/andrewbakercloudscale/system-sentinel/releases. Check the hash:
       `shasum -a 256 System-Sentinel-VERSION.pkg`.
-- [ ] Upload the .pkg to MDM. Until the Developer ID switch the package is unsigned:
-  - Jamf and Kandji: deploy it as it is;
-  - Intune: use the "macOS app (PKG)" type for unmanaged packages.
+- [ ] Use 1.0.14 or later and upload the .pkg to MDM. It is signed (Team ID `6FFVAKTKNB`) and
+      notarised.
 - [ ] The package installs to `/Applications`, quits a running copy first, starts the new one
       for the person logged in, and removes copies people installed in `~/Applications`.
 
@@ -85,9 +84,10 @@ Choose where the app comes from (details in `docs/SELF-HOSTING.md`):
   `~/Library/Application Support/SystemSentinel` until deleted.
 - Go back a version: deploy the earlier release's .pkg. It replaces a newer copy.
 
-## When the Developer ID arrives
+## Macs that already have 1.0.13 or older
 
-- [ ] Follow `docs/SIGNING.md`. The first Developer ID release is signed and notarised.
+- [ ] 1.0.14 is the first release signed with the Developer ID (`docs/SIGNING.md`). Older copies
+      refuse it as an update, so it has to be installed over them.
 - [ ] Make a new privacy profile from that release (`scripts/make-pppc.sh`). The old one names
       the old signature.
 - [ ] Deploy the new privacy profile and the new .pkg together. The package replaces the old

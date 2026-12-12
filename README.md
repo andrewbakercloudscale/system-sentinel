@@ -29,7 +29,7 @@ clears the quarantine flag and opens it. Run it again any time to update. To sha
 click **Share with a friend** in About (or **Share** at the bottom of the main window).
 
 **Or** keep a copy of the script in your home folder. Paste this into Terminal. It downloads the latest release, installs it to Applications,
-clears the quarantine flag (the app is not notarised by Apple) and launches it:
+clears the quarantine flag and launches it:
 
 ```bash
 cat > ~/install-system-sentinel.sh <<'EOF'
@@ -63,7 +63,7 @@ rm -rf "/Applications/CPU Sentinel.app"
 ditto -x -k "$ZIP" "$TMP/unzipped"
 rm -rf "$APP"
 ditto "$(ls -d "$TMP"/unzipped/*.app | head -1)" "$APP"
-# Not notarised by Apple: clear only the download quarantine flag.
+# Clear only the download quarantine flag, so it opens without asking.
 xattr -dr com.apple.quarantine "$APP"
 
 if [ -z "${SYSTEM_SENTINEL_NO_OPEN:-}" ]; then
@@ -179,8 +179,9 @@ Every screen has its own dark design.
 
 **Installing and updating**
 
-- **Not notarised by Apple** (no Developer ID yet). `install.sh` clears the quarantine flag; a
-  downloaded .dmg needs it cleared by hand.
+- **Signed with a Developer ID and notarised by Apple** from 1.0.14 on. Copies of 1.0.13 and
+  older refuse it as an update, because the signer changed: install it once with the line above,
+  the .dmg or the .pkg. macOS may ask again for permissions such as Full Disk Access.
 - **Updates install only from the same signer** as the copy already installed, and never
   roll back. A build signed by anyone else is refused.
 - **Changing signer** (to an organisation's own Developer ID) is a fresh install through MDM,

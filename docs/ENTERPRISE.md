@@ -73,6 +73,6 @@ No telemetry, analytics or crash reporting is sent anywhere.
   to the publisher's signature. It never approves Terminal.
 - To keep GitHub out of the path entirely, serve updates from your own bucket, build the app
   yourself or on each Mac, and sign it with your own certificate: `docs/SELF-HOSTING.md`.
-- Better: a Developer ID signed and notarised build, so Gatekeeper and endpoint tools identify
-  the publisher by Team ID (`docs/SIGNING.md`). Installed copies refuse a build from a new
-  signer as an update, so the first Developer ID build goes out through MDM as a fresh install.
+- Releases from 1.0.14 on are signed with a Developer ID (Team ID `6FFVAKTKNB`) and notarised,
+  so Gatekeeper and endpoint tools identify the publisher by Team ID (`docs/SIGNING.md`). Copies
+  of 1.0.13 and older refuse them as an update, so replace those through MDM as a fresh install.

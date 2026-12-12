@@ -4,11 +4,14 @@ This page is about this project's own releases. To sign the app with **your orga
 Developer ID or any other certificate, for your own fleet, see
 [`SELF-HOSTING.md`](SELF-HOSTING.md#3-your-own-signature): `TEAM_ID=… bash scripts/release.sh`.
 
-Today every copy of System Sentinel trusts one self-signed certificate ("Claude Burst Local
-Signing", SHA-1 `8D7FBBB7…`) that lives in one login keychain. Nobody can revoke it. If it
-leaks, someone could sign a fake build that installs as an update and keeps the app's privacy
-permissions. A company Developer ID certificate fixes this: Apple can revoke it, Gatekeeper
-accepts it, and privacy (PPPC) profiles can name the Team ID.
+**The switch is made.** From 1.0.14, System Sentinel is signed with the Developer ID of Andrew
+Baker (an individual Apple Developer account, Team ID `6FFVAKTKNB`) and notarised by Apple.
+Both certificates expire on 11 January 2028; make new ones before then, for the same team, and
+installed copies keep updating.
+
+Up to 1.0.13 every copy trusted one self-signed certificate ("Claude Burst Local Signing",
+SHA-1 `8D7FBBB7…`) that nobody can revoke. Those copies refuse 1.0.14 as an update, so install
+it by hand once (section 4). Sections 1 to 3 are how the switch was made.
 
 ## 1. Get the certificates (company Apple Developer account, about 1 hour)
 
@@ -61,8 +64,8 @@ designated requirement, so Developer ID builds update to Developer ID builds.
 
     bash scripts/make-pppc.sh [APP] [--full-disk-access]
 
-writes `dist/SystemSentinel-Privacy.mobileconfig`, tied to the app's own signature: today the
-self-signed certificate, after the switch the Team ID. Make a new one after the switch. It
+writes `dist/SystemSentinel-Privacy.mobileconfig`, tied to the app's own signature: the Team
+ID from 1.0.14 on. A profile made from an older build does not match; make a new one. It
 approves Apple Events to Finder, Google Chrome and System Events, never Terminal.
 
 ## 4. Roll out

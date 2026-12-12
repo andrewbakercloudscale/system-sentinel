@@ -13,11 +13,11 @@
 # Releases pin the publisher's certificate (release.sh): every installed copy only accepts
 # updates signed by it, so signing with any other identity would cut the fleet off updates.
 SENTINEL_PUBLISHER_ID="8D7FBBB7FA351E97AEBEA46F65D73E69C1ADAB89"
-# The switch to Developer ID (docs/SIGNING.md): set this to the company's 10-character Apple
-# Team ID. From then on release.sh signs only with that team's Developer ID Application
-# certificate, notarises, and refuses to ship otherwise. Empty: the self-signed publisher.
+# The publisher's 10-character Apple Team ID, Developer ID since 1.0.14 (docs/SIGNING.md).
+# With it release.sh signs only with that team's Developer ID Application certificate,
+# notarises, and refuses to ship otherwise. Empty: the self-signed publisher.
 # install.sh has its own copy of this value, because it runs on its own from GitHub.
-SENTINEL_PUBLISHER_TEAM=""
+SENTINEL_PUBLISHER_TEAM="6FFVAKTKNB"
 
 # An organisation building for its own fleet signs with its own certificate instead
 # (docs/SELF-HOSTING.md): SIGN_IDENTITY names any code signing identity in the keychain (its
@@ -36,6 +36,11 @@ if [[ -n "${SIGN_IDENTITY:-}" ]]; then
         || { echo "!! SIGN_IDENTITY '$SIGN_IDENTITY' is not a code signing identity in this keychain" >&2; exit 1; }
     SENTINEL_OWN_SIGNER=1
     SENTINEL_SIGN_ID="$SIGN_IDENTITY"
+fi
+# Local builds sign with the publisher's Developer ID too, so permissions and updates carry over
+# between a local build and a release. By hash: names can be ambiguous after a renewal.
+if [[ -z "${SENTINEL_SIGN_ID:-}" && -n "$SENTINEL_PUBLISHER_TEAM" ]]; then
+    SENTINEL_SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -v t="($SENTINEL_PUBLISHER_TEAM)" '/"Developer ID Application: / && index($0, t) {print $2; exit}')"
 fi
 if [[ -z "${SENTINEL_SIGN_ID:-}" ]] && security find-identity -p codesigning 2>/dev/null | grep -q " $SENTINEL_PUBLISHER_ID "; then
     SENTINEL_SIGN_ID="$SENTINEL_PUBLISHER_ID"

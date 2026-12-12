@@ -875,8 +875,11 @@ signal. Core macOS processes often do. See [Killing processes](#killing-processe
 allowed to control Terminal. Allow it in **System Settings > Privacy & Security >
 Automation > System Sentinel > Terminal**.
 
-**macOS says the app is damaged or can't be opened (downloaded build).** Run
-`xattr -dr com.apple.quarantine "/Applications/System Sentinel.app"`, or try to open it once, then click **Open Anyway** in **System Settings > Privacy & Security**. The build isn't notarised by Apple, so this is you choosing to trust it; the source is public if you want to check it first. The command removes only the quarantine flag macOS adds to downloads.
+**macOS says the app is damaged or can't be opened (downloaded build).** Releases from 1.0.14 on
+are notarised by Apple and open normally, so download the latest one. If it still happens, the
+download may be incomplete or changed: delete it and download it again from the releases page. An
+older release needs `xattr -dr com.apple.quarantine "/Applications/System Sentinel.app"`, which
+removes only the flag macOS adds to downloads.
 
 **A process shows over 100%.** That's normal: 100% is one core. See
 [the basics](#the-basics-what-the-percentages-mean).

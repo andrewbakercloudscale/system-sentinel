@@ -183,7 +183,7 @@ struct AboutView: View {
 
     /// What leaves the Mac, said plainly: nothing about you or your apps, but the checks
     /// themselves have to reach the internet.
-    static let privacy = "Nothing about you, your files or your apps is uploaded. To test the connection, System Sentinel itself pings 1.1.1.1 every 3 minutes, looks up www.apple.com and loads captive.apple.com every 10 minutes, checks the certificates of github.com, registry.npmjs.org and pypi.org every 30 minutes, and asks GitHub for updates. The speed test (Apple), route test and DNS map (Cloudflare, Google and Zscaler) only run when you start them. Explain sends its prompt to ChatGPT. The app is not notarised by Apple; the source is public so anyone can check what it does."
+    static let privacy = "Nothing about you, your files or your apps is uploaded. To test the connection, System Sentinel itself pings 1.1.1.1 every 3 minutes, looks up www.apple.com and loads captive.apple.com every 10 minutes, checks the certificates of github.com, registry.npmjs.org and pypi.org every 30 minutes, and asks GitHub for updates. The speed test (Apple), route test and DNS map (Cloudflare, Google and Zscaler) only run when you start them. Explain sends its prompt to ChatGPT. Releases are signed with an Apple Developer ID and notarised by Apple, which scans them for known malware. The source is public, so anyone can check what the app does."
 
     private func linkRow(_ title: String, _ detail: String, _ symbol: String, _ color: Color, _ url: URL) -> some View {
         Button { NSWorkspace.shared.open(url) } label: { linkLabel(title, detail, symbol, color) }

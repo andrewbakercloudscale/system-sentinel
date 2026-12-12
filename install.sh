@@ -124,9 +124,9 @@ NEW="$(ls -d "$TMP"/unzipped/*.app | head -1)"
 
 # Only an app from the expected signer, the same check the in-app updater makes: whoever could
 # change the release on GitHub or the bucket still cannot get another program installed.
-# PUBLISHER_TEAM is the same value as SENTINEL_PUBLISHER_TEAM in scripts/sign-id.sh: once the
-# project's Apple Team ID is set, Developer ID builds from that team are accepted as well.
-PUBLISHER_TEAM=""
+# PUBLISHER_TEAM is the same value as SENTINEL_PUBLISHER_TEAM in scripts/sign-id.sh: Developer ID
+# builds from that team (1.0.14 on) are accepted as well as the older self-signed ones.
+PUBLISHER_TEAM="6FFVAKTKNB"
 ID='identifier "consulting.cloudscale.systemsentinel"'
 PUBLISHER="$ID and certificate leaf = H\"8d7fbbb7fa351e97aebea46f65d73e69c1adab89\""
 if [ -n "$PUBLISHER_TEAM" ]; then
@@ -151,7 +151,7 @@ pkill -x CPUSentinel 2>/dev/null || true        # its name before 0.7.0
 rm -rf "/Applications/CPU Sentinel.app" 2>/dev/null || true
 rm -rf "$APP"
 ditto "$NEW" "$APP"
-# Not notarised by Apple: clear only the download quarantine flag.
+# The signer was checked above: clear only the download quarantine flag, so it opens without asking.
 xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
 
 if [ -z "${SYSTEM_SENTINEL_NO_OPEN:-}" ]; then
