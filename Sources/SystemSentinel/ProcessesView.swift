@@ -457,6 +457,7 @@ private struct ProcessRow: View {
             let fix = ProcessFixes.hasSpecific(s.name)
             Menu {
                 Button { InfoPanel.toggle(model: model, sample: s) } label: { Label("What is this?", systemImage: "info.circle") }
+                Button { TraceWindow.show(model, s) } label: { Label("Where did it come from?", systemImage: "point.3.connected.trianglepath.dotted") }
                 Button { model.explain(s) } label: { Label("Explain with ChatGPT", systemImage: "sparkles") }
                 if s.name == "WindowServer" {
                     Button { OptimiseWindow.show(model) } label: { Label("Optimise the screen…", systemImage: "wand.and.stars") }
@@ -630,7 +631,10 @@ private struct InfoPopover: View {
             }
             Sparkline(values: model.sparkline(s, minutes: 60, buckets: 60), color: Theme.heat(s.cpu)).frame(height: 40)
             Text("Last hour").font(.caption2).foregroundStyle(.secondary)
-            ExplainButton { model.explain(s) }
+            HStack {
+                ExplainButton { model.explain(s) }
+                Button { TraceWindow.show(model, s) } label: { Label("Where did it come from?", systemImage: "point.3.connected.trianglepath.dotted") }
+            }
             Divider()
             VStack(alignment: .leading, spacing: 3) {
                 Text(s.path).font(.caption.monospaced()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)

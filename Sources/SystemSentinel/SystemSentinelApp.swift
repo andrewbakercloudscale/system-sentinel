@@ -961,6 +961,23 @@ enum Snapshot {
             try? rep.representation(using: .png, properties: [:])?
                 .write(to: URL(fileURLWithPath: dir).appendingPathComponent("cleanup-setup-\(appearance == .aqua ? "light" : "dark").png"))
         }
+        // "Where did it come from?" for the VM when one runs, else the busiest process.
+        if let s = model.sentinel.latest.first(where: { $0.path.contains("Virtualization.VirtualMachine") }) ?? model.sentinel.latest.max(by: { $0.cpu < $1.cpu }) {
+            let store = TraceStore(sample: s, model: model, now: true)
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                let host = NSHostingView(rootView: TraceView(model: model, store: store).background(Color(nsColor: .windowBackgroundColor)))
+                host.appearance = NSAppearance(named: appearance)
+                let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 1400), styleMask: [.borderless], backing: .buffered, defer: false)
+                win.appearance = NSAppearance(named: appearance)
+                win.contentView = host
+                host.frame = NSRect(x: 0, y: 0, width: 620, height: 1400)
+                host.layoutSubtreeIfNeeded()
+                guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
+                host.cacheDisplay(in: host.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?
+                    .write(to: URL(fileURLWithPath: dir).appendingPathComponent("trace-\(appearance == .aqua ? "light" : "dark").png"))
+            }
+        }
         // The DNS map window, when `--dnsmap <name>` started one.
         if let r = DNSMapStore.shared.result {
             try? DNSMap.report(r).write(to: URL(fileURLWithPath: dir).appendingPathComponent("dnsmap.txt"), atomically: true, encoding: .utf8)

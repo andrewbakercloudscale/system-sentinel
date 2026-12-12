@@ -81,7 +81,10 @@ struct OptimisePopover: View {
                 }
                 .buttonStyle(.link)
             }
-            ExplainButton { close(); model.explain(s) }
+            HStack {
+                ExplainButton { close(); model.explain(s) }
+                Button { close(); TraceWindow.show(model, s) } label: { Label("Where did it come from?", systemImage: "point.3.connected.trianglepath.dotted") }
+            }
         }
         .padding(14)
         .frame(width: 360)

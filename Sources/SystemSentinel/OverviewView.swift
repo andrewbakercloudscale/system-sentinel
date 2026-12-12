@@ -955,6 +955,12 @@ private struct RelatedRow: View {
                 }
             }
             Spacer(minLength: 4)
+            Button { TraceWindow.show(model, s) } label: {
+                Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(Tab.processes.color)
+            }
+            .buttonStyle(.plain)
+            .tip("Where \(s.name) came from: what started it, its command line, and for a VM, the busy container")
+            .accessibilityLabel("Where \(s.name) came from")
             Button { model.explain(s) } label: {
                 Image(systemName: "sparkles").foregroundStyle(Theme.trends)
             }

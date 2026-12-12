@@ -1181,6 +1181,8 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         let others = sentinel.latest.filter { $0.pid != s.pid && $0.cpu >= 3 && !Safety.isCompanyAgent($0) }.sorted { $0.cpu > $1.cpu }.prefix(10)
             .map { "\($0.name) \(Int($0.cpu))%" }.joined(separator: ", ")
         let note = ProcessGuide.note(for: s.name).map { "\nWhat I know: \($0.headline). \($0.detail)" } ?? ""
+        let chain = ProcessOrigin.chain(s.pid, lookup: ProcessTracer.link).dropFirst().map(\.name)
+        let lineage = chain.isEmpty ? "" : "\nStarted by (parent first): \(chain.joined(separator: " → "))"
         return """
         On my Mac the process "\(s.name)" is using a lot of CPU. Explain what it does, the most likely reasons it is this busy on my machine, and step by step how to bring its CPU use down. Tell me whether it is safe to quit or kill, and what I would lose.
 
@@ -1190,7 +1192,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         CPU now: \(Int(s.cpu))% of one core (\(Fmt.cpu(s.cpu)) of the Mac)
         Average CPU: 1 min \(Int(average(s, 60)))%, 15 min \(Int(average(s, 900)))%, 1 hour \(Int(average(s, 3600)))%
         Memory: \(Fmt.memory(s.rssKB))
-        \(started(s) ?? "")\(note)
+        \(started(s) ?? "")\(lineage)\(note)
 
         Mac: \(String(cString: hw)), \(Int(cores)) cores, macOS \(os)
         Thermal state: \(["nominal", "fair", "serious", "critical"][min(ProcessInfo.processInfo.thermalState.rawValue, 3)])
