@@ -289,7 +289,7 @@ struct UpdatesCard: View {
             if case .failed(let why) = model.updateState {
                 Text(why + (auto && Model.updateRetries < 3 ? " Trying again in a few minutes." : "")).font(.caption).foregroundStyle(Color(hex: "#b45309")).fixedSize(horizontal: false, vertical: true)
             }
-            Toggle("Check automatically (at launch and every 6 hours) and notify me", isOn: $auto).toggleStyle(.switch)
+            Toggle("Check automatically (at launch and every 6 hours) and notify me", isOn: $auto).toggleStyle(.sentinel)
             Text(Managed.updateURL.map { "Updates come from your organisation's server, \($0.host ?? $0.absoluteString) (set by IT). Install and relaunch downloads the new version, checks its SHA-256 and signature, replaces this copy and reopens it." }
                  ?? "Updates come from the GitHub releases. Install and relaunch downloads the new version, checks its signature, replaces this copy and reopens it.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

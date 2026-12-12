@@ -85,7 +85,7 @@ struct AlarmsSettingsCard: View {
 
     private func row<C: View>(on: Binding<Bool>, title: String, now: String, @ViewBuilder limits: () -> C) -> some View {
         HStack(spacing: 10) {
-            Toggle(title, isOn: on).toggleStyle(.switch).labelsHidden().controlSize(.small)
+            Toggle(title, isOn: on).toggleStyle(.sentinel).labelsHidden().controlSize(.small)
             Text(title).font(.callout.weight(.medium)).frame(width: 130, alignment: .leading)
             HStack(spacing: 10) { limits() }.disabled(!on.wrappedValue).opacity(on.wrappedValue ? 1 : 0.5)
             Spacer()

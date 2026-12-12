@@ -90,7 +90,7 @@ struct TrendsView: View {
             HStack {
                 ChipPicker(options: Range.offered(days: model.retentionDays).map(\.rawValue), selection: $range, color: Theme.trends)
                 Spacer()
-                Toggle("Group by app", isOn: $byApp).toggleStyle(.switch).controlSize(.mini).font(.caption)
+                Toggle("Group by app", isOn: $byApp).toggleStyle(.sentinel).controlSize(.mini).font(.caption)
             }
             TrendStats(d: d)
             TrendChart(d: d, byApp: byApp)

@@ -101,7 +101,7 @@ struct WelcomeView: View {
                 }
                 Spacer(minLength: 8)
                 Toggle("Open at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.launchAtLogin = $0 }))
-                    .labelsHidden().toggleStyle(.switch).tint(tint)
+                    .labelsHidden().toggleStyle(.sentinel).tint(tint)
             }
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 10).fill(tint.opacity(0.07)))

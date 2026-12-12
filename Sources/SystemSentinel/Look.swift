@@ -122,3 +122,43 @@ struct AppearanceCard: View {
         }
     }
 }
+
+/// Switches that read at a glance: the native switch, except in Dazzle, where its grey
+/// "on" track was hard to tell from "off" on the dark cards. There "on" is a bright green
+/// track with the knob right, "off" a dark outlined track with the knob left.
+struct SentinelSwitchStyle: ToggleStyle {
+    @AppStorage(Look.key) private var look = Look.system.rawValue
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration c: Configuration) -> some View {
+        if look == Look.dazzle.rawValue {
+            HStack(spacing: 8) {
+                c.label
+                ZStack(alignment: c.isOn ? .trailing : .leading) {
+                    Capsule()
+                        .fill(c.isOn ? AnyShapeStyle(LinearGradient(colors: [Color(hex: "#22c55e"), Color(hex: "#14b8a6")], startPoint: .leading, endPoint: .trailing))
+                                     : AnyShapeStyle(Color.white.opacity(0.08)))
+                        .overlay(Capsule().strokeBorder(c.isOn ? Color.white.opacity(0.35) : Color.white.opacity(0.45), lineWidth: 1.5))
+                        .shadow(color: c.isOn ? Color(hex: "#22c55e").opacity(0.7) : .clear, radius: 6)
+                    Circle().fill(c.isOn ? Color.white : Color.white.opacity(0.55))
+                        .frame(width: 18, height: 18).padding(3)
+                        .shadow(color: .black.opacity(0.3), radius: 1, y: 1)
+                }
+                .frame(width: 44, height: 24)
+                .opacity(enabled ? 1 : 0.45)
+                .contentShape(Capsule())
+                .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { c.isOn.toggle() } }
+                .accessibilityElement()
+                .accessibilityAddTraits(.isButton)
+                .accessibilityValue(c.isOn ? "On" : "Off")
+                .accessibilityAction { c.isOn.toggle() }
+            }
+        } else {
+            Toggle(isOn: c.$isOn) { c.label }.toggleStyle(.switch)
+        }
+    }
+}
+
+extension ToggleStyle where Self == SentinelSwitchStyle {
+    static var sentinel: SentinelSwitchStyle { SentinelSwitchStyle() }
+}

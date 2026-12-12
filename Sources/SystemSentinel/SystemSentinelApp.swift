@@ -762,18 +762,18 @@ struct SettingsView: View {
                         .font(.caption2).foregroundStyle(.secondary)
                 }
                 Divider()
-                Toggle("Stop ChatGPT's screen helper when idle", isOn: draft.stopIdleScreenHelper).toggleStyle(.switch)
+                Toggle("Stop ChatGPT's screen helper when idle", isOn: draft.stopIdleScreenHelper).toggleStyle(.sentinel)
                 Text("Its computer-use helper keeps taking screenshots while ChatGPT sits unused, which keeps WindowServer busy. After 15 minutes without ChatGPT in front it is stopped; ChatGPT starts it again the next time you use it.")
                     .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Divider()
-                Toggle("Tell me when an app stops responding", isOn: draft.alertHangs).toggleStyle(.switch)
+                Toggle("Tell me when an app stops responding", isOn: draft.alertHangs).toggleStyle(.sentinel)
                 Text("A notification when an app shows the spinning wheel for 10 seconds, with the likely reason. Every hang is listed on the Events tab either way.")
                     .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             .environment(\.cardSave, model.cardSave(.badActor))
             Card(title: "Startup", symbol: "power", tint: Tab.processes.color) {
                 Toggle("Launch System Sentinel at login", isOn: draft.login)
-                    .toggleStyle(.switch)
+                    .toggleStyle(.sentinel)
                 Text("Trends and insights only cover the time System Sentinel is running. If it ever crashes it opens again by itself; quitting it from the menu keeps it quit.")
                     .font(.caption2).foregroundStyle(.secondary)
             }
@@ -788,11 +788,11 @@ struct SettingsView: View {
                 }
                 Text("An internal name that only resolves on the office network or VPN. The DNS doctor checks it every 10 minutes and says when it stops resolving.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Toggle("Notify when the Mac joins a phone's hotspot, and as mobile data adds up", isOn: draft.hotspotAlerts).toggleStyle(.switch)
+                Toggle("Notify when the Mac joins a phone's hotspot, and as mobile data adds up", isOn: draft.hotspotAlerts).toggleStyle(.sentinel)
             }
             .environment(\.cardSave, model.cardSave(.network))
             Card(title: "Reports", symbol: "calendar.badge.clock", tint: Tab.events.color) {
-                Toggle("Weekly report notification, Monday morning", isOn: draft.weeklyReport).toggleStyle(.switch)
+                Toggle("Weekly report notification, Monday morning", isOn: draft.weeklyReport).toggleStyle(.sentinel)
                 Text("Top apps, CPU hours, time on battery and average power draw for the last 7 days. The same report is always on the Events tab.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
