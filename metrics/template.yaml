@@ -1,0 +1,75 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: System Sentinel fleet metrics, sign-in and raw bucket. Macs can write their own files and nothing else.
+Parameters:
+  CACertificate:
+    Type: String
+    Description: PEM of the certificate authority that issues the Macs' certificates (public certificate only, never its key)
+  RawDays:
+    Type: Number
+    Default: 7
+Resources:
+  Bucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      OwnershipControls: {Rules: [{ObjectOwnership: BucketOwnerEnforced}]}
+      BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}
+      LifecycleConfiguration: {Rules: [{Id: raw, Status: Enabled, Prefix: raw/, ExpirationInDays: !Ref RawDays}]}
+  BucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Bucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: HttpsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt Bucket.Arn, !Sub "${Bucket.Arn}/*"]
+            Condition: {Bool: {"aws:SecureTransport": "false"}}
+  TrustAnchor:
+    Type: AWS::RolesAnywhere::TrustAnchor
+    Properties:
+      Name: system-sentinel-macs
+      Enabled: true
+      Source:
+        SourceType: CERTIFICATE_BUNDLE
+        SourceData: {X509CertificateData: !Ref CACertificate}
+  MacRole:
+    Type: AWS::IAM::Role
+    Properties:
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: rolesanywhere.amazonaws.com}
+            Action: ["sts:AssumeRole", "sts:TagSession", "sts:SetSourceIdentity"]
+            Condition:
+              ArnEquals: {"aws:SourceArn": !GetAtt TrustAnchor.TrustAnchorArn}
+              StringLike: {"aws:PrincipalTag/x509Subject/CN": "?*"}
+      Policies:
+        - PolicyName: write-own-metrics
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "s3:PutObject"
+                # ${!...} is CloudFormation's escape: IAM sees ${aws:PrincipalTag/x509Subject/CN},
+                # the name in the certificate that signed in.
+                Resource: !Sub "${Bucket.Arn}/raw/*/${!aws:PrincipalTag/x509Subject/CN}.json.gz"
+  Profile:
+    Type: AWS::RolesAnywhere::Profile
+    Properties:
+      Name: system-sentinel-macs
+      Enabled: true
+      DurationSeconds: 3600
+      RoleArns: [!GetAtt MacRole.Arn]
+Outputs:
+  BucketName: {Value: !Ref Bucket}
+  TrustAnchorArn: {Value: !GetAtt TrustAnchor.TrustAnchorArn}
+  ProfileArn: {Value: !GetAtt Profile.ProfileArn}
+  RoleArn: {Value: !GetAtt MacRole.Arn}
