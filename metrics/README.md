@@ -1,7 +1,8 @@
 # Fleet metrics: sign-in proof of concept
 
-Status: works against a local stand-in for AWS. Not yet run against AWS or with a certificate
-from an MDM. Not part of the app.
+Status: works against AWS (af-south-1, 12 December 2026) with RSA and EC certificates from a
+throwaway authority. A certificate from another authority with the same names is refused. Not
+yet run with a certificate from an MDM. Not part of the app.
 
 A Mac proves who it is with a certificate its MDM issued (name = the Mac's serial number),
 gets AWS credentials for an hour from IAM Roles Anywhere, and can then write its own file in
