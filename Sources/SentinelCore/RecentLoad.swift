@@ -307,7 +307,7 @@ public final class RecentLoad {
         }
         let caught = Double(max(by.values.reduce(0, +), 1))
         let started = readings.dropFirst().reduce(0) { $0 + $1.started }
-        let top = by.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(5)
+        let top = by.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(10)
             .map { Report.Starter(name: $0.key, caught: $0.value, detail: detail[$0.key] ?? "", share: Double($0.value) / caught) }
         return Report(span: span, busy: busy, system: system, families: families, unseen: unseen, capacity: capacity,
                       started: started, startedBy: top)

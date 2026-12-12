@@ -87,7 +87,7 @@ struct WhySlowCard: View {
         }
     }
 
-    /// Top 5 starters. A sample every 5 seconds catches only some of the new processes, so
+    /// Top 10 starters. A sample every 5 seconds catches only some of the new processes, so
     /// each one's rate is its share of those caught, times the real rate from the pid count.
     private func starters(_ r: RecentLoad.Report) -> some View {
         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 5) {
