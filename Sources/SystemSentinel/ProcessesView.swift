@@ -9,8 +9,22 @@ struct ProcessesView: View {
     @State private var search = Model.snapshotFilter
     /// Ticked rows while filtering: what Kill selected takes.
     @State private var selected: Set<Int32> = []
-    /// The row last clicked, highlighted so the click visibly lands.
-    @State private var focused: Int32?
+    /// The row last clicked and where it sat: highlighted, and held at that spot while
+    /// the rest of the list re-sorts around it, so it does not jump away from the pointer.
+    @State private var focused: (pid: Int32, slot: Int)?
+
+    private func focus(at slot: Int) -> Binding<Int32?> {
+        Binding(get: { focused?.pid }, set: { focused = $0.map { ($0, slot) } })
+    }
+
+    /// Moves the clicked process back to the spot it was clicked at.
+    private func pinned(_ rows: [ProcessSample]) -> [ProcessSample] {
+        guard let f = focused, let at = rows.firstIndex(where: { $0.pid == f.pid }) else { return rows }
+        var out = rows
+        let row = out.remove(at: at)
+        out.insert(row, at: min(f.slot, out.count))
+        return out
+    }
     /// Script groups opened to show each copy.
     @State private var expanded: Set<String> = []
 
@@ -70,7 +84,10 @@ struct ProcessesView: View {
         // "runaway process" chip lands on them.
         let runaways = all.filter { model.flagged.contains($0.pid) }.sorted { $0.cpu > $1.cpu }
         // While filtering, every match is listed (not just 30), so what Select all ticks is on screen.
-        let rows = Array(sorted(all.filter { !model.flagged.contains($0.pid) && (search.isEmpty || model.matches($0, search)) }, by: sort).prefix(filtering ? 300 : 30))
+        let ranked = Array(sorted(all.filter { !model.flagged.contains($0.pid) && (search.isEmpty || model.matches($0, search)) }, by: sort).prefix(filtering ? 300 : 30))
+        // A clicked process stays listed (and in place) even if it drops out of the top 30.
+        let kept = focused.flatMap { f in ranked.contains { $0.pid == f.pid } ? nil : all.first { $0.pid == f.pid && !model.flagged.contains($0.pid) } }
+        let rows = filtering ? ranked : pinned(ranked + (kept.map { [$0] } ?? []))
         let window = sort.window ?? 900
         let pick: Binding<Set<Int32>>? = filtering && frozen == nil ? $selected : nil
         // A Section so the menu's scroll view can pin this bar: Filter, Pause, Sort and the
@@ -103,7 +120,7 @@ struct ProcessesView: View {
                     // Copies of one script collapse into one row that ticks or expands them all.
                     ForEach(Array(groups(rows).enumerated()), id: \.element.key) { i, g in
                         if g.members.count == 1 {
-                            ProcessRow(model: model, sample: g.members[0], zebra: i.isMultiple(of: 2), window: window, cols: cols, selection: pick, focus: $focused)
+                            ProcessRow(model: model, sample: g.members[0], zebra: i.isMultiple(of: 2), window: window, cols: cols, selection: pick, focus: focus(at: i))
                         } else {
                             ScriptGroupRow(model: model, title: g.key, members: g.members, selection: pick,
                                            expanded: Binding(get: { expanded.contains(g.key) },
@@ -111,7 +128,7 @@ struct ProcessesView: View {
                                            cols: cols)
                             if expanded.contains(g.key) {
                                 ForEach(g.members, id: \.pid) { s in
-                                    ProcessRow(model: model, sample: s, zebra: false, window: window, cols: cols, selection: pick, focus: $focused)
+                                    ProcessRow(model: model, sample: s, zebra: false, window: window, cols: cols, selection: pick, focus: focus(at: 0))
                                         .padding(.leading, 22)
                                 }
                             }
@@ -119,7 +136,7 @@ struct ProcessesView: View {
                     }
                 } else {
                     ForEach(Array(rows.enumerated()), id: \.element.pid) { i, s in
-                        ProcessRow(model: model, sample: s, zebra: i.isMultiple(of: 2), window: window, cols: cols, selection: pick, focus: $focused)
+                        ProcessRow(model: model, sample: s, zebra: i.isMultiple(of: 2), window: window, cols: cols, selection: pick, focus: focus(at: i))
                     }
                 }
             }
@@ -138,7 +155,8 @@ struct ProcessesView: View {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("Filter", text: $search).textFieldStyle(.plain)
                         .onExitCommand { search = "" }
-                        .onChange(of: search) { _, _ in selected = [] }
+                        .onChange(of: search) { _, _ in selected = []; focused = nil }
+                        .onChange(of: sortRaw) { _, _ in focused = nil }
                     if !search.isEmpty {
                         Button { search = "" } label: {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
