@@ -583,3 +583,43 @@ struct CleanupCard: View {
         }
     }
 }
+
+/// Checkup tab: the way to automatic clean-up, saying whether it is on.
+struct CleanupLink: View {
+    @ObservedObject var model: Model
+    @ObservedObject var store: CleanupStore
+
+    private var status: String {
+        guard store.settings.anything else { return "Off. Choose what may be moved to the Trash, and how often." }
+        var t = "On: \(store.settings.schedule.title)"
+        if let r = store.lastRun {
+            t += ". Last run \(r.date.formatted(.relative(presentation: .named))), "
+            t += r.moved.isEmpty ? "nothing to move" : "moved \(ReportDocument.bytes(r.movedBytes)) to the Trash"
+        }
+        return t + "."
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            SymbolTile(symbol: "sparkles", color: cleanTint, size: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Automatic file clean-up").font(.callout.weight(.semibold))
+                Text(status).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            if store.settings.anything {
+                RowButton(title: "Change", symbol: "slider.horizontal.3") { CleanupSetupWindow.show(store) }
+            } else {
+                RowButton(title: "Set up", symbol: "slider.horizontal.3", filled: true) { CleanupSetupWindow.show(store) }
+            }
+            RowButton(title: "Open in Storage", symbol: "arrow.right") {
+                model.goTab = Tab.storage.title
+                // After the tab has drawn, so there is a card to scroll to.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { model.focus = "autocleanup" }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.cardFill))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.cardStroke.opacity(0.5)))
+    }
+}

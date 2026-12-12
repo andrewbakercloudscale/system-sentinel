@@ -32,6 +32,7 @@ struct CheckupView: View {
         VStack(spacing: 10) {
             hero(s)
             searchField
+            if showsCleanupLink { CleanupLink(model: model, store: model.storage.cleanup) }
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
                 SymptomsCard(model: model, store: store, attention: s.attention, vitals: s.vitals, open: $symptom) { AnyView(row($0)) }
                 ForEach(Check.Area.allCases, id: \.self) { area in
@@ -109,6 +110,12 @@ struct CheckupView: View {
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.cardFill))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.cardStroke.opacity(0.5)))
+    }
+
+    /// Always there on the full page; in a search only when it is what was searched for.
+    private var showsCleanupLink: Bool {
+        query.trimmingCharacters(in: .whitespaces).isEmpty
+            || matches(["Automatic file clean-up cleanup automation trash downloads caches disk space storage"])
     }
 
     /// Every word must appear somewhere in what the check or fix says.
