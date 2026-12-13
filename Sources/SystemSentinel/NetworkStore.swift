@@ -45,6 +45,10 @@ final class NetworkStore: ObservableObject {
     /// The model's processes, for names, icons and grouping by app.
     var processes: () -> [ProcessSample] = { [] }
     var ran: (TaskHealth.Job) -> Void = { _ in }
+    /// Fleet metrics: the link and speed every sample, and each test's result.
+    var onLink: (NetworkLink, Throughput.Point?) -> Void = { _, _ in }
+    var onTest: (LinkHealth) -> Void = { _ in }
+    private var lastAutoTest = Date.distantPast
 
     var timers: [Timer] = []
     var traffic: [Int32: AppTraffic] = [:]
@@ -84,7 +88,12 @@ final class NetworkStore: ObservableObject {
             Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in Task { @MainActor in self?.sample() } },
             Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in Task { @MainActor in self?.readTraffic() } },
             Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in Task { @MainActor in self?.readLink() } },
-            Timer.scheduledTimer(withTimeInterval: 180, repeats: true) { [weak self] _ in Task { @MainActor in SelfGuard.when("network test") { self?.test() } } },
+            // Every 3 minutes; every minute when fleet metrics are set up, for the per-minute network health.
+            Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in Task { @MainActor in
+                guard let self, Managed.metricsConfigured || Date().timeIntervalSince(self.lastAutoTest) >= 175 else { return }
+                self.lastAutoTest = Date()
+                SelfGuard.when("network test") { self.test() }
+            } },
         ]
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.readTraffic() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.test() }
@@ -108,6 +117,7 @@ final class NetworkStore: ObservableObject {
                 self.busy = false
                 self.tracker.update(conns, at: now)
                 self.throughput.record(rx: rx, tx: tx, at: now)
+                self.onLink(self.link, self.throughput.latest.flatMap { now.timeIntervalSince($0.at) < 1 ? $0 : nil })
                 self.watchHotspot(rx: rx, tx: tx, at: now)
                 var wait: [String: Int] = [:]
                 let paths = Dictionary(self.processes().map { ($0.pid, $0.path) }, uniquingKeysWith: { a, _ in a })
@@ -289,6 +299,7 @@ final class NetworkStore: ObservableObject {
                 self.recordLookup(ok: h.dnsOK, ms: dnsMs, servers: servers,
                                   offline: h.dnsOK ? nil : (h.internetLoss ?? 100) >= 100)
                 self.health = h
+                self.onTest(h)
                 self.testing = false
                 self.refresh()
             }

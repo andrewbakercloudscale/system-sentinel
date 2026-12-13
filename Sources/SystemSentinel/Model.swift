@@ -120,6 +120,8 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     let permissions = Permissions()
     let checkup: CheckupStore
     let network: NetworkStore
+    /// Fleet metrics: the 10 minute report, shown but not sent (FleetView).
+    let fleet: FleetStore
     private let ioTracker = IOTracker()
     private var lastSleepRead: Date?
     private var typicalCache: (at: Date, values: [String: Double])?
@@ -330,6 +332,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         storage = StorageStore(supportDir: Model.supportDir, readOnly: Model.snapshotDir != nil)
         checkup = CheckupStore(readOnly: Model.snapshotDir != nil)
         network = NetworkStore(readOnly: Model.snapshotDir != nil)
+        fleet = FleetStore(supportDir: Model.supportDir, readOnly: Model.snapshotDir != nil)
         super.init()
         folderChurn.start()
         Model.current = self
@@ -340,6 +343,8 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         checkup.ran = { [weak self] in self?.taskHealth.ran($0) }
         network.processes = { [weak self] in self?.sentinel.latest ?? [] }
         network.ran = { [weak self] in self?.taskHealth.ran($0) }
+        network.onLink = { [weak self] in self?.fleet.observe(link: $0, speed: $1) }
+        network.onTest = { [weak self] in self?.fleet.observe(test: $0) }
         sentinel.onBattery = { [weak self] in MainActor.assumeIsolated { self?.battery?.onBattery ?? false } }
         sentinel.batteryPercent = { [weak self] in MainActor.assumeIsolated { self?.battery?.percent } }
         backgroundItems = BackgroundItems.scan()
@@ -410,7 +415,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     /// Counts applied samples: the stamp for `memo` values that follow each sample.
     private(set) var sampleGeneration = 0
     /// This sample's kernel readings per pid and core ticks, read off the main thread in `tick`.
-    private var processUsage: [Int32: ProcessUsage] = [:]
+    private(set) var processUsage: [Int32: ProcessUsage] = [:]
     private var coreTicks: [CoreLoad.Ticks] = []
     /// Summaries and reports cached between redraws (see `Memo`).
     let memo = Memo()
@@ -498,6 +503,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
             stopIdleScreenHelperIfNeeded(Date())
             readPower(hw)
             thermal = ProcessInfo.processInfo.thermalState
+            fleet.observe(self)
             insights = (Insights.generate(insightInput())
                 + memoryInsights.filter { $0.id == "mem-thrash" || $0.id.hasPrefix("mem-grow-") }
                 + storage.insights.filter { $0.tone >= .warning })

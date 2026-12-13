@@ -57,6 +57,18 @@ enum Managed {
     /// Where updates come from.
     static var updateSource: Updates.Source { updateURL.map { .server($0) } ?? .gitHub }
 
+    /// Fleet metrics: the S3 bucket this Mac's reports go to (MetricsBucket). Uploads also need
+    /// MetricsRegion, MetricsTrustAnchorARN, MetricsProfileARN, MetricsRoleARN and
+    /// MetricsCertificateIssuer (metrics/COLLECTOR.md). No bucket: nothing is sent.
+    static var metricsBucket: String? { string("MetricsBucket") }
+    static var metricsConfigured: Bool { metricsBucket != nil }
+
+    private static func string(_ key: String) -> String? {
+        guard CFPreferencesAppValueIsForced(key as CFString, domain),
+              let s = (CFPreferencesCopyAppValue(key as CFString, domain) as? String)?.trimmingCharacters(in: .whitespaces), !s.isEmpty else { return nil }
+        return s
+    }
+
     /// At launch.
     static func apply() {
         Safety.processControlOff = noProcessControl

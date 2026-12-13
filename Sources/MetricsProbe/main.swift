@@ -11,6 +11,38 @@ while let a = it.next() { if a.hasPrefix("--"), let v = it.next() { opt[String(a
 func need(_ k: String) -> String { guard let v = opt[k] else { print("missing --\(k)"); exit(2) }; return v }
 func fail(_ step: String, _ e: Error) -> Never { print("FAIL  \(step): \(e)"); exit(1) }
 
+// --collect SECONDS: the fleet report from this Mac's real readings, every 5 s, then printed
+// with its compressed size. Uploads nothing.
+if let secs = opt["collect"].flatMap(Double.init) {
+    let c = FleetCollector()
+    let cores = Double(ProcessInfo.processInfo.activeProcessorCount)
+    let end = Date().addingTimeInterval(secs)
+    while Date() < end {
+        let ps = (try? ProcessSampler.sample()) ?? []
+        let usage = ProcessUsage.readAll(ps.map(\.pid))
+        c.observe(.init(at: Date(), cpu: ps.reduce(0) { $0 + $1.cpu } / cores, memory: MemoryStatus.read(),
+                        gpu: GPUReader.read()?.busy ?? GPUReader.utilization(), battery: PowerReader.read(),
+                        thermal: ProcessInfo.processInfo.thermalState.rawValue, chipC: ChipTemperature.read()?.die,
+                        processes: ps.map { p in
+                            let k = AppIdentity.groupKey(of: p.path)
+                            return .init(pid: p.pid, key: k, name: AppIdentity.bundlePath(of: k) != nil ? AppIdentity.appName(of: k) : p.name,
+                                         path: p.path, cpu: p.cpu, memory: usage[p.pid]?.footprint ?? UInt64(p.rssKB) * 1024, pageins: usage[p.pid]?.pageins)
+                        }))
+        c.observe(link: .init(at: Date(), link: "wifi"))
+        Thread.sleep(forTimeInterval: 5)
+    }
+    let dev = FleetReport.Device(model: "probe", chip: "", memoryGB: 0, diskGB: 0, macOS: "", app: "probe", uptimeHours: 0)
+    let d = DiskSpace.read()
+    let st = d.map { FleetReport.Storage(totalGB: Fleet.gb($0.total), freeGB: Fleet.gb($0.available), growthGBPerDay: nil, daysUntilFull: nil, scan: nil) }
+    guard let r = c.draft(device: dev, storage: st, crashes: []) else { print("no report"); exit(1) }
+    let e = FleetReport.encoder
+    e.outputFormatting = [.sortedKeys, .prettyPrinted]
+    print(String(decoding: try e.encode(r), as: UTF8.self))
+    let raw = try FleetReport.encoder.encode(r)
+    print("json \(raw.count) bytes, gzipped \(try AWSDeviceAuth.gzip(raw).count) bytes")
+    exit(0)
+}
+
 let region = need("region"), bucket = need("bucket"), device = need("device"), issuer = need("issuer")
 // --local is the test server on this Mac; anything else goes to AWS itself.
 let local = opt["local"].flatMap(Int.init)

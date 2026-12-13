@@ -1,0 +1,187 @@
+import AppKit
+import Foundation
+import SentinelCore
+
+/// Fleet metrics on this Mac: builds the 10 minute report from readings the app already takes.
+/// Nothing is uploaded yet; the report is kept here so the person can see exactly what would
+/// be sent (FleetView).
+@MainActor
+final class FleetStore: ObservableObject {
+    /// The last full 10 minute report.
+    @Published private(set) var last: FleetReport?
+    /// Its size as it would be sent (gzipped JSON).
+    @Published private(set) var lastBytes: Int?
+    /// Full reports built since the app started.
+    @Published private(set) var count = 0
+
+    private let collector = FleetCollector()
+    /// Snapshots: collect and show, but write nothing.
+    private let readOnly: Bool
+    private var versions: [String: String?] = [:]
+    /// Crash reports already counted, so one is never sent twice.
+    private var countedCrashes: Set<String> = []
+    private var sealing = false
+    let saveURL: URL
+
+    init(supportDir: URL, readOnly: Bool) {
+        self.readOnly = readOnly
+        saveURL = supportDir.appendingPathComponent("fleet-last-report.json")
+        if let d = try? Data(contentsOf: saveURL), let r = try? FleetReport.decoder.decode(FleetReport.self, from: d) {
+            last = r
+            lastBytes = (try? AWSDeviceAuth.gzip(d))?.count
+        }
+        // Crash reports from before this launch belong to earlier windows.
+        countedCrashes = Set(Self.crashFiles(since: Date().addingTimeInterval(-86_400)).map(\.path))
+    }
+
+    var nextReport: Date { Fleet.windowStart(Date()).addingTimeInterval(Fleet.window) }
+
+    /// The window so far.
+    func draft(_ model: Model) -> FleetReport? {
+        collector.draft(device: device(model), storage: storage(model.storage), crashes: [])
+    }
+
+    // MARK: Feeding
+
+    func observe(_ model: Model) {
+        let now = Date()
+        sealIfDue(model, now: now)
+        let usage = model.processUsage
+        let processes = model.sentinel.latest.map { s -> FleetCollector.Process in
+            let key = Model.appKey(s.path)
+            let u = usage[s.pid]
+            return .init(pid: s.pid, key: key, name: Model.appName(key), path: s.path, version: version(s.path),
+                         cpu: s.cpu, memory: u?.footprint ?? UInt64(s.rssKB) * 1024, pageins: u?.pageins, gpu: model.gpuShares[s.pid])
+        }
+        collector.observe(.init(at: now, cpu: model.machineLoad, memory: model.memory, gpu: model.gpu, battery: model.battery,
+                                thermal: model.thermal.rawValue, chipC: model.chipTemp?.die ?? model.chipTemp?.cpu, processes: processes))
+    }
+
+    func observe(link: NetworkLink, speed: Throughput.Point?) {
+        collector.observe(link: .init(at: Date(), link: Self.kind(link), vpn: link.vpn, site: nil, wifi: link.wifi,
+                                      down: speed?.down, up: speed?.up))
+    }
+
+    func observe(test: LinkHealth) {
+        collector.observe(test: test)
+    }
+
+    static func kind(_ l: NetworkLink) -> String {
+        guard l.interface != nil else { return "offline" }
+        if l.isHotspot { return "hotspot" }
+        if l.wifi != nil { return "wifi" }
+        switch l.kind {
+        case "VPN": return "vpn"
+        case "Ethernet": return "ethernet"
+        default: return "other"
+        }
+    }
+
+    private func sealIfDue(_ model: Model, now: Date) {
+        guard !sealing, let start = collector.start, now >= start.addingTimeInterval(Fleet.window) else { return }
+        // The crash reports for the window that ended, read off the main thread, then the report.
+        sealing = true
+        let seen = countedCrashes
+        let running = Set(model.sentinel.latest.map { Fleet.label(name: Model.appName(Model.appKey($0.path)), path: $0.path) })
+        let end = start.addingTimeInterval(Fleet.window)
+        Task.detached(priority: .utility) {
+            let found = Self.crashes(since: start, until: end, skip: seen, running: running)
+            await MainActor.run {
+                self.sealing = false
+                self.countedCrashes.formUnion(found.files)
+                guard let r = self.collector.seal(now: Date(), device: self.device(model), storage: self.storage(model.storage), crashes: found.crashes),
+                      let data = try? FleetReport.encoder.encode(r) else { return }
+                self.last = r
+                self.lastBytes = (try? AWSDeviceAuth.gzip(data))?.count
+                self.count += 1
+                if !self.readOnly { Diagnostics.write(data, to: self.saveURL, what: "fleet report") }
+            }
+        }
+    }
+
+    // MARK: Readings
+
+    private func version(_ path: String) -> String? {
+        guard let bundle = AppIdentity.bundlePath(of: path) else { return nil }
+        if let v = versions[bundle] { return v }
+        let v = Bundle(path: bundle)?.infoDictionary?["CFBundleShortVersionString"] as? String
+        versions[bundle] = v
+        return v
+    }
+
+    private lazy var hardware: (model: String, chip: String) = (Self.sysctl("hw.model") ?? "Mac", Self.sysctl("machdep.cpu.brand_string") ?? "")
+
+    func device(_ model: Model) -> FleetReport.Device {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        return .init(id: nil, model: hardware.model, chip: hardware.chip,
+                     memoryGB: Fleet.gb(ProcessInfo.processInfo.physicalMemory).rounded(),
+                     diskGB: model.storage.disk.map { Fleet.gb($0.total).rounded() } ?? 0,
+                     macOS: "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)",
+                     app: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev",
+                     uptimeHours: Fleet.r(ProcessInfo.processInfo.systemUptime / 3600))
+    }
+
+    func storage(_ s: StorageStore) -> FleetReport.Storage? {
+        guard let d = s.disk else { return nil }
+        let growth = StorageAnalysis.growthPerDay(s.history.since(Date().addingTimeInterval(-7 * 86_400)))
+        let known = Set(StoragePlace.all.map(\.key))
+        let scan = s.foundAt.map { at -> FleetReport.Storage.Scan in
+            let f = s.found
+            func item(_ xs: [FoundItem]) -> FleetReport.Storage.Item { .init(count: xs.count, gb: Fleet.gb(xs.reduce(0) { $0 + $1.bytes })) }
+            return .init(at: at, fullDiskAccess: s.fullAccess,
+                         folders: f.places.filter { known.contains($0.key) }.mapValues(Fleet.gb),
+                         recoverable: ["downloads": item(f.downloads), "installers": item(f.installers), "movies": item(f.movies),
+                                       "unusedApps": item(f.unusedApps), "nodeModules": item(f.nodeModules),
+                                       "photoFolders": .init(count: f.photoFolders.count, gb: Fleet.gb(f.photoFolders.reduce(0) { $0 + $1.bytes }))],
+                         localSnapshots: f.localSnapshots)
+        }
+        return .init(totalGB: Fleet.gb(d.total), freeGB: Fleet.gb(d.available),
+                     growthGBPerDay: growth.map { Fleet.r($0 / 1_073_741_824) },
+                     daysUntilFull: StorageAnalysis.daysUntilFull(free: d.available, perDay: growth).map { $0.rounded() },
+                     scan: scan)
+    }
+
+    nonisolated static func sysctl(_ name: String) -> String? {
+        var size = 0
+        guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 0 else { return nil }
+        var buf = [CChar](repeating: 0, count: size)
+        guard sysctlbyname(name, &buf, &size, nil, 0) == 0 else { return nil }
+        return String(cString: buf)
+    }
+
+    // MARK: Crashes
+
+    nonisolated static let crashDirs = [FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports").path,
+                                        "/Library/Logs/DiagnosticReports"]
+
+    nonisolated static func crashFiles(since: Date, until: Date = .distantFuture) -> [(path: String, name: String)] {
+        crashDirs.flatMap { dir -> [(path: String, name: String)] in
+            let url = URL(fileURLWithPath: dir)
+            let items = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+            return items.compactMap { u in
+                guard let d = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                      d >= since, d < until else { return nil }
+                return (u.path, u.lastPathComponent)
+            }
+        }
+    }
+
+    /// Crashes in the window, by program. A program without an app bundle that was not seen
+    /// running is sent without its name: it may be someone's own project.
+    nonisolated static func crashes(since: Date, until: Date, skip: Set<String>, running: Set<String>) -> (crashes: [FleetReport.Crash], files: [String]) {
+        var counts: [String: (version: String?, count: Int)] = [:]
+        var files: [String] = []
+        for f in crashFiles(since: since, until: until) where !skip.contains(f.path) {
+            files.append(f.path)
+            guard let h = FileHandle(forReadingAtPath: f.path) else { continue }
+            let text = String(decoding: (try? h.read(upToCount: 16_384)) ?? Data(), as: UTF8.self)
+            try? h.close()
+            guard !CheckParse.notACrash(text), let c = Fleet.crash(header: text, fileName: f.name) else { continue }
+            let name = c.bundleID != nil || running.contains(c.name) || f.name.hasPrefix("JetsamEvent") ? c.name : Fleet.ownProgram
+            counts[name, default: (c.version, 0)].count += 1
+        }
+        let list = counts.map { FleetReport.Crash(name: $0.key, version: $0.value.version, count: $0.value.count) }
+            .sorted { $0.count > $1.count }
+        return (list, files)
+    }
+}

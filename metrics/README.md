@@ -15,6 +15,7 @@ the metrics bucket. It cannot read, list, delete, or write as another Mac.
 | `metrics/template.yaml` | CloudFormation: bucket, trust anchor, role, profile |
 | `metrics/make-test-ca.sh` | Throwaway certificate authority, in its own keychain |
 | `metrics/mock-aws.py` | The local stand-in |
+| `metrics/COLLECTOR.md` | What each 10 minute report holds, and what is never sent |
 
 ## Run it locally
 
