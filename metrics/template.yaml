@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: System Sentinel fleet metrics, sign-in and raw bucket. Macs can write their own files and nothing else.
+Description: System Sentinel fleet metrics. Macs sign in with a certificate and write their own files; a merge job and Athena feed a console behind a passkey sign-in.
 Parameters:
   CACertificate:
     Type: String
@@ -7,6 +7,37 @@ Parameters:
   RawDays:
     Type: Number
     Default: 7
+    Description: Days to keep the Macs' uploads once merged
+  KeepDays:
+    Type: Number
+    Default: 400
+    Description: Days to keep merged reports the console reads
+  AdminEmail:
+    Type: String
+    Description: The first console user. Cognito emails them a one-time password; they add a passkey after signing in.
+  ConsoleDomain:
+    Type: String
+    Default: ""
+    Description: e.g. sentinel.example.com. Empty uses the CloudFront address.
+  CertificateArn:
+    Type: String
+    Default: ""
+    Description: ACM certificate in us-east-1 for ConsoleDomain (setup-aws.sh requests it)
+  AuthPrefix:
+    Type: String
+    AllowedPattern: "[a-z0-9-]{3,63}"
+    Description: Sign-in page prefix, PREFIX.auth.REGION.amazoncognito.com. Passkeys belong to this name, so do not change it later.
+  TimeZone:
+    Type: String
+    Default: Africa/Johannesburg
+    Description: Time zone the console shows hours in
+  DatabaseName:
+    Type: String
+    Default: system_sentinel
+    AllowedPattern: "[a-z0-9_]{1,60}"
+    Description: Athena database; unique per account and region
+Conditions:
+  HasDomain: !Not [!Equals [!Ref ConsoleDomain, ""]]
 Resources:
   Bucket:
     Type: AWS::S3::Bucket
@@ -16,7 +47,11 @@ Resources:
       PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
       OwnershipControls: {Rules: [{ObjectOwnership: BucketOwnerEnforced}]}
       BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}
-      LifecycleConfiguration: {Rules: [{Id: raw, Status: Enabled, Prefix: raw/, ExpirationInDays: !Ref RawDays}]}
+      LifecycleConfiguration:
+        Rules:
+          - {Id: raw, Status: Enabled, Prefix: raw/, ExpirationInDays: !Ref RawDays}
+          - {Id: merged, Status: Enabled, Prefix: merged/, ExpirationInDays: !Ref KeepDays}
+          - {Id: athena, Status: Enabled, Prefix: athena/, ExpirationInDays: 7}
   BucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:
@@ -68,8 +103,354 @@ Resources:
       Enabled: true
       DurationSeconds: 3600
       RoleArns: [!GetAtt MacRole.Arn]
+  # ---- Merge: raw/ uploads -> merged/ every 5 minutes ----
+  MergeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: "sts:AssumeRole"}]
+      ManagedPolicyArns: ["arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"]
+      Policies:
+        - PolicyName: merge
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "s3:ListBucket"
+                Resource: !GetAtt Bucket.Arn
+                Condition: {StringLike: {"s3:prefix": ["raw/*", "merged/*"]}}
+              - {Effect: Allow, Action: "s3:GetObject", Resource: [!Sub "${Bucket.Arn}/raw/*", !Sub "${Bucket.Arn}/merged/*"]}
+              - {Effect: Allow, Action: ["s3:PutObject", "s3:DeleteObject"], Resource: !Sub "${Bucket.Arn}/merged/*"}
+  MergeFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: System Sentinel, joins the Macs' uploads every 5 minutes
+      Runtime: python3.12
+      Architectures: [arm64]
+      Handler: merge.handler
+      Code: lambda/merge
+      MemorySize: 512
+      Timeout: 300
+      Role: !GetAtt MergeRole.Arn
+      Environment: {Variables: {BUCKET: !Ref Bucket}}
+  MergeLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/aws/lambda/${MergeFunction}", RetentionInDays: 30}
+  MergeSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: rate(5 minutes)
+      Targets: [{Id: merge, Arn: !GetAtt MergeFunction.Arn}]
+  MergePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref MergeFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt MergeSchedule.Arn
+
+  # ---- Athena: tables over merged/ and the people directory ----
+  Database:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput: {Name: !Ref DatabaseName, Description: System Sentinel fleet reports}
+  ReportsTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref Database
+      TableInput:
+        Name: reports
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: 2026-01-01,NOW
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${Bucket}/merged/dt=${!dt}/"
+          classification: json
+        PartitionKeys: [{Name: dt, Type: string}]
+        StorageDescriptor:
+          Location: !Sub "s3://${Bucket}/merged/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters: {ignore.malformed.json: "true", case.insensitive: "true", mapping.start_time: from, mapping.end_time: to}
+          Columns:
+            - {Name: schema, Type: int}
+            - {Name: serial, Type: string}
+            - {Name: device, Type: "struct<id:string,model:string,chip:string,memorygb:double,diskgb:double,macos:string,app:string,uptimehours:double>"}
+            - {Name: start_time, Type: string}
+            - {Name: end_time, Type: string}
+            - {Name: awakeminutes, Type: double}
+            - {Name: cpu, Type: "struct<avg:double,max:double,p95:double>"}
+            - {Name: memory, Type: "struct<usedpercent:struct<avg:double,max:double,p95:double>,warningminutes:double,criticalminutes:double,swapusedmb:struct<avg:double,max:double,p95:double>,swapinmb:double,swapoutmb:double,compressedmb:double>"}
+            - {Name: gpu, Type: "struct<avg:double,max:double,p95:double>"}
+            - {Name: power, Type: "struct<onbatteryminutes:double,batterystart:int,batteryend:int,watts:struct<avg:double,max:double,p95:double>,batteryhealth:int,cycles:int,lowpowermode:boolean,hotminutes:double,chipmaxc:double>"}
+            - {Name: network, Type: "array<struct<m:int,link:string,vpn:string,site:string,rssi:int,noise:int,band:double,linkmbps:double,downmbps:double,upmbps:double,routerms:double,routerloss:double,internetms:double,internetloss:double,dnsms:double,dnsfailed:boolean,resentpercent:double>>"}
+            - {Name: storage, Type: "struct<totalgb:double,freegb:double,growthgbperday:double,daysuntilfull:double,scan:struct<at:string,fulldiskaccess:boolean,folders:map<string,double>,recoverable:map<string,struct<count:int,gb:double>>,localsnapshots:int>>"}
+            - {Name: apps, Type: "array<struct<name:string,version:string,cpuavg:double,cpumax:double,memorymaxmb:double,pageinmb:double,gpuavg:double,processes:int>>"}
+            - {Name: crashes, Type: "array<struct<name:string,version:string,count:int>>"}
+            - {Name: away, Type: "struct<since:string,reason:string>"}
+  DirectoryTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref Database
+      TableInput:
+        Name: directory
+        TableType: EXTERNAL_TABLE
+        Parameters: {skip.header.line.count: "1", classification: csv}
+        StorageDescriptor:
+          Location: !Sub "s3://${Bucket}/directory/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo: {SerializationLibrary: org.apache.hadoop.hive.serde2.OpenCSVSerde, Parameters: {separatorChar: ",", quoteChar: '"'}}
+          Columns:
+            - {Name: serial, Type: string}
+            - {Name: person, Type: string}
+            - {Name: department, Type: string}
+            - {Name: office, Type: string}
+  WorkGroup:
+    Type: AWS::Athena::WorkGroup
+    Properties:
+      Name: !Sub "${AWS::StackName}-console"
+      RecursiveDeleteOption: true
+      WorkGroupConfiguration:
+        EnforceWorkGroupConfiguration: true
+        BytesScannedCutoffPerQuery: 10000000000
+        ResultConfiguration:
+          OutputLocation: !Sub "s3://${Bucket}/athena/"
+          EncryptionConfiguration: {EncryptionOption: SSE_S3}
+
+  # ---- Console API: fixed queries, signed-in users only ----
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: "sts:AssumeRole"}]
+      ManagedPolicyArns: ["arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"]
+      Policies:
+        - PolicyName: query
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["athena:StartQueryExecution", "athena:GetQueryExecution", "athena:GetQueryResults"]
+                Resource: !Sub "arn:aws:athena:${AWS::Region}:${AWS::AccountId}:workgroup/${WorkGroup}"
+              - Effect: Allow
+                Action: ["glue:GetDatabase", "glue:GetTable", "glue:GetPartitions"]
+                Resource:
+                  - !Sub "arn:aws:glue:${AWS::Region}:${AWS::AccountId}:catalog"
+                  - !Sub "arn:aws:glue:${AWS::Region}:${AWS::AccountId}:database/${Database}"
+                  - !Sub "arn:aws:glue:${AWS::Region}:${AWS::AccountId}:table/${Database}/*"
+              - {Effect: Allow, Action: ["s3:GetBucketLocation", "s3:ListBucket"], Resource: !GetAtt Bucket.Arn}
+              - Effect: Allow
+                Action: "s3:GetObject"
+                Resource: [!Sub "${Bucket.Arn}/merged/*", !Sub "${Bucket.Arn}/directory/*", !Sub "${Bucket.Arn}/athena/*"]
+              - {Effect: Allow, Action: ["s3:PutObject", "s3:AbortMultipartUpload"], Resource: !Sub "${Bucket.Arn}/athena/*"}
+  ApiFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: System Sentinel console queries
+      Runtime: python3.12
+      Architectures: [arm64]
+      Handler: api.handler
+      Code: lambda/api
+      MemorySize: 512
+      Timeout: 28
+      Role: !GetAtt ApiRole.Arn
+      Environment: {Variables: {WORKGROUP: !Ref WorkGroup, DATABASE: !Ref Database, TIME_ZONE: !Ref TimeZone}}
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/aws/lambda/${ApiFunction}", RetentionInDays: 30}
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties: {Name: !Sub "${AWS::StackName}-console", ProtocolType: HTTP}
+  Authorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref HttpApi
+      Name: cognito
+      AuthorizerType: JWT
+      IdentitySource: ["$request.header.x-sentinel-token"]
+      JwtConfiguration:
+        Issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}"
+        Audience: [!Ref UserPoolClient]
+  ApiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt ApiFunction.Arn
+      PayloadFormatVersion: "2.0"
+  ApiRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: "GET /api/{proxy+}"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authorizer
+      Target: !Sub "integrations/${ApiIntegration}"
+  ApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings: {ThrottlingBurstLimit: 20, ThrottlingRateLimit: 10}
+  ApiPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/*/api/*"
+
+  # ---- Sign-in: Cognito, invited users only, passkeys ----
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      UserPoolName: !Sub "${AWS::StackName}-console"
+      UserPoolTier: ESSENTIALS
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+        InviteMessageTemplate:
+          EmailSubject: System Sentinel console invitation
+          EmailMessage: "You have been invited to the System Sentinel console. Sign in as {username} with this one-time password: {####} . Then add a passkey when asked; you will not need a password after that."
+      Policies:
+        PasswordPolicy: {MinimumLength: 14, RequireLowercase: true, RequireUppercase: true, RequireNumbers: true, RequireSymbols: false, TemporaryPasswordValidityDays: 7}
+        SignInPolicy: {AllowedFirstAuthFactors: [PASSWORD, WEB_AUTHN]}
+      WebAuthnUserVerification: required
+      AccountRecoverySetting: {RecoveryMechanisms: [{Name: verified_email, Priority: 1}]}
+  UserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties: {UserPoolId: !Ref UserPool, Domain: !Ref AuthPrefix, ManagedLoginVersion: 2}
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: console
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email, aws.cognito.signin.user.admin]
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs: [!If [HasDomain, !Sub "https://${ConsoleDomain}/", !Sub "https://${Distribution.DomainName}/"]]
+      LogoutURLs: [!If [HasDomain, !Sub "https://${ConsoleDomain}/", !Sub "https://${Distribution.DomainName}/"]]
+      ExplicitAuthFlows: [ALLOW_USER_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      AccessTokenValidity: 1
+      IdTokenValidity: 1
+      RefreshTokenValidity: 12
+      TokenValidityUnits: {AccessToken: hours, IdToken: hours, RefreshToken: hours}
+  LoginBranding:
+    Type: AWS::Cognito::ManagedLoginBranding
+    DependsOn: UserPoolDomain
+    Properties: {UserPoolId: !Ref UserPool, ClientId: !Ref UserPoolClient, UseCognitoProvidedValues: true}
+  Admin:
+    Type: AWS::Cognito::UserPoolUser
+    Properties:
+      UserPoolId: !Ref UserPool
+      Username: !Ref AdminEmail
+      DesiredDeliveryMediums: [EMAIL]
+      UserAttributes: [{Name: email, Value: !Ref AdminEmail}, {Name: email_verified, Value: "true"}]
+
+  # ---- Console site: private bucket behind CloudFront, /api/* to the API ----
+  SiteBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      OwnershipControls: {Rules: [{ObjectOwnership: BucketOwnerEnforced}]}
+      BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}
+  SiteAccess:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig: {Name: !Sub "${AWS::StackName}-site", OriginAccessControlOriginType: s3, SigningBehavior: always, SigningProtocol: sigv4}
+  SiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SiteBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: cloudfront.amazonaws.com}
+            Action: "s3:GetObject"
+            Resource: !Sub "${SiteBucket.Arn}/*"
+            Condition: {StringEquals: {"AWS:SourceArn": !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"}}
+  Headers:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub "${AWS::StackName}-headers"
+        SecurityHeadersConfig:
+          ContentSecurityPolicy:
+            Override: true
+            ContentSecurityPolicy: !Sub "default-src 'self'; connect-src 'self' https://${AuthPrefix}.auth.${AWS::Region}.amazoncognito.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action https://${AuthPrefix}.auth.${AWS::Region}.amazoncognito.com"
+          ContentTypeOptions: {Override: true}
+          FrameOptions: {FrameOption: DENY, Override: true}
+          ReferrerPolicy: {ReferrerPolicy: no-referrer, Override: true}
+          StrictTransportSecurity: {AccessControlMaxAgeSec: 63072000, IncludeSubdomains: false, Override: true}
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: System Sentinel console
+        HttpVersion: http2and3
+        PriceClass: PriceClass_All
+        DefaultRootObject: index.html
+        Aliases: !If [HasDomain, [!Ref ConsoleDomain], !Ref AWS::NoValue]
+        ViewerCertificate: !If
+          - HasDomain
+          - {AcmCertificateArn: !Ref CertificateArn, SslSupportMethod: sni-only, MinimumProtocolVersion: TLSv1.2_2021}
+          - {CloudFrontDefaultCertificate: true}
+        Origins:
+          - Id: site
+            DomainName: !GetAtt SiteBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt SiteAccess.Id
+            S3OriginConfig: {OriginAccessIdentity: ""}
+          - Id: api
+            DomainName: !Sub "${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+            CustomOriginConfig: {OriginProtocolPolicy: https-only, OriginSSLProtocols: [TLSv1.2]}
+        DefaultCacheBehavior:
+          TargetOriginId: site
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6        # CachingOptimized
+          ResponseHeadersPolicyId: !Ref Headers
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            Compress: true
+            AllowedMethods: [GET, HEAD]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad      # CachingDisabled
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # AllViewerExceptHostHeader
+            ResponseHeadersPolicyId: !Ref Headers
 Outputs:
   BucketName: {Value: !Ref Bucket}
   TrustAnchorArn: {Value: !GetAtt TrustAnchor.TrustAnchorArn}
   ProfileArn: {Value: !GetAtt Profile.ProfileArn}
   RoleArn: {Value: !GetAtt MacRole.Arn}
+  MergeFunctionName: {Value: !Ref MergeFunction}
+  SiteBucketName: {Value: !Ref SiteBucket}
+  DistributionId: {Value: !Ref Distribution}
+  ConsoleURL: {Value: !If [HasDomain, !Sub "https://${ConsoleDomain}/", !Sub "https://${Distribution.DomainName}/"]}
+  CloudFrontDomain: {Value: !GetAtt Distribution.DomainName}
+  AuthDomain: {Value: !Sub "${AuthPrefix}.auth.${AWS::Region}.amazoncognito.com"}
+  UserPoolId: {Value: !Ref UserPool}
+  ClientId: {Value: !Ref UserPoolClient}
+  Region: {Value: !Ref AWS::Region}

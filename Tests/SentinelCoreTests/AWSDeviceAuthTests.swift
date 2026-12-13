@@ -32,7 +32,7 @@ final class AWSDeviceAuthTests: XCTestCase {
     }
 
     func testFileNameIsTheTenMinuteWindow() {
-        XCTAssertEqual(AWSDeviceAuth.objectKey(device: "ABC", at: day.addingTimeInterval(19 * 3600 + 19 * 60 + 59)), "raw/2013-05-24/1910/ABC.json.gz")
+        XCTAssertEqual(AWSDeviceAuth.objectKey(device: "ABC", at: day.addingTimeInterval(19 * 3600 + 19 * 60 + 59)), "raw/2013-05-24/1919/ABC.json.gz")
     }
 
     func testGzipOpensWithGunzip() throws {

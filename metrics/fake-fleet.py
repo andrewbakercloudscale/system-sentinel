@@ -3,12 +3,13 @@
 
     python3 metrics/fake-fleet.py                      # writes dist/fake-fleet/ (last 3 days)
     python3 metrics/fake-fleet.py --macs 50 --days 7
-    python3 metrics/fake-fleet.py --upload --bucket B --aws-profile P --region R
-    python3 metrics/fake-fleet.py --delete --bucket B --aws-profile P --region R
+    python3 metrics/fake-fleet.py --days 7 --upload --stack STACK --aws-profile P --region R
+    python3 metrics/fake-fleet.py --delete --stack STACK --aws-profile P --region R
 
-Every made-up Mac's ID starts with ZZTEST, so test data is never mixed up with a real Mac and
---delete removes exactly those files (raw/*/*/ZZTEST*.json.gz) and nothing else. The bucket's
-raw/ files also expire on their own after 7 days.
+Every made-up Mac's ID starts with ZZTEST, so test data is never mixed up with a real Mac.
+--upload sends raw/*/*/ZZTEST*.json.gz, the made-up people to directory/zztest-people.csv, and
+runs the merge job over those days (it keeps made-up Macs in merged/*/HHMM-test.json.gz).
+--delete removes exactly those three kinds of file and nothing else.
 
 Same format as the app (schema 2, one report every 2 minutes, one JSON object a line, Sources/SentinelCore/FleetMetrics.swift). Built in so the
 console has something to find:
@@ -202,6 +203,11 @@ def aws(args, a):
     subprocess.run(base + a, check=True)
 
 
+def aws_out(args, a):
+    base = ["aws", "--region", args.region] + (["--profile", args.aws_profile] if args.aws_profile else [])
+    return subprocess.run(base + a, check=True, capture_output=True, text=True).stdout
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--macs", type=int, default=50)
@@ -210,18 +216,24 @@ def main():
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--upload", action="store_true")
     ap.add_argument("--delete", action="store_true")
-    ap.add_argument("--bucket"); ap.add_argument("--aws-profile"); ap.add_argument("--region")
+    ap.add_argument("--stack"); ap.add_argument("--aws-profile"); ap.add_argument("--region")
     args = ap.parse_args()
     os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
     if args.delete or args.upload:
-        if not (args.bucket and args.region):
-            sys.exit("--bucket and --region are required")
+        if not (args.stack and args.region):
+            sys.exit("--stack and --region are required")
+        outs = json.loads(aws_out(args, ["cloudformation", "describe-stacks", "--stack-name", args.stack,
+                                         "--query", "Stacks[0].Outputs", "--output", "json"]))
+        outs = {o["OutputKey"]: o["OutputValue"] for o in outs}
+        args.bucket, args.merge = outs["BucketName"], outs.get("MergeFunctionName")
     if args.delete:
-        aws(args, ["s3", "rm", f"s3://{args.bucket}/raw/", "--recursive", "--exclude", "*", "--include", f"*/{PREFIX}*.json.gz"])
+        aws(args, ["s3", "rm", f"s3://{args.bucket}/raw/", "--recursive", "--only-show-errors", "--exclude", "*", "--include", f"*/{PREFIX}*.json.gz"])
+        aws(args, ["s3", "rm", f"s3://{args.bucket}/merged/", "--recursive", "--only-show-errors", "--exclude", "*", "--include", "*-test.json.gz"])
+        aws(args, ["s3", "rm", f"s3://{args.bucket}/directory/zztest-people.csv", "--only-show-errors"])
         if os.path.isdir(args.out):
             shutil.rmtree(args.out)
-        print(f"== deleted every {PREFIX}* file from s3://{args.bucket}/raw/ and {args.out}")
+        print(f"== deleted the made-up Macs from s3://{args.bucket} (raw/ {PREFIX}*, merged/ *-test, directory/zztest-people.csv) and {args.out}")
         return
 
     rnd = random.Random(args.seed)
@@ -268,7 +280,24 @@ def main():
     if args.upload:
         aws(args, ["s3", "sync", os.path.join(args.out, "raw"), f"s3://{args.bucket}/raw/", "--only-show-errors",
                    "--exclude", "*", "--include", f"*/{PREFIX}*.json.gz"])
-        print(f"== uploaded to s3://{args.bucket}/raw/ (delete with --delete)")
+        aws(args, ["s3", "cp", os.path.join(args.out, "devices.csv"), f"s3://{args.bucket}/directory/zztest-people.csv", "--only-show-errors"])
+        print(f"== uploaded to s3://{args.bucket}/raw/ (delete with --delete); merging")
+        frm = (end - timedelta(days=args.days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        to = end.strftime("%Y-%m-%dT%H:%M:%SZ")
+        while frm:
+            pay = os.path.join(args.out, "merge-event.json")
+            with open(pay, "w") as f:
+                json.dump({"from": frm, "to": to}, f)
+            res = os.path.join(args.out, "merge-result.json")
+            aws_out(args, ["lambda", "invoke", "--function-name", args.merge, "--cli-read-timeout", "320",
+                           "--payload", f"fileb://{pay}", res])
+            with open(res) as f:
+                r = json.load(f)
+            if "errorMessage" in r:
+                sys.exit(f"merge failed: {r['errorMessage']}")
+            frm = r.get("stopped")
+            print(f"   merged up to {frm or to}")
+        print("== merged; the console has the made-up fleet")
 
 
 if __name__ == "__main__":

@@ -179,10 +179,12 @@ public enum AWSDeviceAuth {
 
     // MARK: File name and gzip
 
-    /// raw/2026-12-12/1910/DEVICE.json.gz: ten-minute windows in UTC. Sending a window twice
-    /// replaces it. The bucket lets each Mac write only file names that are its own device ID.
+    /// raw/2026-12-12/1919/DEVICE.json.gz: the UTC minute it was sent. A Mac sends at most once a
+    /// minute, so a send never replaces an earlier one, and a late send (after being offline) lands
+    /// in the window the merge job reads next. The bucket lets each Mac write only file names that
+    /// are its own device ID.
     public static func objectKey(device: String, at: Date) -> String {
-        let s = stamp(Date(timeIntervalSince1970: (at.timeIntervalSince1970 / 600).rounded(.down) * 600))
+        let s = stamp(Date(timeIntervalSince1970: (at.timeIntervalSince1970 / 60).rounded(.down) * 60))
         let c = Array(s)
         return "raw/\(String(c[0..<4]))-\(String(c[4..<6]))-\(String(c[6..<8]))/\(String(c[9..<13]))/\(device).json.gz"
     }

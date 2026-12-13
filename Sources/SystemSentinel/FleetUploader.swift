@@ -70,7 +70,7 @@ final class FleetUploader: ObservableObject {
         pending = queue.count
         guard FleetSend.due(now: now, pending: pending, lastSent: lastSent, metered: metered, failures: failures, lastTry: lastTry) else { return }
         let batch = queue.next(max: FleetSend.batch)
-        guard let newest = batch.reports.last else { queue.remove(batch.files); pending = queue.count; return }
+        guard !batch.reports.isEmpty else { queue.remove(batch.files); pending = queue.count; return }
         let reports = batch.reports.map { r -> FleetReport in var r = r; r.device.id = device; return r }
         busy = true
         lastTry = now
@@ -79,7 +79,7 @@ final class FleetUploader: ObservableObject {
             do {
                 let body = try FleetSend.body(reports)
                 let creds = try await signIn(setup, device: device)
-                let key = AWSDeviceAuth.objectKey(device: device, at: newest.from)
+                let key = AWSDeviceAuth.objectKey(device: device, at: Date())
                 guard let url = URL(string: "https://\(setup.bucket).s3.\(setup.region).amazonaws.com/\(key)") else { throw AWSDeviceAuth.Failure.badURL }
                 let req = AWSDeviceAuth.s3Request(method: "PUT", url: url, region: setup.region, body: body,
                                                   headers: ["content-type": "application/gzip"], credentials: creds)
