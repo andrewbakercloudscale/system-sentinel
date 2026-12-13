@@ -172,10 +172,27 @@ invite() {
     tok=$(openssl rand 32 | base64 | tr '+/' '-_' | tr -d '=\n')
     hash=$(printf 'invite\0%s' "$tok" | shasum -a 256 | cut -d' ' -f1)
     aws dynamodb put-item --table-name "$TABLE" --item "{\"pk\":{\"S\":\"invite#$hash\"},\"email\":{\"S\":\"$email\"},\"ttl\":{\"N\":\"$(( $(date +%s) + 7*86400 ))\"}}"
+    local from link="${URL}#invite=$tok"
+    from=$( (aws cloudformation describe-stacks --stack-name "$STACK" \
+        --query "Stacks[0].Parameters[?ParameterKey=='MailFrom'].ParameterValue" --output text 2>/dev/null || true) | grep -v None || true)
     echo
-    echo "Invite:   $email can open this link once, within 7 days, and add a passkey:"
-    echo "          ${URL}#invite=$tok"
-    echo "          Send it to them yourself (it is a key: send it only to them)."
+    if [[ -n $from ]] && [[ $(aws sesv2 get-email-identity --email-identity "${from#*@}" --query VerifiedForSendingStatus --output text 2>/dev/null) == True ]]; then
+        local body="You have been invited to System Sentinel Fleet.
+
+Open this link on your phone or computer. It signs you in and asks you to add a passkey (Face ID, Touch ID or your device passcode):
+
+$link
+
+The link works once, within 7 days. After that, sign in at $URL with the passkey, or with a 6-digit code sent to this address."
+        local msg; msg=$(python3 -c 'import json,sys; print(json.dumps({"Simple":{"Subject":{"Data":"Your System Sentinel Fleet invitation"},"Body":{"Text":{"Data":sys.argv[1]}}}}))' "$body")
+        aws sesv2 send-email --from-email-address "System Sentinel <$from>" --destination "ToAddresses=$email" --content "$msg" >/dev/null
+        echo "Invite:   emailed to $email (the link works once, within 7 days)"
+    else
+        echo "Invite:   $email can open this link once, within 7 days, and add a passkey:"
+        echo "          $link"
+        echo "          Send it to them yourself (it is a key: send it only to them). Once the mail"
+        echo "          records are in, --invite emails it instead."
+    fi
 }
 if [[ -n $REMOVE ]]; then
     email=$(tr 'A-Z' 'a-z' <<<"$REMOVE" | tr -d ' ')
