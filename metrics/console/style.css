@@ -105,3 +105,18 @@ tr.click { cursor: pointer; }
   #search { width: 100%; }
   .controls { margin-left: 0; width: 100%; }
 }
+
+/* Sign-in */
+body.signed-out #tabs, body.signed-out .controls, body.signed-out .foot { display: none; }
+.signin form[hidden] { display: none; }
+.signin { box-sizing: border-box; width: min(420px, calc(100vw - 32px)); margin: 6vh auto 0; padding: 28px; display: flex; flex-direction: column; gap: 14px; }
+.signin h2 { margin: 0; font-size: 20px; }
+.signin p { margin: 0; }
+.signin form { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line); padding-top: 14px; }
+.signin input { font-size: 17px; padding: 10px 12px; }
+.signin #code { letter-spacing: 6px; font-size: 22px; text-align: center; }
+.signin button { font: inherit; font-size: 16px; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
+.signin button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.signin .error { padding: 0; text-align: left; font-size: 15px; }
+.bar { position: fixed; left: 50%; top: 70px; transform: translateX(-50%); z-index: 50; background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: 15px; }
+.bar[hidden] { display: none; }

@@ -1,5 +1,5 @@
 "use strict";
-// System Sentinel fleet console. No framework: sign-in (Cognito, PKCE), five views and a Mac page.
+// System Sentinel fleet console. No framework: sign-in (passkeys, emailed codes, invite links), five views and a Mac page.
 
 const CAUSES = {
   mem:  { name: "Memory",          what: "Not enough memory for the apps in use: the Mac swaps to disk and stalls. Close heavy apps, or the Mac needs more memory." },
@@ -29,61 +29,104 @@ const causeTag = k => k ? `<span class="cause"><i style="background:var(--${k})"
 const topCause = r => { let best = null, v = 1; for (const k of CK) { const x = num(r["p_" + k]) || 0; if (x > v) { v = x; best = k; } } return best; };
 
 // ---------------- sign-in ----------------
-let config, tokens = null;
-const store = {
-  get(k) { try { return JSON.parse(sessionStorage.getItem(k)); } catch { return null; } },
-  set(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch { } },
-  del(k) { try { sessionStorage.removeItem(k); } catch { } },
-};
+// The server sets an HttpOnly cookie; this page never sees a token.
+let config, me = null;
 const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const redirect = () => config.url || location.origin + "/";
-
+const unb64url = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
 const FOLDER_NAMES = { unusedapps: "Unused apps", photofolders: "Photo folders", nodemodules: "node_modules folders", downloads: "Downloads", movies: "Movies", installers: "Installers", documents: "Documents", pictures: "Pictures", mail: "Mail", caches: "Caches", desktop: "Desktop", trash: "Bin", music: "Music", library: "Library", developer: "Developer", xcode: "Xcode", simulators: "Simulators", docker: "Docker", backups: "iPhone backups", cloud: "iCloud Drive", onedrive: "OneDrive" };
 const folder = k => FOLDER_NAMES[k] || (k.charAt(0).toUpperCase() + k.slice(1));
-async function signIn() {
-  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
-  const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
-  const st = b64url(crypto.getRandomValues(new Uint8Array(16)));
-  store.set("pkce", { verifier, state: st, hash: location.hash });
-  const q = new URLSearchParams({ response_type: "code", client_id: config.clientId, redirect_uri: redirect(),
-    scope: "openid email aws.cognito.signin.user.admin", code_challenge: challenge, code_challenge_method: "S256", state: st });
-  location.assign(`https://${config.authDomain}/oauth2/authorize?${q}`);
+
+async function auth(path, body) {
+  const r = await fetch(`/auth/${path}`, body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+const hasPasskeys = () => !!(window.PublicKeyCredential && navigator.credentials);
+
+async function passkeySignIn() {
+  const o = await auth("passkey/options", { kind: "login" });
+  const c = await navigator.credentials.get({ publicKey: { ...o, challenge: unb64url(o.challenge) } });
+  const r = c.response;
+  return auth("passkey/login", { id: c.id, clientDataJSON: b64url(r.clientDataJSON), authenticatorData: b64url(r.authenticatorData), signature: b64url(r.signature) });
 }
 
-async function tokenCall(body) {
-  const r = await fetch(`https://${config.authDomain}/oauth2/token`, {
-    method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ client_id: config.clientId, ...body }) });
-  if (!r.ok) throw new Error("sign-in failed");
-  const t = await r.json();
-  return { access: t.access_token, id: t.id_token, refresh: t.refresh_token || tokens?.refresh, exp: Date.now() + t.expires_in * 1000 - 60000 };
+async function addPasskey() {
+  const o = await auth("passkey/options", { kind: "register" });
+  const c = await navigator.credentials.create({ publicKey: { ...o, challenge: unb64url(o.challenge),
+    user: { ...o.user, id: unb64url(o.user.id) }, excludeCredentials: o.excludeCredentials.map(x => ({ ...x, id: unb64url(x.id) })) } });
+  const r = c.response;
+  if (!r.getPublicKey) throw new Error("This browser is too old to add a passkey. Update it and try again.");
+  await auth("passkey/register", { id: c.id, clientDataJSON: b64url(r.clientDataJSON), authenticatorData: b64url(r.getAuthenticatorData()),
+    publicKey: b64url(r.getPublicKey()), alg: r.getPublicKeyAlgorithm(), device: navigator.platform || "" });
+}
+
+// The sign-in page: a passkey button, and (when the stack sends email) a 6-digit code.
+function signInPage(msg = "") {
+  document.body.classList.add("signed-out");
+  view().innerHTML = `<div class="signin card">
+    <h2>Sign in to System Sentinel Fleet</h2>
+    ${msg ? `<p class="error">${esc(msg)}</p>` : ""}
+    ${hasPasskeys() ? `<button id="pk" class="primary">Sign in with a passkey</button>` : ""}
+    <form id="codeForm">
+      <p class="muted">Or get a 6-digit code by email</p>
+      <input id="email" type="email" autocomplete="username webauthn" placeholder="you@company.com" required>
+      <button>Email me a code</button>
+    </form>
+    <form id="verifyForm" hidden>
+      <p>We sent a code to <b id="sentTo"></b>. It works for 10 minutes.</p>
+      <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required>
+      <button class="primary">Sign in</button>
+    </form>
+  </div>`;
+  const fail = e => signInPage(e.name === "NotAllowedError" ? "" : e.message);
+  $("#pk")?.addEventListener("click", () => passkeySignIn().then(signedIn, fail));
+  $("#codeForm").onsubmit = async e => {
+    e.preventDefault();
+    const email = $("#email").value.trim();
+    try {
+      const r = await auth("code", { email });
+      if (!r.codes) return signInPage("Codes by email are not set up here. Use a passkey, or ask for an invite link.");
+      $("#codeForm").hidden = true; $("#verifyForm").hidden = false; $("#sentTo").textContent = email; $("#code").focus();
+    } catch (err) { signInPage(err.message); }
+  };
+  $("#verifyForm").onsubmit = async e => {
+    e.preventDefault();
+    try { await auth("verify", { email: $("#sentTo").textContent, code: $("#code").value.trim() }); signedIn(); }
+    catch (err) { signInPage(err.message); }
+  };
+}
+
+// After an invite link or a code: offer a passkey once, so next time is one tap.
+function offerPasskey() {
+  view().innerHTML = `<div class="signin card">
+    <h2>Add a passkey</h2>
+    <p>Next time, sign in with Face ID, Touch ID or your device's passcode instead of a code. On an iPhone or Mac it syncs through iCloud Keychain to your other Apple devices.</p>
+    <button id="add" class="primary">Add a passkey</button> <button id="skip">Not now</button>
+    <p id="pkmsg" class="error"></p></div>`;
+  $("#add").onclick = () => addPasskey().then(() => { me.passkeys++; signedIn(); }, e => { $("#pkmsg").textContent = e.name === "NotAllowedError" ? "Cancelled." : e.message; });
+  $("#skip").onclick = () => { me.skip = true; signedIn(); };
+}
+
+async function signedIn() {
+  try { me = { ...me, ...(await auth("me")) }; } catch { return signInPage(); }
+  document.body.classList.remove("signed-out");
+  $("#who").textContent = me.email;
+  if (!me.passkeys && !me.skip && hasPasskeys()) return offerPasskey();
+  if (location.hash.startsWith("#invite=")) history.replaceState(null, "", location.pathname + "#overview");
+  route();
 }
 
 async function ensureSignedIn() {
-  const p = new URLSearchParams(location.search);
-  if (p.get("code")) {
-    const saved = store.get("pkce");
-    store.del("pkce");
-    history.replaceState(null, "", location.pathname + (saved?.hash || ""));
-    if (!saved || saved.state !== p.get("state")) return signIn();
-    tokens = await tokenCall({ grant_type: "authorization_code", code: p.get("code"), redirect_uri: redirect(), code_verifier: saved.verifier });
-    store.set("tokens", tokens);
-  } else {
-    tokens = store.get("tokens");
+  const m = location.hash.match(/^#invite=([A-Za-z0-9_-]+)/);
+  if (m) {
+    history.replaceState(null, "", location.pathname + "#overview");
+    try { await auth("invite", { token: m[1] }); } catch (e) { signInPage(e.message); return false; }
   }
-  if (!tokens) return signIn();
-  await fresh();
-  try {
-    const claims = JSON.parse(atob(tokens.id.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
-    $("#who").textContent = claims.email || "Account";
-  } catch { }
+  try { me = await auth("me"); } catch { signInPage(); return false; }
+  $("#who").textContent = me.email;
+  if (!me.passkeys && hasPasskeys()) { offerPasskey(); return false; }
   return true;
-}
-
-async function fresh() {
-  if (tokens && Date.now() < tokens.exp) return;
-  try { tokens = await tokenCall({ grant_type: "refresh_token", refresh_token: tokens.refresh }); store.set("tokens", tokens); }
-  catch { store.del("tokens"); tokens = null; await signIn(); throw new Error("signing in again"); }
 }
 
 // ---------------- data ----------------
@@ -93,9 +136,8 @@ async function api(path, params = {}) {
   const key = `${path}?${q}`;
   if (state.cache.has(key)) return state.cache.get(key);
   const p = (async () => {
-    await fresh();
-    const r = await fetch(`/api/${key}`, { headers: { "x-sentinel-token": tokens.access } });
-    if (r.status === 401) { store.del("tokens"); await signIn(); }
+    const r = await fetch(`/api/${key}`);
+    if (r.status === 401 && !config.local) { signInPage("Your session ended. Sign in again."); throw new Error("signed out"); }
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || j.message || `HTTP ${r.status}`);
     state.meta = j.meta;
@@ -547,10 +589,16 @@ async function route() {
   }
 }
 
+function alertBar(msg) {
+  let b = $("#bar");
+  if (!b) { b = document.createElement("div"); b.id = "bar"; b.className = "bar"; document.body.prepend(b); }
+  b.textContent = msg; b.hidden = false;
+  clearTimeout(alertBar.t); alertBar.t = setTimeout(() => { b.hidden = true; }, 6000);
+}
+
 async function start() {
   try { config = await (await fetch("config.json", { cache: "no-store" })).json(); }
   catch { view().innerHTML = `<p class="error">The console is not set up yet: config.json is missing. Run metrics/setup-aws.sh.</p>`; return; }
-  try { if (!config.local && !(await ensureSignedIn())) return; } catch (e) { view().innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
   try { state.days = +(localStorage.getItem("days") || 7); state.by = localStorage.getItem("by") || "office"; } catch { }
   $("#days").value = state.days; $("#by").value = state.by;
   $("#days").onchange = e => { state.days = +e.target.value; try { localStorage.setItem("days", state.days); } catch { } route(); };
@@ -559,10 +607,11 @@ async function start() {
     const v = e.target.value.trim(), m = v.match(/([A-Z0-9]{6,20})\s*$/);
     if (m) { location.hash = `#mac/${m[1]}`; e.target.value = ""; } else if (v) { macsView(v); }
   };
-  $("#passkey").onclick = e => { e.preventDefault(); location.assign(`https://${config.authDomain}/passkeys/add?${new URLSearchParams({ client_id: config.clientId, redirect_uri: redirect() })}`); };
-  $("#signout").onclick = e => { e.preventDefault(); store.del("tokens"); location.assign(`https://${config.authDomain}/logout?${new URLSearchParams({ client_id: config.clientId, logout_uri: redirect() })}`); };
-  if (config.local) { tokens = { access: "local", exp: Infinity }; $("#who").textContent = "Local preview"; }
-  addEventListener("hashchange", route);
-  route();
+  $("#passkey").onclick = e => { e.preventDefault(); e.target.closest("details").open = false;
+    addPasskey().then(() => alertBar("Passkey added. Next time, sign in with it."), err => err.name === "NotAllowedError" || alertBar(err.message)); };
+  $("#signout").onclick = async e => { e.preventDefault(); e.target.closest("details").open = false; await auth("logout", {}).catch(() => { }); me = null; signInPage(); };
+  addEventListener("hashchange", () => { if (config.local || (me && !document.body.classList.contains("signed-out"))) route(); });
+  if (config.local) { $("#who").textContent = "Local preview"; return route(); }
+  try { if (await ensureSignedIn()) signedIn(); } catch (e) { signInPage(e.message); }
 }
 start();

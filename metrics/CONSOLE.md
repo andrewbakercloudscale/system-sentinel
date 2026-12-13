@@ -4,7 +4,8 @@ One CloudFormation stack per company, in that company's own AWS account. Nothing
 Macs leaves it. `metrics/setup-aws.sh` creates or updates it.
 
     bash metrics/setup-aws.sh --aws-profile P --region af-south-1 --stack system-sentinel \
-        --admin-email it-lead@example.com --domain sentinel.example.com --ca-cert issuing-ca.pem
+        --admin-email it-lead@example.com --mail-from sentinel@example.com \
+        --domain sentinel.example.com --ca-cert issuing-ca.pem
 
 | Part | What it does |
 |---|---|
@@ -12,8 +13,8 @@ Macs leaves it. `metrics/setup-aws.sh` creates or updates it.
 | Roles Anywhere | Macs sign in with their MDM certificate and can only write their own file |
 | Merge job (Lambda, every 5 min) | Joins uploads into one file per 10 minutes, forces the device ID to the file name, skips oversized or malformed files, keeps made-up Macs (ZZTEST*) in their own files |
 | Glue + Athena | `reports` table over `merged/` (partition projection by day), `directory` table, a workgroup with a 10 GB per-query cap |
-| API (API Gateway + Lambda) | Five fixed queries; no SQL from the browser. Only signed-in users (Cognito JWT) |
-| Cognito | Invited users only. First sign-in with the emailed one-time password, then a passkey |
+| API (API Gateway + Lambda) | Five fixed queries; no SQL from the browser. Only signed-in people (signed cookie) |
+| Sign-in (Lambda + DynamoDB + SES) | Invited people only. Passkeys, a 6-digit code by email, or a one-time invite link. No Cognito, no passwords |
 | CloudFront + private bucket | The console, with strict security headers; `/api/*` goes to the API |
 
 ## Experience score
@@ -37,3 +38,16 @@ under "Unassigned".
 
 The console runs from `metrics/console/` with a `config.json` of `{"local": true}` and any
 server that answers `/api/*` (for example by invoking the API Lambda directly).
+
+## Sign-in
+
+- `--admin-email E` or `--invite E` (with `--site-only` to skip the stack update) adds a person and
+  prints a link they can open once within 7 days. It signs them in and asks them to add a passkey.
+  Send the link yourself.
+- With `--mail-from`, the sign-in page also offers a 6-digit code by email (10 minutes, 5 tries,
+  one email per 30 seconds). Add the 3 DKIM records it prints. SES starts in sandbox mode: codes
+  reach only addresses on the verified domain until AWS grants production access.
+- `--remove E` takes access away and deletes their passkeys. An open session ends within 12 hours.
+- Passkeys belong to the console's address: after moving to a new `--domain`, people add one again.
+- The cookie is HttpOnly, Secure, SameSite=Strict, signed with a key in Secrets Manager. Every
+  sign-in change must come from the console's own address (Origin checked).

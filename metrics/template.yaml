@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: System Sentinel fleet metrics. Macs sign in with a certificate and write their own files; a merge job and Athena feed a console behind a passkey sign-in.
+Description: System Sentinel fleet metrics. Macs sign in with a certificate and write their own files; a merge job and Athena feed a console with passkey sign-in (no Cognito).
 Parameters:
   CACertificate:
     Type: String
@@ -12,9 +12,10 @@ Parameters:
     Type: Number
     Default: 400
     Description: Days to keep merged reports the console reads
-  AdminEmail:
+  MailFrom:
     Type: String
-    Description: The first console user. Cognito emails them a one-time password; they add a passkey after signing in.
+    Default: ""
+    Description: Address the 6-digit sign-in codes come from, e.g. sentinel@example.com. Its domain is set up in Amazon SES (add the 3 DKIM records the stack outputs). Empty means passkeys and invite links only.
   ConsoleDomain:
     Type: String
     Default: ""
@@ -23,10 +24,6 @@ Parameters:
     Type: String
     Default: ""
     Description: ACM certificate in us-east-1 for ConsoleDomain (setup-aws.sh requests it)
-  AuthPrefix:
-    Type: String
-    AllowedPattern: "[a-z0-9-]{3,63}"
-    Description: Sign-in page prefix, PREFIX.auth.REGION.amazoncognito.com. Passkeys belong to this name, so do not change it later.
   TimeZone:
     Type: String
     Default: Africa/Johannesburg
@@ -38,6 +35,7 @@ Parameters:
     Description: Athena database; unique per account and region
 Conditions:
   HasDomain: !Not [!Equals [!Ref ConsoleDomain, ""]]
+  HasMail: !Not [!Equals [!Ref MailFrom, ""]]
 Resources:
   Bucket:
     Type: AWS::S3::Bucket
@@ -255,6 +253,7 @@ Resources:
                 Action: "s3:GetObject"
                 Resource: [!Sub "${Bucket.Arn}/merged/*", !Sub "${Bucket.Arn}/directory/*", !Sub "${Bucket.Arn}/athena/*"]
               - {Effect: Allow, Action: ["s3:PutObject", "s3:AbortMultipartUpload"], Resource: !Sub "${Bucket.Arn}/athena/*"}
+              - {Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: !Ref SessionSecret}
   ApiFunction:
     Type: AWS::Lambda::Function
     Properties:
@@ -266,23 +265,13 @@ Resources:
       MemorySize: 512
       Timeout: 28
       Role: !GetAtt ApiRole.Arn
-      Environment: {Variables: {WORKGROUP: !Ref WorkGroup, DATABASE: !Ref Database, TIME_ZONE: !Ref TimeZone}}
+      Environment: {Variables: {WORKGROUP: !Ref WorkGroup, DATABASE: !Ref Database, TIME_ZONE: !Ref TimeZone, SECRET_ARN: !Ref SessionSecret}}
   ApiLogs:
     Type: AWS::Logs::LogGroup
     Properties: {LogGroupName: !Sub "/aws/lambda/${ApiFunction}", RetentionInDays: 30}
   HttpApi:
     Type: AWS::ApiGatewayV2::Api
     Properties: {Name: !Sub "${AWS::StackName}-console", ProtocolType: HTTP}
-  Authorizer:
-    Type: AWS::ApiGatewayV2::Authorizer
-    Properties:
-      ApiId: !Ref HttpApi
-      Name: cognito
-      AuthorizerType: JWT
-      IdentitySource: ["$request.header.x-sentinel-token"]
-      JwtConfiguration:
-        Issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}"
-        Audience: [!Ref UserPoolClient]
   ApiIntegration:
     Type: AWS::ApiGatewayV2::Integration
     Properties:
@@ -295,8 +284,7 @@ Resources:
     Properties:
       ApiId: !Ref HttpApi
       RouteKey: "GET /api/{proxy+}"
-      AuthorizationType: JWT
-      AuthorizerId: !Ref Authorizer
+      AuthorizationType: NONE   # the API Lambda checks the sign-in cookie itself
       Target: !Sub "integrations/${ApiIntegration}"
   ApiStage:
     Type: AWS::ApiGatewayV2::Stage
@@ -313,61 +301,86 @@ Resources:
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/*/api/*"
 
-  # ---- Sign-in: Cognito, invited users only, passkeys ----
-  UserPool:
-    Type: AWS::Cognito::UserPool
+  # ---- Sign-in: passkeys, emailed 6-digit codes, invite links. No Cognito. ----
+  SessionSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Signs the System Sentinel console's sign-in cookie
+      GenerateSecretString: {PasswordLength: 64, ExcludePunctuation: true}
+  AuthTable:
+    Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
-      UserPoolName: !Sub "${AWS::StackName}-console"
-      UserPoolTier: ESSENTIALS
-      UsernameAttributes: [email]
-      AutoVerifiedAttributes: [email]
-      AdminCreateUserConfig:
-        AllowAdminCreateUserOnly: true
-        InviteMessageTemplate:
-          EmailSubject: System Sentinel console invitation
-          EmailMessage: !Sub
-            - "You have been invited to the System Sentinel console.<br><br>Open <a href=\"${Url}\">${Url}</a> and sign in as {username} with this one-time password (type or paste exactly what is between the quotes):<br><br>\"{####}\"<br><br>You will choose your own password, then add a passkey from the console's menu. After that you only need the passkey. The one-time password works for 7 days."
-            - Url: !If [HasDomain, !Sub "https://${ConsoleDomain}/", !Sub "https://${Distribution.DomainName}/"]
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: pk, AttributeType: S}]
+      KeySchema: [{AttributeName: pk, KeyType: HASH}]
+      TimeToLiveSpecification: {AttributeName: ttl, Enabled: true}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+      SSESpecification: {SSEEnabled: true}
+  MailIdentity:
+    Type: AWS::SES::EmailIdentity
+    Condition: HasMail
+    Properties:
+      EmailIdentity: !Select [1, !Split ["@", !Ref MailFrom]]
+  AuthRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: "sts:AssumeRole"}]
+      ManagedPolicyArns: ["arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"]
       Policies:
-        PasswordPolicy: {MinimumLength: 14, RequireLowercase: true, RequireUppercase: true, RequireNumbers: true, RequireSymbols: false, TemporaryPasswordValidityDays: 7}
-        SignInPolicy: {AllowedFirstAuthFactors: [PASSWORD, WEB_AUTHN]}
-      WebAuthnUserVerification: required
-      AccountRecoverySetting: {RecoveryMechanisms: [{Name: verified_email, Priority: 1}]}
-  UserPoolDomain:
-    Type: AWS::Cognito::UserPoolDomain
-    Properties: {UserPoolId: !Ref UserPool, Domain: !Ref AuthPrefix, ManagedLoginVersion: 2}
-  UserPoolClient:
-    Type: AWS::Cognito::UserPoolClient
+        - PolicyName: auth
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - {Effect: Allow, Action: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem"], Resource: !GetAtt AuthTable.Arn}
+              - {Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: !Ref SessionSecret}
+              - Effect: Allow
+                Action: "ses:SendEmail"
+                Resource: "*"
+                Condition: {StringEquals: {"ses:FromAddress": !If [HasMail, !Ref MailFrom, "none@invalid"]}}
+  AuthFunction:
+    Type: AWS::Lambda::Function
     Properties:
-      UserPoolId: !Ref UserPool
-      ClientName: console
-      GenerateSecret: false
-      AllowedOAuthFlowsUserPoolClient: true
-      AllowedOAuthFlows: [code]
-      AllowedOAuthScopes: [openid, email, aws.cognito.signin.user.admin]
-      SupportedIdentityProviders: [COGNITO]
-      CallbackURLs: [!If [HasDomain, !Sub "https://${ConsoleDomain}/", !Sub "https://${Distribution.DomainName}/"]]
-      LogoutURLs: [!If [HasDomain, !Sub "https://${ConsoleDomain}/", !Sub "https://${Distribution.DomainName}/"]]
-      ExplicitAuthFlows: [ALLOW_USER_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
-      PreventUserExistenceErrors: ENABLED
-      EnableTokenRevocation: true
-      AccessTokenValidity: 1
-      IdTokenValidity: 1
-      RefreshTokenValidity: 12
-      TokenValidityUnits: {AccessToken: hours, IdToken: hours, RefreshToken: hours}
-  LoginBranding:
-    Type: AWS::Cognito::ManagedLoginBranding
-    DependsOn: UserPoolDomain
-    Properties: {UserPoolId: !Ref UserPool, ClientId: !Ref UserPoolClient, UseCognitoProvidedValues: true}
-  Admin:
-    Type: AWS::Cognito::UserPoolUser
+      Description: System Sentinel console sign-in
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      Handler: index.handler
+      Code: lambda/auth
+      MemorySize: 256
+      Timeout: 10
+      Role: !GetAtt AuthRole.Arn
+      Environment:
+        Variables:
+          TABLE: !Ref AuthTable
+          SECRET_ARN: !Ref SessionSecret
+          MAIL_FROM: !Ref MailFrom
+          ORIGINS: !If [HasDomain, !Sub "https://${ConsoleDomain},https://${Distribution.DomainName}", !Sub "https://${Distribution.DomainName}"]
+  AuthLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/aws/lambda/${AuthFunction}", RetentionInDays: 90}
+  AuthIntegration:
+    Type: AWS::ApiGatewayV2::Integration
     Properties:
-      UserPoolId: !Ref UserPool
-      Username: !Ref AdminEmail
-      DesiredDeliveryMediums: [EMAIL]
-      UserAttributes: [{Name: email, Value: !Ref AdminEmail}, {Name: email_verified, Value: "true"}]
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt AuthFunction.Arn
+      PayloadFormatVersion: "2.0"
+  AuthRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: "ANY /auth/{proxy+}"
+      Target: !Sub "integrations/${AuthIntegration}"
+  AuthPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref AuthFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/*/auth/*"
 
   # ---- Console site: private bucket behind CloudFront, /api/* to the API ----
   SiteBucket:
@@ -400,7 +413,7 @@ Resources:
         SecurityHeadersConfig:
           ContentSecurityPolicy:
             Override: true
-            ContentSecurityPolicy: !Sub "default-src 'self'; connect-src 'self' https://${AuthPrefix}.auth.${AWS::Region}.amazoncognito.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action https://${AuthPrefix}.auth.${AWS::Region}.amazoncognito.com"
+            ContentSecurityPolicy: "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
           ContentTypeOptions: {Override: true}
           FrameOptions: {FrameOption: DENY, Override: true}
           ReferrerPolicy: {ReferrerPolicy: no-referrer, Override: true}
@@ -442,6 +455,13 @@ Resources:
             CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad      # CachingDisabled
             OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # AllViewerExceptHostHeader
             ResponseHeadersPolicyId: !Ref Headers
+          - PathPattern: /auth/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad      # CachingDisabled
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # AllViewerExceptHostHeader
+            ResponseHeadersPolicyId: !Ref Headers
 Outputs:
   BucketName: {Value: !Ref Bucket}
   TrustAnchorArn: {Value: !GetAtt TrustAnchor.TrustAnchorArn}
@@ -452,7 +472,9 @@ Outputs:
   DistributionId: {Value: !Ref Distribution}
   ConsoleURL: {Value: !If [HasDomain, !Sub "https://${ConsoleDomain}/", !Sub "https://${Distribution.DomainName}/"]}
   CloudFrontDomain: {Value: !GetAtt Distribution.DomainName}
-  AuthDomain: {Value: !Sub "${AuthPrefix}.auth.${AWS::Region}.amazoncognito.com"}
-  UserPoolId: {Value: !Ref UserPool}
-  ClientId: {Value: !Ref UserPoolClient}
+  AuthTableName: {Value: !Ref AuthTable}
+  MailDkim:
+    Condition: HasMail
+    Description: Three CNAME records (name=value) that let SES send the codes
+    Value: !Join [" ", [!Sub "${MailIdentity.DkimDNSTokenName1}=${MailIdentity.DkimDNSTokenValue1}", !Sub "${MailIdentity.DkimDNSTokenName2}=${MailIdentity.DkimDNSTokenValue2}", !Sub "${MailIdentity.DkimDNSTokenName3}=${MailIdentity.DkimDNSTokenValue3}"]]
   Region: {Value: !Ref AWS::Region}

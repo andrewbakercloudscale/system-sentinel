@@ -1,11 +1,12 @@
 #!/bin/bash
 # Sets up System Sentinel fleet metrics in your own AWS account: the bucket the Macs write to,
-# their certificate sign-in, the merge job, Athena, and the console behind a passkey sign-in.
+# their certificate sign-in, the merge job, Athena, and the console with its own sign-in
+# (passkeys, 6-digit codes by email, invite links; no Cognito).
 # Run it again any time to update; it changes only this stack and its site.
 #
 #   bash metrics/setup-aws.sh --aws-profile P --region af-south-1 --stack system-sentinel \
 #       --admin-email it-lead@example.com --domain sentinel.example.com \
-#       --ca-cert mdm-issuing-ca.pem
+#       --mail-from sentinel@example.com --ca-cert mdm-issuing-ca.pem
 #
 #   --ca-cert FILE   the public certificate of the authority that issues the Macs' certificates
 #                    (your MDM's SCEP/PKI issuing CA). Needed the first time only.
@@ -13,19 +14,27 @@
 #                    for a few Macs without MDM (then metrics/make-setup.sh --pilot SERIAL)
 #   --domain NAME    optional. Asks ACM (us-east-1) for a certificate and prints the two DNS
 #                    records to add: one to prove the name, one to point it at the console.
-#   --auth-prefix P  sign-in page name, P.auth.REGION.amazoncognito.com (default: STACK-ACCOUNT).
-#                    Passkeys belong to this name: never change it after the first run.
+#   --admin-email E  invite this person (prints a one-time invite link; send it to them yourself)
+#   --invite E       the same, for anyone else, any time later
+#   --remove E       take someone's access away, with their passkeys
+#   --mail-from A    address the 6-digit sign-in codes come from. Prints 3 DNS records for its
+#                    domain (Amazon SES). Without it, people sign in with passkeys and invite links.
+#                    SES starts in "sandbox": codes then reach only addresses on that domain,
+#                    which is usually everyone you would invite. Ask AWS for production access if not.
 #   --time-zone TZ   hours on the console (default Africa/Johannesburg)
 #   --site-only      just upload the console's files
 #
+# Passkeys belong to the console's address. Moving to a new --domain means each person
+# adds a passkey again there (sign in with a code or an invite link first).
+#
 # What it costs at 2,000 Macs (af-south-1, rough): S3 requests and storage ~$15/month, the merge
-# job ~$5, Athena a few dollars, Cognito free under 10,000 users, CloudFront pennies.
+# job ~$5, Athena a few dollars, sign-in (Lambda, DynamoDB, SES) pennies, CloudFront pennies.
 # Needs: aws CLI v2, signed in with rights to create IAM roles, S3, Lambda, Glue, Athena,
-# Cognito, API Gateway, CloudFront, ACM and Roles Anywhere.
+# DynamoDB, Secrets Manager, SES, API Gateway, CloudFront, ACM and Roles Anywhere.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-AWSP="" REGION="" STACK="system-sentinel" EMAIL="" DOMAIN="" CACERT="" PILOT=0 PREFIX="" TZ_="Africa/Johannesburg" SITEONLY=0
+AWSP="" REGION="" STACK="system-sentinel" EMAIL="" DOMAIN="" CACERT="" PILOT=0 MAILFROM="" INVITE="" REMOVE="" TZ_="Africa/Johannesburg" SITEONLY=0
 die() { echo "!! $*" >&2; exit 1; }
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -36,10 +45,12 @@ while [[ $# -gt 0 ]]; do
         --domain) DOMAIN=$2; shift 2 ;;
         --ca-cert) CACERT=$2; shift 2 ;;
         --pilot-ca) PILOT=1; shift ;;
-        --auth-prefix) PREFIX=$2; shift 2 ;;
+        --mail-from) MAILFROM=$2; shift 2 ;;
+        --invite) INVITE=$2; shift 2 ;;
+        --remove) REMOVE=$2; shift 2 ;;
         --time-zone) TZ_=$2; shift 2 ;;
         --site-only) SITEONLY=1; shift ;;
-        -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
         *) die "unknown option $1 (see --help)" ;;
     esac
 done
@@ -74,16 +85,10 @@ if [[ $SITEONLY == 0 ]]; then
         die "first run: give --ca-cert FILE (your MDM's issuing CA) or --pilot-ca"
     fi
 
-    # --- Console address -----------------------------------------------------------------
-    [[ -n $PREFIX ]] || PREFIX=$( (aws cloudformation describe-stacks --stack-name "$STACK" \
-        --query "Stacks[0].Parameters[?ParameterKey=='AuthPrefix'].ParameterValue" --output text 2>/dev/null || true) | grep -v None || true)
-    [[ -n $PREFIX ]] || PREFIX=$(echo "$STACK-$ACCOUNT" | tr 'A-Z_' 'a-z-')
-    if [[ $exists == 0 ]]; then
-        [[ -n $EMAIL ]] || die "first run: give --admin-email"
-    else
-        [[ -n $EMAIL ]] || EMAIL=$(aws cloudformation describe-stacks --stack-name "$STACK" \
-            --query "Stacks[0].Parameters[?ParameterKey=='AdminEmail'].ParameterValue" --output text)
-    fi
+    # --- Sign-in mail -----------------------------------------------------------------
+    [[ -n $MAILFROM || $exists == 0 ]] || MAILFROM=$( (aws cloudformation describe-stacks --stack-name "$STACK" \
+        --query "Stacks[0].Parameters[?ParameterKey=='MailFrom'].ParameterValue" --output text 2>/dev/null || true) | grep -v None || true)
+    [[ -z $MAILFROM || $MAILFROM == *@*.* ]] || die "--mail-from must be an email address"
     CERTARN=""
     if [[ -n $DOMAIN ]]; then
         acm() { command aws --region us-east-1 ${AWSP:+--profile "$AWSP"} acm "$@"; }
@@ -118,7 +123,7 @@ if [[ $SITEONLY == 0 ]]; then
     T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
     aws cloudformation package --template-file template.yaml --s3-bucket "$DEPLOY" --s3-prefix "$STACK" \
         --output-template-file "$T/packaged.yaml" >/dev/null
-    params=("AdminEmail=$EMAIL" "AuthPrefix=$PREFIX" "TimeZone=$TZ_" "ConsoleDomain=$DOMAIN" "CertificateArn=$CERTARN")
+    params=("MailFrom=$MAILFROM" "TimeZone=$TZ_" "ConsoleDomain=$DOMAIN" "CertificateArn=$CERTARN")
     # Left out, a parameter keeps its value from the last run (the authority, here).
     [[ $CAPARAM == "CACertificate=__keep__" ]] || params+=("$CAPARAM")
     aws cloudformation deploy --stack-name "$STACK" --template-file "$T/packaged.yaml" --capabilities CAPABILITY_IAM \
@@ -129,7 +134,7 @@ fi
 # --- Console files -------------------------------------------------------------------------
 SITE=$(out SiteBucketName); DIST=$(out DistributionId)
 cat > console/config.json <<EOF
-{"region": "$(out Region)", "authDomain": "$(out AuthDomain)", "clientId": "$(out ClientId)", "url": "$(out ConsoleURL)"}
+{"region": "$(out Region)", "url": "$(out ConsoleURL)"}
 EOF
 aws s3 sync console/ "s3://$SITE/" --delete --only-show-errors --cache-control "no-cache"
 rm -f console/config.json
@@ -142,7 +147,42 @@ echo "Console:  $URL"
 if [[ -n $DOMAIN ]]; then
     echo "DNS:      CNAME  $DOMAIN  ->  $(out CloudFrontDomain)   (Cloudflare: DNS only, grey cloud)"
 fi
-echo "Sign in:  $EMAIL gets an email from Cognito with a one-time password. Sign in, set a password,"
-echo "          then choose 'Add a passkey' in the console; after that, sign in with the passkey."
+DKIM=$(out MailDkim 2>/dev/null | grep -v None || true)
+if [[ -n $DKIM ]]; then
+    st=$(aws sesv2 get-email-identity --email-identity "${MAILFROM#*@}" --query DkimAttributes.Status --output text 2>/dev/null || echo PENDING)
+    if [[ $st != SUCCESS ]]; then
+        echo "Mail:     add these 3 CNAME records for ${MAILFROM#*@} (Cloudflare: DNS only, grey cloud) so the codes can be sent:"
+        for r in $DKIM; do echo "            ${r%%=*}  ->  ${r#*=}"; done
+    else
+        echo "Mail:     6-digit codes come from $MAILFROM"
+    fi
+fi
 echo "Macs:     bash metrics/make-setup.sh --stack $STACK --aws-profile ${AWSP:-default} --region $REGION ..."
 echo "People:   aws s3 cp people.csv s3://$(out BucketName)/directory/people.csv   (serial,person,department,office)"
+
+# --- People ------------------------------------------------------------------------------------
+TABLE=$(out AuthTableName)
+invite() {
+    local email tok hash
+    email=$(tr 'A-Z' 'a-z' <<<"$1" | tr -d ' ')
+    [[ $email == *@*.* ]] || die "$1 is not an email address"
+    aws dynamodb update-item --table-name "$TABLE" --key "{\"pk\":{\"S\":\"user#$email\"}}" \
+        --update-expression "SET email = :e, added = if_not_exists(added, :t)" \
+        --expression-attribute-values "{\":e\":{\"S\":\"$email\"},\":t\":{\"N\":\"$(date +%s)\"}}"
+    tok=$(openssl rand 32 | base64 | tr '+/' '-_' | tr -d '=\n')
+    hash=$(printf 'invite\0%s' "$tok" | shasum -a 256 | cut -d' ' -f1)
+    aws dynamodb put-item --table-name "$TABLE" --item "{\"pk\":{\"S\":\"invite#$hash\"},\"email\":{\"S\":\"$email\"},\"ttl\":{\"N\":\"$(( $(date +%s) + 7*86400 ))\"}}"
+    echo
+    echo "Invite:   $email can open this link once, within 7 days, and add a passkey:"
+    echo "          ${URL}#invite=$tok"
+    echo "          Send it to them yourself (it is a key: send it only to them)."
+}
+if [[ -n $REMOVE ]]; then
+    email=$(tr 'A-Z' 'a-z' <<<"$REMOVE" | tr -d ' ')
+    creds=$(aws dynamodb get-item --table-name "$TABLE" --key "{\"pk\":{\"S\":\"user#$email\"}}" --query 'Item.creds.SS' --output text 2>/dev/null | grep -v None || true)
+    for c in $creds; do aws dynamodb delete-item --table-name "$TABLE" --key "{\"pk\":{\"S\":\"cred#$c\"}}"; done
+    aws dynamodb delete-item --table-name "$TABLE" --key "{\"pk\":{\"S\":\"user#$email\"}}"
+    echo "Removed:  $email and their passkeys (a session already open ends within 12 hours)"
+fi
+[[ -z $EMAIL ]] || invite "$EMAIL"
+[[ -z $INVITE ]] || invite "$INVITE"

@@ -18,6 +18,9 @@ shows the score and the cause that cost the most points, so "slow" always comes 
   Internet up to 35: latency beyond the router over 80 ms, packet loss, under 2 Mbps down
   DNS      up to 15: failed or slow lookups
 """
+import base64
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -201,7 +204,30 @@ def reply(code, body):
             "body": json.dumps(body, separators=(",", ":"))}
 
 
+_secret = None
+COOKIE = "__Host-sentinel"
+
+
+def signed_in(event):
+    """The auth Lambda's cookie: base64url(JSON {e, x}) + "." + HMAC-SHA256 with the shared secret."""
+    global _secret
+    if _secret is None:
+        _secret = boto3.client("secretsmanager").get_secret_value(SecretId=os.environ["SECRET_ARN"])["SecretString"].encode()
+    for c in event.get("cookies") or []:
+        if not c.startswith(COOKIE + "="):
+            continue
+        body, _, sig = c[len(COOKIE) + 1:].partition(".")
+        want = base64.urlsafe_b64encode(hmac.new(_secret, body.encode(), hashlib.sha256).digest()).rstrip(b"=").decode()
+        if not sig or not hmac.compare_digest(sig, want):
+            return None
+        s = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        return s["e"] if s.get("x", 0) > time.time() else None
+    return None
+
+
 def handler(event, context):
+    if not signed_in(event):
+        return reply(401, {"error": "signed out"})
     path = event.get("rawPath", "").rstrip("/").rsplit("/", 1)[-1]
     q = event.get("queryStringParameters") or {}
     try:
