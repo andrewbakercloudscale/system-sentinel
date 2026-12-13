@@ -327,7 +327,9 @@ Resources:
         AllowAdminCreateUserOnly: true
         InviteMessageTemplate:
           EmailSubject: System Sentinel console invitation
-          EmailMessage: "You have been invited to the System Sentinel console. Sign in as {username} with this one-time password: {####} . Then add a passkey when asked; you will not need a password after that."
+          EmailMessage: !Sub
+            - "You have been invited to the System Sentinel console.<br><br>Open <a href=\"${Url}\">${Url}</a> and sign in as {username} with this one-time password (type or paste exactly what is between the quotes):<br><br>\"{####}\"<br><br>You will choose your own password, then add a passkey from the console's menu. After that you only need the passkey. The one-time password works for 7 days."
+            - Url: !If [HasDomain, !Sub "https://${ConsoleDomain}/", !Sub "https://${Distribution.DomainName}/"]
       Policies:
         PasswordPolicy: {MinimumLength: 14, RequireLowercase: true, RequireUppercase: true, RequireNumbers: true, RequireSymbols: false, TemporaryPasswordValidityDays: 7}
         SignInPolicy: {AllowedFirstAuthFactors: [PASSWORD, WEB_AUTHN]}
