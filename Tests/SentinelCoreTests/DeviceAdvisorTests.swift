@@ -89,6 +89,40 @@ final class DeviceAdvisorTests: XCTestCase {
         XCTAssertEqual(a.verdict.memory, .short)
     }
 
+    func testLightWorkOnABiggerMacGetsTheNeoWithAnHonestMemoryNote() throws {
+        // Email, Office and a browser on a 16 GB Air: 5 GB in busy minutes, 1.2 cores.
+        let a = try XCTUnwrap(DeviceAdvisor.advise(w(busy: 1.2, need: 5, peak: 9, used: 180, ram: 16)))
+        XCTAssertEqual(a.budget.model.name, "MacBook Neo")
+        XCTAssertEqual(a.budget.memoryGB, 8)
+        XCTAssertEqual(a.budget.storageGB, 256)
+        XCTAssertTrue(a.budget.reasons[0].hasPrefix("MacBook Neo: plenty for this work"))
+        XCTAssertTrue(a.budget.reasons[0].contains("$500 less than the Air"))
+        XCTAssertTrue(a.budget.reasons[1].contains("never be upgraded"))
+        XCTAssertEqual(a.gold.model.name, "MacBook Air 13-inch")
+    }
+
+    func testNeoNeedsRoomInEightGB() throws {
+        // 7 GB of busy minutes on a 16 GB Mac would fill the Neo: the Air.
+        let a = try XCTUnwrap(DeviceAdvisor.advise(w(busy: 1, need: 7, peak: 9, used: 180, ram: 16)))
+        XCTAssertEqual(a.budget.model.name, "MacBook Air 13-inch")
+        // An 8 GB Mac that ran low 4% of the time: not short, but too tight to buy the same 8 GB again.
+        let b = try XCTUnwrap(DeviceAdvisor.advise(w(busy: 1, need: 7, peak: 8, pressure: 0.04, used: 180, ram: 8)))
+        XCTAssertEqual(b.budget.model.name, "MacBook Air 13-inch")
+    }
+
+    func testBusyOrBigWorkNeverGetsTheNeo() throws {
+        // Busy hours keep 4 cores working: more than the Neo's two fast cores.
+        XCTAssertNotEqual(try XCTUnwrap(DeviceAdvisor.advise(w(busy: 4, need: 5, peak: 7, used: 180, ram: 16))).budget.model.name, "MacBook Neo")
+        // Graphics a fifth busy.
+        XCTAssertNotEqual(try XCTUnwrap(DeviceAdvisor.advise(w(busy: 1, need: 5, peak: 7, used: 180, gpu: 20, ram: 16))).budget.model.name, "MacBook Neo")
+        // 600 GB on disk: past the Neo's 512 GB.
+        XCTAssertNotEqual(try XCTUnwrap(DeviceAdvisor.advise(w(busy: 1, need: 5, peak: 7, used: 600, ram: 16))).budget.model.name, "MacBook Neo")
+        // Video work that runs flat out.
+        XCTAssertNotEqual(try XCTUnwrap(DeviceAdvisor.advise(w(busy: 1, need: 5, peak: 7, used: 180, profiles: [.video], ram: 16))).budget.model.name, "MacBook Neo")
+        // A large screen: the Neo is 13-inch only.
+        XCTAssertEqual(try XCTUnwrap(DeviceAdvisor.advise(w(busy: 1, need: 5, peak: 7, used: 180, ram: 16), large: true)).budget.model.name, "MacBook Air 15-inch")
+    }
+
     func testBusyGraphicsChipWantsTheProChipAndGoldGoesMax() throws {
         let a = try XCTUnwrap(DeviceAdvisor.advise(w(busy: 2, need: 12, peak: 16, gpu: 75)))
         XCTAssertEqual(a.budget.model.chip, "M5 Pro")

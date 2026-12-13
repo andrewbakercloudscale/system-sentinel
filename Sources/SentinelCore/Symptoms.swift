@@ -90,8 +90,9 @@ public struct DisplaySetup: Equatable, Sendable {
 
     public var external: [DisplayPixels] { displays.filter { !$0.builtIn } }
 
-    /// The plain M1 and M2 drive one external display; a second needs a DisplayLink dock.
-    public var oneExternalOnly: Bool { chip == "Apple M1" || chip == "Apple M2" }
+    /// The plain M1 and M2, and the MacBook Neo's A-series chip ("Apple A18 Pro"), drive one
+    /// external display; a second needs a DisplayLink dock.
+    public var oneExternalOnly: Bool { chip == "Apple M1" || chip == "Apple M2" || chip.hasPrefix("Apple A") }
 }
 
 public struct BluetoothState: Equatable, Sendable {

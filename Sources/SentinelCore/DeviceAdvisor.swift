@@ -224,6 +224,8 @@ public enum DeviceAdvisor {
 
     /// Memory ran low this share of the time or more: the next Mac needs more than this one.
     static let shortOfMemory = 0.05
+    /// Busy-minute memory a bigger Mac may use and still be offered the Neo's fixed 8 GB.
+    static let neoNeedGB = 6.5
 
     /// `large` picks 15 and 16-inch models, else 13 and 14-inch.
     public static func advise(_ w: Workload, large: Bool = false) -> Advice? {
@@ -266,13 +268,21 @@ public enum DeviceAdvisor {
         let budgetMem = short ? max(needGB, ram) * 1.25 : needGB
         // Everything on it today still fits, before any clearing.
         let budgetDisk = max((keptGB + growth * 365 / gb) * 1.25, usedGB * 1.1)
-        // The Neo only for light work: six cores, and no room above 8 GB later.
-        let neoFits = budgetRung == 0 && w.cpuBusy < 3 && gpu < 15 && sustained.isEmpty
+        // The Neo for light work: six cores (two fast), a 5-core graphics chip, and 8 GB that
+        // can never be raised. So the work must leave room in 8 GB today: on an 8 GB Mac,
+        // memory that rarely ran low; on a bigger one, busy minutes under 6.5 GB.
+        let neoMemory = ram <= 8.5 ? w.pressureShare < shortOfMemory / 2 : needGB <= neoNeedGB
+        let neoFits = budgetRung == 0 && w.cpuBusy < 3 && gpu < 15 && sustained.isEmpty && !short && neoMemory
         var budget = pick(rung: budgetRung, large: large, memoryGB: budgetMem, storageGB: budgetDisk, neo: neoFits)
-        if budget.model.chip == "A18 Pro" {
-            budgetWhy[0] = String(format: "The MacBook Neo handles this: a busy hour keeps %.1f cores working", w.cpuBusy) + gpuPart(gpu)
+        let isNeo = budget.model.chip == "A18 Pro"
+        if isNeo {
+            let air = lineUp.first { $0.chip == "M5" && !$0.large && $0.rung == 0 }?.basePrice ?? 0
+            budgetWhy[0] = String(format: "MacBook Neo: plenty for this work. A busy hour keeps %.1f cores working", w.cpuBusy) + gpuPart(gpu)
+                + (air > budget.model.basePrice ? " The A18 Pro is quick at everyday apps, and it costs $\(air - budget.model.basePrice) less than the Air." : "")
         }
-        budgetWhy.append(short
+        budgetWhy.append(isNeo
+            ? String(format: "8 GB memory, fixed: busy minutes use %.0f GB, so it fits today. It can never be upgraded, so if the apps grow, the Air is the step.", needGB)
+            : short
             ? String(format: "%d GB memory: this Mac's %.0f GB ran low %.0f%% of the time.", budget.memoryGB, ram, w.pressureShare * 100)
             : String(format: "%d GB memory: busy minutes use %.0f GB and memory rarely ran low.", budget.memoryGB, needGB))
         budgetWhy.append(storageReason(budget.storageGB, usedGB: usedGB, clutterGB: clutterGB, growth: growth, years: 1))

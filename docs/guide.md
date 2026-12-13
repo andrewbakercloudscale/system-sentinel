@@ -353,8 +353,11 @@ app can use more CPU time than the time that passed.
 The third page of Overview. It reads what this Mac has done over the kept history (up to 28
 days) and suggests the MacBook that suits it, in two versions:
 
-- **Recommended:** the least that fits this workload, from the MacBook Neo (light work that
-  fits in 8 GB) through the Air to the MacBook Pro with the M5 Pro chip.
+- **Recommended:** the least that fits this workload, from the MacBook Neo through the Air to
+  the MacBook Pro with the M5 Pro chip. The Neo is offered for light work: under 3 cores busy
+  in a busy hour, little graphics, up to 512 GB of files, a 13 or 14-inch screen, and room in
+  its 8 GB (busy minutes under 6.5 GB, or an 8 GB Mac that rarely ran low). Its 8 GB can never
+  be upgraded, so the advice says so and the Air is the Gold Plated step.
 - **Gold Plated:** room to grow for four or five years: a step up in chip and memory, and four
   years of disk growth. The Max chip only for work that uses it.
 
