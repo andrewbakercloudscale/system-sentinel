@@ -325,7 +325,7 @@ async function heatView() {
   const m = HEAT_METRICS[heatMetric];
   const cw = Math.max(8, Math.min(26, Math.floor((view().clientWidth - 220) / Math.max(cols.length, 1)) - 2));
   let html = `<div class="heat" style="grid-template-columns: auto repeat(${cols.length}, ${cw}px)"><div></div>`;
-  cols.forEach((c, i) => { const lab = daily ? c.slice(5) : c.endsWith("00") || i === 0 ? hourLabel(c).replace(/ \d\d:00$/, "") : ""; html += `<div class="hdr">${lab && (daily || c.endsWith("00") || i === 0) ? esc(lab) : ""}</div>`; });
+  let lastLab = -9; cols.forEach((c, i) => { const newDay = (i === 0 || c.slice(0, 10) !== cols[i - 1].slice(0, 10)) && i - lastLab >= 4 && (lastLab = i, true); const lab = daily ? (i % 7 === 0 ? c.slice(5) : "") : newDay ? hourLabel(c).replace(/ \d\d:00$/, "").replace(/ \w+$/, "") : ""; html += `<div class="hdr">${esc(lab)}</div>`; });
   for (const g of groups) {
     html += `<div class="row">${esc(g)}</div>`;
     for (const c of cols) {
