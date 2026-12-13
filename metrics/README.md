@@ -16,6 +16,7 @@ the metrics bucket. It cannot read, list, delete, or write as another Mac.
 | `metrics/make-test-ca.sh` | Throwaway certificate authority, in its own keychain |
 | `metrics/mock-aws.py` | The local stand-in |
 | `metrics/COLLECTOR.md` | What each 10 minute report holds, and what is never sent |
+| `metrics/make-setup.sh` | Setup files: the settings profile, per-Mac certificate profiles for the pilot, or MDM steps (Jamf, Intune, Kandji/Iru, Mosyle, Workspace ONE) |
 
 ## Run it locally
 
@@ -42,3 +43,13 @@ keeps the bucket; empty and delete it by hand.
   figures for that Mac.
 - IAM cannot limit the size of an upload. The merge job must skip files that are too large.
 - The certificate authority must make sure a Mac can only get a certificate in its own name.
+
+## Setup files
+
+    bash metrics/make-setup.sh --stack STACK --aws-profile P --region R --pilot SERIAL...
+    bash metrics/make-setup.sh --stack STACK --aws-profile P --region R --mdm intune --issuer "Issuing CA name"
+
+Reads the stack's outputs (changes nothing in AWS) and writes `dist/metrics-setup/`: the settings
+profile, `SETUP.md` with the steps, and for the pilot one profile per Mac holding its certificate
+(name = serial, 90 days) from a pilot authority kept in `~/.system-sentinel-metrics-ca`. The
+pilot authority must be put in the trust anchor first; SETUP.md has the command.
