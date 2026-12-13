@@ -107,7 +107,7 @@ if [[ $SITEONLY == 0 ]]; then
 
     # --- Deploy --------------------------------------------------------------------------
     DEPLOY="system-sentinel-deploy-$ACCOUNT-$REGION"
-    if ! aws s3api head-bucket --bucket "$DEPLOY" 2>/dev/null; then
+    if ! aws s3api head-bucket --bucket "$DEPLOY" >/dev/null 2>&1; then
         aws s3api create-bucket --bucket "$DEPLOY" --create-bucket-configuration "LocationConstraint=$REGION" >/dev/null
         aws s3api put-public-access-block --bucket "$DEPLOY" --public-access-block-configuration \
             BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
