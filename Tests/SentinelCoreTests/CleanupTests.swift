@@ -309,4 +309,19 @@ final class CleanupTests: XCTestCase {
         XCTAssertEqual(again.runs.count, 1)
         XCTAssertEqual(again.trashedAt["/t/a"]?.timeIntervalSince1970 ?? 0, now.timeIntervalSince1970, accuracy: 1)
     }
+
+    func testCleanedBytesAndThirtyDayTotal() {
+        let now = Date()
+        var a = CleanupRun(date: now.addingTimeInterval(-3_600), trigger: .schedule)
+        a.moved = [CleanupRecord(path: "/a", trashed: nil, bytes: 1_000, category: .logs),
+                   CleanupRecord(path: "/b", trashed: nil, bytes: 500, category: .logs)]
+        a.putBack = ["/b"]
+        a.emptiedCount = 2; a.emptiedBytes = 200
+        XCTAssertEqual(a.cleanedBytes, 1_200)
+        var old = CleanupRun(date: now.addingTimeInterval(-40 * 86_400), trigger: .manual)
+        old.emptiedBytes = 9_999
+        let t = CleanupLog.total([old, a], since: now.addingTimeInterval(-30 * 86_400))
+        XCTAssertEqual(t.runs, 1)
+        XCTAssertEqual(t.bytes, 1_200)
+    }
 }

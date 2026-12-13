@@ -553,6 +553,10 @@ public struct CleanupRun: Codable, Equatable, Sendable, Identifiable {
     public var putBack: [String] = []
     public var id: Date { date }
     public var movedBytes: UInt64 { moved.reduce(0) { $0 + $1.bytes } }
+    /// Moved to the Trash and still there (not put back).
+    public var keptBytes: UInt64 { moved.filter { !putBack.contains($0.path) }.reduce(0) { $0 + $1.bytes } }
+    /// What this run cleaned up: moved to the Trash and not put back, plus old Trash items deleted.
+    public var cleanedBytes: UInt64 { keptBytes + emptiedBytes }
 
     public init(date: Date, trigger: Trigger) { self.date = date; self.trigger = trigger }
 }
@@ -587,6 +591,12 @@ public final class CleanupLog {
         var out: [String: Date] = [:]
         for r in runs { for m in r.moved { if let t = m.trashed { out[t] = r.date } } }
         return out
+    }
+
+    /// Runs and bytes cleaned since `since` (the log keeps 30 days).
+    public static func total(_ runs: [CleanupRun], since: Date) -> (runs: Int, bytes: UInt64) {
+        let r = runs.filter { $0.date >= since }
+        return (r.count, r.reduce(0) { $0 + $1.cleanedBytes })
     }
 
     func trim(_ now: Date) { runs.removeAll { now.timeIntervalSince($0.date) > Self.keepDays * 86_400 } }

@@ -66,6 +66,31 @@ final class CleanupStore: ObservableObject {
 
     var lastRun: CleanupRun? { runs.last }
 
+    /// "Last run Sat 12 Dec at 14:05 (2 days ago, on schedule): cleaned 3.2 GB ...".
+    static func lastRunText(_ r: CleanupRun?) -> String {
+        guard let r else { return "Not run yet." }
+        let when = r.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
+        let ago = r.date.formatted(.relative(presentation: .named))
+        let why = ["schedule": "on schedule", "lowSpace": "free space was low", "manual": "Clean now"][r.trigger.rawValue] ?? ""
+        var t = "Last run \(when) (\(ago), \(why)): "
+        let kept = r.moved.filter { !r.putBack.contains($0.path) }
+        guard r.cleanedBytes > 0 || !r.moved.isEmpty else { return t + "nothing needed cleaning." }
+        t += "cleaned \(ReportDocument.bytes(r.cleanedBytes))"
+        var parts: [String] = []
+        if !kept.isEmpty { parts.append("\(ReportDocument.bytes(r.keptBytes)) in \(kept.count) item\(kept.count == 1 ? "" : "s") moved to the Trash") }
+        if r.emptiedCount > 0 { parts.append("\(ReportDocument.bytes(r.emptiedBytes)) of old Trash items deleted") }
+        if !r.putBack.isEmpty { parts.append("\(r.putBack.count) put back") }
+        if !parts.isEmpty { t += ": " + parts.joined(separator: ", ") }
+        return t + "."
+    }
+
+    /// "Last 30 days: 4 runs, 9.1 GB cleaned."
+    var monthText: String? {
+        let t = CleanupLog.total(runs, since: Date().addingTimeInterval(-CleanupLog.keepDays * 86_400))
+        guard t.runs > 1 else { return nil }
+        return "Last 30 days: \(t.runs) runs, \(ReportDocument.bytes(t.bytes)) cleaned."
+    }
+
     var nextRun: Date? {
         guard settings.anything, let start = [clock, lastRun?.date].compactMap({ $0 }).max() else { return nil }
         return start.addingTimeInterval(settings.schedule.seconds)
@@ -345,9 +370,9 @@ struct CleanupSettingsCard: View {
                     .textFieldStyle(.roundedBorder)
             }
             HStack(spacing: 8) {
-                if let r = store.lastRun {
-                    Text("Last run \(r.date.formatted(.relative(presentation: .named))): \(ReportDocument.bytes(r.movedBytes)) to the Trash")
-                        .font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(CleanupStore.lastRunText(store.lastRun)).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    if let m = store.monthText { Text(m).font(.callout) }
                 }
                 Spacer()
                 Button("Review choices") { CleanupSetupWindow.show(store) }
@@ -512,7 +537,7 @@ struct CleanupCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Text(schedule(s)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                if let r = store.lastRun { last(r) }
+                if let r = store.lastRun { last(r) } else { Text(CleanupStore.lastRunText(nil)).font(.callout) }
                 HStack {
                     Spacer()
                     Button("Change") { CleanupSetupWindow.show(store) }
@@ -549,11 +574,8 @@ struct CleanupCard: View {
         let left = r.moved.filter { !r.putBack.contains($0.path) }
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Last run \(r.date.formatted(.relative(presentation: .named))): " + (r.moved.isEmpty ? "nothing to move" : "moved \(ReportDocument.bytes(r.movedBytes)), \(r.moved.count) item\(r.moved.count == 1 ? "" : "s"), to the Trash"))
-                    .font(.callout)
-                if r.emptiedCount > 0 {
-                    Text("Deleted \(r.emptiedCount) old Trash item\(r.emptiedCount == 1 ? "" : "s"), \(ReportDocument.bytes(r.emptiedBytes)).").font(.caption).foregroundStyle(.secondary)
-                }
+                Text(CleanupStore.lastRunText(r)).font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                if let m = store.monthText { Text(m).font(.callout) }
             }
             Spacer()
             if !r.moved.isEmpty {
@@ -592,11 +614,7 @@ struct CleanupLink: View {
     private var status: String {
         guard store.settings.anything else { return "Off. Choose what may be moved to the Trash, and how often." }
         var t = "On: \(store.settings.schedule.title)"
-        if let r = store.lastRun {
-            t += ". Last run \(r.date.formatted(.relative(presentation: .named))), "
-            t += r.moved.isEmpty ? "nothing to move" : "moved \(ReportDocument.bytes(r.movedBytes)) to the Trash"
-        }
-        return t + "."
+        return t + ". " + CleanupStore.lastRunText(store.lastRun)
     }
 
     var body: some View {
