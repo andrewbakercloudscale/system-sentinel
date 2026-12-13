@@ -48,6 +48,8 @@ final class NetworkStore: ObservableObject {
     /// Fleet metrics: the link and speed every sample, and each test's result.
     var onLink: (NetworkLink, Throughput.Point?) -> Void = { _, _ in }
     var onTest: (LinkHealth) -> Void = { _ in }
+    /// Fleet metrics want a test every minute: set up, not paused, and the Mac in use.
+    var fleetWantsTests: () -> Bool = { false }
     private var lastAutoTest = Date.distantPast
 
     var timers: [Timer] = []
@@ -88,9 +90,9 @@ final class NetworkStore: ObservableObject {
             Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in Task { @MainActor in self?.sample() } },
             Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in Task { @MainActor in self?.readTraffic() } },
             Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in Task { @MainActor in self?.readLink() } },
-            // Every 3 minutes; every minute when fleet metrics are set up, for the per-minute network health.
+            // Every 3 minutes; every minute while fleet metrics are sending, for the per-minute network health.
             Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in Task { @MainActor in
-                guard let self, Managed.metricsConfigured || Date().timeIntervalSince(self.lastAutoTest) >= 175 else { return }
+                guard let self, self.fleetWantsTests() || Date().timeIntervalSince(self.lastAutoTest) >= 175 else { return }
                 self.lastAutoTest = Date()
                 SelfGuard.when("network test") { self.test() }
             } },

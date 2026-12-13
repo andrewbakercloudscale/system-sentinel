@@ -127,7 +127,7 @@ EOF
 </plist>
 EOF
 }
-DESC="Turns on System Sentinel fleet metrics: every 10 minutes it sends this Mac's performance figures (no web addresses, file names, window titles or Wi-Fi names) to $BUCKET."
+DESC="Turns on System Sentinel fleet metrics: every 2 minutes while the Mac is in use it sends its's performance figures (nothing while locked or logged out; no web addresses, file names, window titles or Wi-Fi names) to $BUCKET."
 SETTINGS="$OUT/SystemSentinel-Metrics.mobileconfig"
 profile "$BUNDLE.metrics" "System Sentinel fleet metrics" "$DESC" "$(settings_payload)" > "$SETTINGS"
 plutil -lint -s "$SETTINGS"

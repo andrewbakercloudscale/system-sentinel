@@ -2,11 +2,25 @@ import AppKit
 import Foundation
 import SentinelCore
 
-/// Fleet metrics on this Mac: builds the 10 minute report from readings the app already takes.
-/// Nothing is uploaded yet; the report is kept here so the person can see exactly what would
-/// be sent (FleetView).
+/// Fleet metrics on this Mac: builds the 2 minute report from readings the app already takes,
+/// and hands it to FleetUploader when the organisation has set metrics up. The last report is
+/// kept so the person can see exactly what is sent (FleetView).
+///
+/// Nothing is collected or sent while the Mac is not in use: locked, display off, asleep, or
+/// switched to another user. The app does not run when nobody is logged in. The first report
+/// after such a gap carries `away` (since when, and why) instead.
 @MainActor
 final class FleetStore: ObservableObject {
+    /// Why the Mac is not in use right now; empty when it is.
+    @Published private(set) var inactive: Set<String> = []
+    /// The gap the next report will mention.
+    @Published private(set) var away: FleetReport.Away?
+    let uploader: FleetUploader
+    private let stateURL: URL
+    private struct State: Codable { var lastEnd: Date?; var away: FleetReport.Away?; var scanSent: Date? }
+    private var state = State()
+    private var observers: [NSObjectProtocol] = []
+
     /// The last full 10 minute report.
     @Published private(set) var last: FleetReport?
     /// Its size as it would be sent (gzipped JSON).
@@ -26,6 +40,14 @@ final class FleetStore: ObservableObject {
     init(supportDir: URL, readOnly: Bool) {
         self.readOnly = readOnly
         saveURL = supportDir.appendingPathComponent("fleet-last-report.json")
+        stateURL = supportDir.appendingPathComponent("fleet-state.json")
+        uploader = FleetUploader(dir: supportDir.appendingPathComponent("fleet-queue"))
+        if let d = try? Data(contentsOf: stateURL), let s = try? FleetReport.decoder.decode(State.self, from: d) { state = s }
+        // Not running since the last report (logged out, shut down, quit): say so in the next one.
+        if state.away == nil, let end = state.lastEnd, Date().timeIntervalSince(end) > 2 * Fleet.window {
+            state.away = .init(since: end, reason: "notRunning")
+        }
+        away = state.away
         if let d = try? Data(contentsOf: saveURL), let r = try? FleetReport.decoder.decode(FleetReport.self, from: d) {
             last = r
             lastBytes = (try? AWSDeviceAuth.gzip(d))?.count
@@ -36,6 +58,54 @@ final class FleetStore: ObservableObject {
 
     var nextReport: Date { Fleet.windowStart(Date()).addingTimeInterval(Fleet.window) }
 
+    /// Set up, not paused by IT, and the Mac in use.
+    var sending: Bool { Managed.metricsConfigured && !Managed.metricsPaused && inactive.isEmpty }
+
+    // MARK: In use or not
+
+    func watchActivity() {
+        let ws = NSWorkspace.shared.notificationCenter
+        let dc = DistributedNotificationCenter.default()
+        func on(_ c: NotificationCenter, _ name: Notification.Name, _ reason: String, _ inUse: Bool) {
+            observers.append(c.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.set(reason, inUse: inUse) }
+            })
+        }
+        on(dc, .init("com.apple.screenIsLocked"), "locked", false)
+        on(dc, .init("com.apple.screenIsUnlocked"), "locked", true)
+        on(ws, NSWorkspace.willSleepNotification, "asleep", false)
+        on(ws, NSWorkspace.didWakeNotification, "asleep", true)
+        on(ws, NSWorkspace.screensDidSleepNotification, "displayOff", false)
+        on(ws, NSWorkspace.screensDidWakeNotification, "displayOff", true)
+        on(ws, NSWorkspace.sessionDidResignActiveNotification, "otherUser", false)
+        on(ws, NSWorkspace.sessionDidBecomeActiveNotification, "otherUser", true)
+        // Launched while locked (an MDM restart, a login item before unlock).
+        if let d = CGSessionCopyCurrentDictionary() as? [String: Any] {
+            if d["CGSSessionScreenIsLocked"] as? Bool == true { set("locked", inUse: false) }
+            if d[kCGSessionOnConsoleKey as String] as? Bool == false { set("otherUser", inUse: false) }
+        }
+    }
+
+    private func set(_ reason: String, inUse: Bool) {
+        if inUse {
+            inactive.remove(reason)
+            if inactive.isEmpty { uploader.flush() }
+            return
+        }
+        let was = inactive.isEmpty
+        inactive.insert(reason)
+        guard was else { return }
+        // The part window is dropped: a report covers only time in use.
+        collector.discard()
+        if state.away == nil { state.away = .init(since: Date(), reason: reason); saveState() }
+        away = state.away
+    }
+
+    private func saveState() {
+        guard !readOnly, let d = try? FleetReport.encoder.encode(state) else { return }
+        Diagnostics.write(d, to: stateURL, what: "fleet state")
+    }
+
     /// The window so far.
     func draft(_ model: Model) -> FleetReport? {
         collector.draft(device: device(model), storage: storage(model.storage), crashes: [])
@@ -44,6 +114,7 @@ final class FleetStore: ObservableObject {
     // MARK: Feeding
 
     func observe(_ model: Model) {
+        guard inactive.isEmpty else { return }
         let now = Date()
         sealIfDue(model, now: now)
         let usage = model.processUsage
@@ -58,11 +129,13 @@ final class FleetStore: ObservableObject {
     }
 
     func observe(link: NetworkLink, speed: Throughput.Point?) {
+        guard inactive.isEmpty else { return }
         collector.observe(link: .init(at: Date(), link: Self.kind(link), vpn: link.vpn, site: nil, wifi: link.wifi,
                                       down: speed?.down, up: speed?.up))
     }
 
     func observe(test: LinkHealth) {
+        guard inactive.isEmpty else { return }
         collector.observe(test: test)
     }
 
@@ -89,12 +162,26 @@ final class FleetStore: ObservableObject {
             await MainActor.run {
                 self.sealing = false
                 self.countedCrashes.formUnion(found.files)
-                guard let r = self.collector.seal(now: Date(), device: self.device(model), storage: self.storage(model.storage), crashes: found.crashes),
-                      let data = try? FleetReport.encoder.encode(r) else { return }
+                guard self.inactive.isEmpty,
+                      var r = self.collector.seal(now: Date(), device: self.device(model), storage: self.storage(model.storage), crashes: found.crashes)
+                else { return }
+                // The folder scan runs every 6 hours: sent once, not with every report.
+                if let at = r.storage?.scan?.at, at == self.state.scanSent { r.storage?.scan = nil }
+                r.away = self.state.away
+                r.device.id = Managed.metricsConfigured ? FleetUploader.serial : nil
+                guard let data = try? FleetReport.encoder.encode(r) else { return }
                 self.last = r
                 self.lastBytes = (try? AWSDeviceAuth.gzip(data))?.count
                 self.count += 1
-                if !self.readOnly { Diagnostics.write(data, to: self.saveURL, what: "fleet report") }
+                guard !self.readOnly else { return }
+                Diagnostics.write(data, to: self.saveURL, what: "fleet report")
+                guard Managed.metricsConfigured, !Managed.metricsPaused else { return }
+                self.uploader.add(r)
+                if let at = r.storage?.scan?.at { self.state.scanSent = at }
+                self.state.away = nil
+                self.away = nil
+                self.state.lastEnd = r.to
+                self.saveState()
             }
         }
     }

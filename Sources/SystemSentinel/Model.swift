@@ -120,7 +120,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     let permissions = Permissions()
     let checkup: CheckupStore
     let network: NetworkStore
-    /// Fleet metrics: the 10 minute report, shown but not sent (FleetView).
+    /// Fleet metrics: the 2 minute report, shown (FleetView) and sent when IT has set it up.
     let fleet: FleetStore
     private let ioTracker = IOTracker()
     private var lastSleepRead: Date?
@@ -345,6 +345,8 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         network.ran = { [weak self] in self?.taskHealth.ran($0) }
         network.onLink = { [weak self] in self?.fleet.observe(link: $0, speed: $1) }
         network.onTest = { [weak self] in self?.fleet.observe(test: $0) }
+        network.fleetWantsTests = { [weak self] in self?.fleet.sending ?? false }
+        if Model.snapshotDir == nil { fleet.watchActivity() }
         sentinel.onBattery = { [weak self] in MainActor.assumeIsolated { self?.battery?.onBattery ?? false } }
         sentinel.batteryPercent = { [weak self] in MainActor.assumeIsolated { self?.battery?.percent } }
         backgroundItems = BackgroundItems.scan()

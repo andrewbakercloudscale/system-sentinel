@@ -62,6 +62,21 @@ enum Managed {
     /// MetricsCertificateIssuer (metrics/COLLECTOR.md). No bucket: nothing is sent.
     static var metricsBucket: String? { string("MetricsBucket") }
     static var metricsConfigured: Bool { metricsBucket != nil }
+    /// IT's off switch without removing the profile: MetricsPaused true stops sending (and the
+    /// faster network test). Reports already waiting stay on the Mac until it is turned back on.
+    static var metricsPaused: Bool { on("MetricsPaused") }
+
+    struct MetricsSetup: Equatable {
+        var bucket, region, trustAnchor, profile, role, issuer: String
+    }
+    /// Everything uploads need, or nil with the names of what is missing.
+    static var metricsSetup: (setup: MetricsSetup?, missing: [String]) {
+        let keys = ["MetricsBucket", "MetricsRegion", "MetricsTrustAnchorARN", "MetricsProfileARN", "MetricsRoleARN", "MetricsCertificateIssuer"]
+        let v = keys.map(string)
+        let missing = zip(keys, v).filter { $0.1 == nil }.map(\.0)
+        guard missing.isEmpty else { return (nil, missing) }
+        return (MetricsSetup(bucket: v[0]!, region: v[1]!, trustAnchor: v[2]!, profile: v[3]!, role: v[4]!, issuer: v[5]!), [])
+    }
 
     private static func string(_ key: String) -> String? {
         guard CFPreferencesAppValueIsForced(key as CFString, domain),

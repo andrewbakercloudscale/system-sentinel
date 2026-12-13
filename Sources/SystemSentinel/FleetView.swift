@@ -6,6 +6,7 @@ import SwiftUI
 struct FleetView: View {
     @ObservedObject var model: Model
     @ObservedObject var store: FleetStore
+    @ObservedObject var uploader: FleetUploader
     @State private var showDraft = false
     @State private var showFile = false
 
@@ -44,20 +45,30 @@ struct FleetView: View {
 
     private var status: some View {
         Card(title: "Fleet metrics", symbol: "chart.bar.doc.horizontal.fill", tint: tint) {
-            if let bucket = Managed.metricsBucket {
-                Label("Set up by your organisation (bucket \(bucket)). Uploads come in a later version: nothing is sent yet.",
-                      systemImage: "building.2.fill").font(.body.weight(.semibold))
-            } else {
-                Label("Not sending. Nothing leaves this Mac.", systemImage: "lock.fill").font(.body.weight(.semibold))
-            }
-            Text("If your organisation turns fleet metrics on, this Mac sends one small report every 10 minutes: how busy it was, memory, power, network health, free space and which apps used the most. This is that report, built from what System Sentinel already measures.")
+            Label(Self.headline(store: store, uploader: uploader), systemImage: Managed.metricsConfigured ? "building.2.fill" : "lock.fill")
+                .font(.body.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            Text("When your organisation turns fleet metrics on, this Mac sends one small report every 2 minutes while you use it: how busy it was, memory, power, network health, free space and which apps used the most. Nothing is collected or sent while it is locked, asleep or logged out; the next report only says since when. On a phone hotspot or Low Data Mode reports go together every 10 minutes. This is that report, built from what System Sentinel already measures.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 16) {
                 Text("Next report \(Self.time(store.nextReport))").font(.callout.weight(.semibold))
                 if let b = store.lastBytes { Text("Last one \(Self.kb(b)) compressed").font(.callout.weight(.semibold)) }
-                if !Managed.metricsConfigured { Text("Network tested every 3 minutes; every minute once set up").font(.callout) }
+                if uploader.sentBytes > 0 { Text("Sent since the app started \(Self.kb(uploader.sentBytes))").font(.callout.weight(.semibold)) }
+            }
+            if let e = uploader.lastError, Managed.metricsConfigured {
+                Label(e, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    static func headline(store: FleetStore, uploader: FleetUploader) -> String {
+        guard let bucket = Managed.metricsBucket else { return "Off. Nothing leaves this Mac." }
+        if !Managed.metricsSetup.missing.isEmpty { return "Set up by your organisation, but the profile is missing \(Managed.metricsSetup.missing.joined(separator: ", ")). Nothing is sent." }
+        if FleetUploader.serial == nil { return "This Mac's serial number could not be read. Nothing is sent." }
+        if Managed.metricsPaused { return "Paused by your organisation. Nothing is sent." }
+        let waiting = uploader.pending > 0 ? " \(uploader.pending) waiting to go." : ""
+        let sent = uploader.lastSent.map { "Last sent \(time($0))." } ?? "Nothing sent yet."
+        return "On, set by your organisation, to \(bucket). \(sent)\(waiting)\(uploader.metered ? " Hotspot or Low Data Mode: every 10 minutes." : "")"
     }
 
     private func summary(_ r: FleetReport) -> some View {
@@ -65,7 +76,8 @@ struct FleetView: View {
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
                 row("Mac", "\(r.device.model), \(r.device.chip), \(Int(r.device.memoryGB)) GB memory, \(Int(r.device.diskGB)) GB disk, macOS \(r.device.macOS)")
                 row("Which Mac", r.device.id ?? "From the Mac's certificate once set up; nothing in the preview")
-                row("Awake", "\(Self.n(r.awakeMinutes)) of 10 minutes")
+                row("In use", "\(Self.n(r.awakeMinutes)) of \(Int(Fleet.window / 60)) minutes")
+                if let a = r.away { row("Before this", "Not in use since \(Self.time(a.since)) (\(Self.awayName(a.reason)))") }
                 if let c = r.cpu { row("CPU", Self.stat(c, "%")) }
                 if let m = r.memory {
                     row("Memory used", Self.stat(m.usedPercent, "%"))
@@ -214,6 +226,10 @@ struct FleetView: View {
     }
 
     static func time(_ d: Date) -> String { d.formatted(date: .omitted, time: .shortened) }
+    static func awayName(_ reason: String) -> String {
+        ["locked": "locked", "asleep": "asleep", "displayOff": "display off", "otherUser": "another user's turn",
+         "notRunning": "logged out, shut down or the app was not running"][reason] ?? reason
+    }
     static func n(_ v: Double) -> String { v >= 100 || v == v.rounded() ? String(Int(v.rounded())) : String(format: "%.1f", v) }
     static func kb(_ b: Int) -> String { String(format: "%.1f KB", Double(b) / 1024) }
     static func stat(_ s: FleetStat, _ unit: String) -> String { "average \(n(s.avg))\(unit), 95% of the time under \(n(s.p95))\(unit), peak \(n(s.max))\(unit)" }
@@ -230,7 +246,7 @@ enum FleetWindow {
 
     static func show(_ model: Model) {
         if window == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: FleetView(model: model, store: model.fleet)))
+            let w = NSWindow(contentViewController: NSHostingController(rootView: FleetView(model: model, store: model.fleet, uploader: model.fleet.uploader)))
             w.title = "Fleet metrics: what would be sent"
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             w.isReleasedWhenClosed = false
@@ -252,11 +268,10 @@ struct FleetSettingsCard: View {
 
     var body: some View {
         Card(title: "Fleet metrics", symbol: "chart.bar.doc.horizontal.fill", tint: Tab.network.color) {
-            Text(Managed.metricsConfigured
-                 ? "Set up by your organisation. Uploads come in a later version: nothing is sent yet."
-                 : "Off. Nothing leaves this Mac. Your organisation can turn it on with a configuration profile.")
+            Text(FleetView.headline(store: model.fleet, uploader: model.fleet.uploader)
+                 + (Managed.metricsConfigured ? "" : " Your organisation can turn it on with a configuration profile."))
                 .font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-            Button("See what would be sent") { FleetWindow.show(model) }
+            Button(Managed.metricsConfigured ? "See what is sent" : "See what would be sent") { FleetWindow.show(model) }
         }
     }
 }

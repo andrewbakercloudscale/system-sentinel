@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""Made-up fleet metrics for 50 Macs, to see what the console looks like. Not real people.
+
+    python3 metrics/fake-fleet.py                      # writes dist/fake-fleet/ (last 3 days)
+    python3 metrics/fake-fleet.py --macs 50 --days 7
+    python3 metrics/fake-fleet.py --upload --bucket B --aws-profile P --region R
+    python3 metrics/fake-fleet.py --delete --bucket B --aws-profile P --region R
+
+Every made-up Mac's ID starts with ZZTEST, so test data is never mixed up with a real Mac and
+--delete removes exactly those files (raw/*/*/ZZTEST*.json.gz) and nothing else. The bucket's
+raw/ files also expire on their own after 7 days.
+
+Same format as the app (schema 2, one report every 2 minutes, one JSON object a line, Sources/SentinelCore/FleetMetrics.swift). Built in so the
+console has something to find:
+  - Stellenbosch office network slow, day before yesterday 10:00-11:30 (SAST)
+  - Google Chrome 131.0.6778.86 crashes on several Macs
+  - 8 GB Macs with heavy use swapping; 64 GB Macs mostly idle (over-specced)
+  - a few disks nearly full, a few worn batteries, Docker and Xcode filling developer Macs
+  - people on phone hotspots and Zscaler
+"""
+import argparse, csv, gzip, json, math, os, random, shutil, subprocess, sys
+from datetime import datetime, timedelta, timezone
+
+PREFIX = "ZZTEST"
+SAST = timezone(timedelta(hours=2))
+
+PERSONAS = {
+    #             mem  cpu  gpu  share
+    "office":    (8,   12,  5,   0.40),
+    "developer": (32,  35,  8,   0.25),
+    "designer":  (36,  25,  45,  0.10),
+    "analyst":   (16,  22,  6,   0.15),
+    "exec":      (64,  6,   3,   0.10),
+}
+MODELS = {8: ("Mac14,2", "Apple M2"), 16: ("Mac15,3", "Apple M3"), 32: ("Mac15,8", "Apple M3 Pro"),
+          36: ("Mac15,7", "Apple M3 Pro"), 64: ("Mac15,9", "Apple M3 Max")}
+OFFICES = ["Cape Town HQ", "Stellenbosch", "Johannesburg"]
+DEPTS = ["Finance", "Engineering", "Design", "Sales", "Operations", "Risk", "HR"]
+APPS = {
+    "office":    ["Microsoft Teams", "Microsoft Outlook", "Google Chrome", "Microsoft Excel", "Slack", "Zscaler"],
+    "developer": ["Docker Desktop", "Xcode", "IntelliJ IDEA", "Google Chrome", "Slack", "Microsoft Teams", "node", "Zscaler"],
+    "designer":  ["Figma", "Adobe Photoshop", "Adobe Illustrator", "Google Chrome", "Microsoft Teams", "Zscaler"],
+    "analyst":   ["Microsoft Excel", "Tableau", "Google Chrome", "Microsoft Teams", "Python", "Zscaler"],
+    "exec":      ["Microsoft Outlook", "Safari", "Microsoft Teams", "Microsoft PowerPoint", "Zscaler"],
+}
+VERSIONS = {"Google Chrome": "131.0.6778.86", "Microsoft Teams": "24295.606.3238", "Microsoft Outlook": "16.92",
+            "Microsoft Excel": "16.92", "Slack": "4.41.105", "Docker Desktop": "4.36.0", "Xcode": "16.2",
+            "Figma": "124.6.5", "Zscaler": "4.4.0.45", "IntelliJ IDEA": "2024.3", "Tableau": "2024.3"}
+
+
+def r(x, n=1):
+    return round(x, n)
+
+
+def stat(xs):
+    s = sorted(xs)
+    return {"avg": r(sum(s) / len(s)), "p95": r(s[max(0, math.ceil(len(s) * .95) - 1)]), "max": r(s[-1])}
+
+
+def make_macs(n, rnd):
+    macs = []
+    names = list(PERSONAS)
+    weights = [PERSONAS[p][3] for p in names]
+    for i in range(1, n + 1):
+        p = rnd.choices(names, weights)[0]
+        mem = PERSONAS[p][0]
+        if p in ("office", "analyst") and rnd.random() < .35:
+            mem = 8                                     # under-specced
+        if p == "developer" and rnd.random() < .2:
+            mem = 16
+        model, chip = MODELS[mem]
+        disk = rnd.choice([256, 512, 512, 1024]) if mem >= 16 else rnd.choice([256, 256, 512])
+        macs.append({
+            "id": f"{PREFIX}{i:04d}", "person": f"Test User {i:02d}", "dept": rnd.choice(DEPTS), "persona": p,
+            "office": rnd.choice(OFFICES), "home_days": rnd.sample(range(5), rnd.choice([1, 2, 2, 3])),
+            "mem": mem, "model": model, "chip": chip, "disk": disk,
+            "used": disk * rnd.uniform(.35, .7) if rnd.random() > .08 else disk * rnd.uniform(.93, .97),
+            "growth": rnd.uniform(.05, .6) if p != "developer" else rnd.uniform(.5, 3),
+            "health": rnd.choice([100, 98, 95, 91, 88]) if rnd.random() > .1 else rnd.choice([72, 76, 79]),
+            "cycles": rnd.randint(40, 600), "macos": rnd.choice(["15.2", "15.2", "15.1.1", "14.7.2"]),
+            "zscaler": rnd.random() < .8, "hotspot": rnd.random() < .15, "chrome_crashy": rnd.random() < .18,
+            "start": rnd.uniform(7, 9), "end": rnd.uniform(16.5, 18.5), "evening": rnd.random() < .25,
+        })
+    return macs
+
+
+def awake(m, t):
+    """Is this Mac in use at this SAST time?"""
+    if t.weekday() >= 5:
+        return m["evening"] and 10 <= t.hour < 12
+    h = t.hour + t.minute / 60
+    if 12.75 <= h < 13.25:
+        return False                                    # locked over lunch
+    return m["start"] <= h < m["end"] or (m["evening"] and 20 <= h < 22)
+
+
+def window(m, t0, rnd, state, outage):
+    local = t0.astimezone(SAST)
+    p = PERSONAS[m["persona"]]
+    busy = 1 + .6 * math.sin((local.hour - 8) / 10 * math.pi)  # busier late morning
+    at_home = local.weekday() in m["home_days"] or local.hour >= 19 or local.weekday() >= 5
+    site = None if at_home else m["office"]
+    slow = outage and site == "Stellenbosch"
+
+    cpu = [max(1, min(100, rnd.gauss(p[1] * busy, p[1] * .4))) for _ in range(40)]
+    if m["persona"] == "developer" and rnd.random() < .1:
+        cpu = [min(100, c + 50) for c in cpu]          # a build
+    gpu = [max(0, min(100, rnd.gauss(p[2], p[2] * .5))) for _ in range(40)]
+    demand = {"office": 9, "developer": 22, "designer": 20, "analyst": 13, "exec": 9}[m["persona"]] * rnd.uniform(.8, 1.2)
+    used_pct = min(98, demand / m["mem"] * 100)
+    short = demand > m["mem"]
+    swap_used = max(0, (demand - m["mem"]) * 1024 * rnd.uniform(.8, 1.4)) if short else rnd.uniform(0, 200)
+    memory = {"usedPercent": stat([min(99, rnd.gauss(used_pct, 4)) for _ in range(40)]),
+              "warningMinutes": r(rnd.uniform(.3, 2)) if short else 0.0,
+              "criticalMinutes": r(rnd.uniform(0, .5)) if short and rnd.random() < .3 else 0.0,
+              "swapUsedMB": stat([swap_used * rnd.uniform(.9, 1.1) for _ in range(8)]),
+              "swapInMB": r(rnd.uniform(10, 180)) if short else r(rnd.uniform(0, 1)),
+              "swapOutMB": r(rnd.uniform(10, 140)) if short else r(rnd.uniform(0, 1)),
+              "compressedMB": r(m["mem"] * 1024 * rnd.uniform(.05, .25 if short else .1))}
+
+    bat = state.setdefault("battery", rnd.randint(60, 100))
+    on_battery = at_home and rnd.random() < .5 or rnd.random() < .15
+    start = bat
+    bat = max(5, bat - rnd.uniform(.2, .6)) if on_battery else min(100, bat + rnd.uniform(.4, 1.2))
+    state["battery"] = bat
+    hot = m["persona"] in ("developer", "designer") and rnd.random() < .08
+    power = {"onBatteryMinutes": 2.0 if on_battery else 0.0, "batteryStart": int(start), "batteryEnd": int(bat),
+             "watts": stat([max(2, rnd.gauss(4 + sum(cpu) / len(cpu) * .4, 2)) for _ in range(12)]),
+             "batteryHealth": m["health"], "cycles": m["cycles"], "lowPowerMode": on_battery and bat < 20,
+             "hotMinutes": r(rnd.uniform(.3, 2)) if hot else 0.0, "chipMaxC": r(rnd.uniform(55, 75) + (25 if hot else 0))}
+
+    net = []
+    link = "hotspot" if at_home and m["hotspot"] and rnd.random() < .5 else ("wifi" if at_home or rnd.random() < .85 else "ethernet")
+    for minute in range(2):
+        n = {"m": minute, "link": link, "vpn": "Zscaler" if m["zscaler"] else None, "site": site}
+        if link == "wifi":
+            rssi = int(rnd.gauss(-58 if site else -64, 6))
+            n.update(rssi=rssi, noise=-92, band=rnd.choice([5.0, 5.0, 6.0, 2.4]), linkMbps=float(rnd.choice([433, 866, 1200, 144])))
+        router = rnd.gauss(4 if link != "hotspot" else 25, 2)
+        inet = rnd.gauss(18 if site else 28, 5) + (60 if link == "hotspot" else 0)
+        loss = 0.0 if rnd.random() > .05 else rnd.uniform(1, 5)
+        if slow:
+            router, inet, loss = router + rnd.uniform(40, 120), inet + rnd.uniform(150, 400), rnd.uniform(5, 20)
+        n.update(downMbps=r(max(0, rnd.expovariate(1 / (3 if not slow else .5)))), upMbps=r(max(0, rnd.expovariate(1 / .8))),
+                 routerMs=r(max(1, router)), routerLoss=r(loss), internetMs=r(max(5, inet)), internetLoss=r(loss),
+                 dnsMs=r(max(2, rnd.gauss(25, 8) + (300 if slow else 0))), dnsFailed=slow and rnd.random() < .2,
+                 resentPercent=r(rnd.uniform(0, .5) + (rnd.uniform(3, 9) if slow else 0), 2))
+        net.append({k: v for k, v in n.items() if v is not None})
+
+    m["used"] = min(m["disk"] * .995, m["used"] + m["growth"] / 330)  # ~330 windows a working day
+    free = m["disk"] - m["used"]
+    days = free / m["growth"] if m["growth"] > 0 else None
+    storage = {"totalGB": float(m["disk"]), "freeGB": r(free), "growthGBPerDay": r(m["growth"], 2),
+               "daysUntilFull": r(days, 0) if days is not None else None}
+    if "scanAt" not in state or (t0 - state["scanAt"]).total_seconds() >= 6 * 3600:
+        dev = m["persona"] == "developer"
+        state["scanAt"] = t0
+        storage["scan"] = {"at": t0.strftime("%Y-%m-%dT%H:%M:%SZ"), "fullDiskAccess": rnd.random() < .7,
+                         "folders": {k: r(v) for k, v in {
+                             "downloads": rnd.uniform(1, 40), "desktop": rnd.uniform(.1, 8), "documents": rnd.uniform(2, 60),
+                             "trash": rnd.uniform(0, 12), "caches": rnd.uniform(2, 25), "mail": rnd.uniform(0, 15),
+                             "movies": rnd.uniform(0, 30), "pictures": rnd.uniform(0, 40),
+                             **({"docker": rnd.uniform(20, 90), "derivedData": rnd.uniform(5, 60), "simulators": rnd.uniform(5, 40),
+                                 "homebrew": rnd.uniform(1, 8), "npm": rnd.uniform(1, 12)} if dev else {})}.items()},
+                         "recoverable": {k: {"count": rnd.randint(0, 40), "gb": r(rnd.uniform(0, g))} for k, g in {
+                             "downloads": 20, "installers": 6, "movies": 15, "unusedApps": 10,
+                             "nodeModules": 25 if dev else 0, "photoFolders": 8}.items()},
+                         "localSnapshots": rnd.randint(0, 3)}
+    # The folder scan goes once, in the first report after it ran.
+    storage = {k: v for k, v in storage.items() if v is not None}
+
+    apps = []
+    for name in APPS[m["persona"]][:8]:
+        heavy = name in ("Docker Desktop", "Xcode", "Figma", "Adobe Photoshop", "Tableau", "Microsoft Teams")
+        cpu_avg = max(.5, rnd.gauss(25 if heavy else 6, 6))
+        a = {"name": name, "version": VERSIONS.get(name), "cpuAvg": r(cpu_avg), "cpuMax": r(cpu_avg * rnd.uniform(1.5, 4)),
+             "memoryMaxMB": r(rnd.uniform(1500, 6000) if heavy else rnd.uniform(150, 1500), 0),
+             "pageInMB": r(rnd.uniform(20, 400) if short else rnd.uniform(0, 15)), "processes": rnd.randint(1, 30 if name == "Google Chrome" else 6)}
+        if name in ("Figma", "Adobe Photoshop", "Google Chrome"):
+            a["gpuAvg"] = r(rnd.uniform(2, 30))
+        apps.append({k: v for k, v in a.items() if v is not None})
+    apps.sort(key=lambda a: -a["cpuAvg"])
+
+    crashes = []
+    if m["chrome_crashy"] and rnd.random() < .06:
+        crashes.append({"name": "Google Chrome", "version": VERSIONS["Google Chrome"], "count": rnd.randint(1, 2)})
+    if rnd.random() < .004:
+        crashes.append({"name": rnd.choice(APPS[m["persona"]]), "count": 1})
+    if short and rnd.random() < .02:
+        crashes.append({"name": "Out of memory (JetsamEvent)", "count": 1})
+
+    return {"schema": 2, "device": {"id": m["id"], "model": m["model"], "chip": m["chip"], "memoryGB": float(m["mem"]),
+                                    "diskGB": float(m["disk"]), "macOS": m["macos"], "app": "1.0.14",
+                                    "uptimeHours": r(state.setdefault("uptime", rnd.uniform(1, 200)))},
+            "from": t0.strftime("%Y-%m-%dT%H:%M:%SZ"), "to": (t0 + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "awakeMinutes": 2.0, "cpu": stat(cpu), "memory": memory, "gpu": stat(gpu), "power": power,
+            "network": net, "storage": storage, "apps": apps, "crashes": crashes}
+
+
+def aws(args, a):
+    base = ["aws", "--region", args.region] + (["--profile", args.aws_profile] if args.aws_profile else [])
+    subprocess.run(base + a, check=True)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--macs", type=int, default=50)
+    ap.add_argument("--days", type=int, default=3)
+    ap.add_argument("--out", default="dist/fake-fleet")
+    ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--upload", action="store_true")
+    ap.add_argument("--delete", action="store_true")
+    ap.add_argument("--bucket"); ap.add_argument("--aws-profile"); ap.add_argument("--region")
+    args = ap.parse_args()
+    os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+    if args.delete or args.upload:
+        if not (args.bucket and args.region):
+            sys.exit("--bucket and --region are required")
+    if args.delete:
+        aws(args, ["s3", "rm", f"s3://{args.bucket}/raw/", "--recursive", "--exclude", "*", "--include", f"*/{PREFIX}*.json.gz"])
+        if os.path.isdir(args.out):
+            shutil.rmtree(args.out)
+        print(f"== deleted every {PREFIX}* file from s3://{args.bucket}/raw/ and {args.out}")
+        return
+
+    rnd = random.Random(args.seed)
+    macs = make_macs(args.macs, rnd)
+    if os.path.isdir(args.out):
+        shutil.rmtree(args.out)
+    os.makedirs(args.out)
+    end = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    end -= timedelta(minutes=end.minute % 2)
+    t = end - timedelta(days=args.days)
+    outage_day = (end.astimezone(SAST) - timedelta(days=2)).date()
+    states = {m["id"]: {} for m in macs}
+    files = size = 0
+    while t < end:
+        local = t.astimezone(SAST)
+        outage = local.date() == outage_day and (10 <= local.hour + local.minute / 60 < 11.5)
+        for m in macs:
+            if not awake(m, local):
+                continue
+            st = states[m["id"]]
+            rep = window(m, t, rnd, st, outage)
+            # Back after a gap: say since when and why (lunch lock, overnight, weekend).
+            if "lastEnd" in st and st["lastEnd"] < t:
+                gap = (t - st["lastEnd"]).total_seconds()
+                rep["away"] = {"since": st["lastEnd"].strftime("%Y-%m-%dT%H:%M:%SZ"),
+                               "reason": "locked" if gap < 3 * 3600 else rnd.choice(["asleep", "notRunning"])}
+            st["lastEnd"] = t + timedelta(minutes=2)
+            key = f"raw/{t:%Y-%m-%d}/{t:%H%M}/{m['id']}.json.gz"
+            path = os.path.join(args.out, key)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            data = gzip.compress((json.dumps(rep, sort_keys=True, separators=(",", ":")) + "\n").encode(), mtime=0)
+            with open(path, "wb") as f:
+                f.write(data)
+            files += 1; size += len(data)
+        t += timedelta(minutes=2)
+
+    with open(os.path.join(args.out, "devices.csv"), "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["serial", "person", "department", "office", "persona"])
+        for m in macs:
+            w.writerow([m["id"], m["person"], m["dept"], m["office"], m["persona"]])
+    print(f"== {files} reports from {len(macs)} made-up Macs over {args.days} days, {size / 1e6:.1f} MB gzipped, in {args.out}")
+    print(f"   Stellenbosch slowdown: {outage_day} 10:00-11:30 SAST")
+    if args.upload:
+        aws(args, ["s3", "sync", os.path.join(args.out, "raw"), f"s3://{args.bucket}/raw/", "--only-show-errors",
+                   "--exclude", "*", "--include", f"*/{PREFIX}*.json.gz"])
+        print(f"== uploaded to s3://{args.bucket}/raw/ (delete with --delete)")
+
+
+if __name__ == "__main__":
+    main()

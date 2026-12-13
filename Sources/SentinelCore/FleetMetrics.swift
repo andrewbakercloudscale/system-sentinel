@@ -1,16 +1,21 @@
 import Foundation
 
-// Fleet metrics: what one Mac reports every 10 minutes for the estate dashboards.
-// metrics/COLLECTOR.md lists every field and what is never sent. Nothing here uploads:
-// FleetCollector only builds the report.
+// Fleet metrics: what one Mac reports every 2 minutes for the estate dashboards.
+// metrics/COLLECTOR.md lists every field and what is never sent. FleetCollector builds the
+// report, FleetQueue keeps it until it is sent, FleetSend decides when.
 
 public enum Fleet {
-    /// One report per 10 minute window, aligned to the clock in UTC (10:00, 10:10, ...).
-    public static let window: TimeInterval = 600
+    /// One report per 2 minute window, aligned to the clock in UTC (10:00, 10:02, ...).
+    public static let window: TimeInterval = 120
     /// Bumped when a field changes meaning, so the merge job can read old and new files.
-    public static let schema = 1
-    /// Apps listed per report: the top ones by CPU, by memory, by graphics and by swap reads.
-    public static let appsPerList = 15
+    /// 2: 2 minute windows, `away`, several reports per file (one JSON object a line).
+    public static let schema = 2
+    /// Apps listed per report: the top ones by CPU and by memory; graphics and swap reads get
+    /// `appsPerSmallList`. Few, because a report goes every 2 minutes.
+    public static let appsPerList = 8
+    public static let appsPerSmallList = 3
+    /// An app is listed by memory only from this size (MB): small ones say nothing.
+    public static let appMemoryFloorMB: Double = 200
     /// One reading stands for at most this long, so a Mac asleep for an hour does not count
     /// that hour as busy or on battery.
     public static let maxStep: TimeInterval = 60
@@ -91,6 +96,8 @@ public struct FleetReport: Codable, Equatable, Sendable {
     public var storage: Storage?
     public var apps: [App] = []
     public var crashes: [Crash] = []
+    /// Set on the first report after a time with nothing sent: when that began and why.
+    public var away: Away?
 
     /// Dates as text (2026-12-13T10:00:00Z) and keys in a fixed order, so two copies of one report match.
     public static var encoder: JSONEncoder {
@@ -225,6 +232,15 @@ public struct FleetReport: Codable, Equatable, Sendable {
         public var processes: Int
     }
 
+    /// Nothing is sent while a Mac is locked, asleep, logged out or switched to another user,
+    /// or while the app is not running. The next report says so, once.
+    public struct Away: Codable, Equatable, Sendable {
+        public var since: Date
+        /// locked, asleep, otherUser, or notRunning (logged out, shut down, or the app quit).
+        public var reason: String
+        public init(since: Date, reason: String) { self.since = since; self.reason = reason }
+    }
+
     public struct Crash: Codable, Equatable, Sendable {
         public var name: String
         public var version: String?
@@ -235,7 +251,7 @@ public struct FleetReport: Codable, Equatable, Sendable {
 
 // MARK: Collecting
 
-/// Builds one report per 10 minute window from the readings the app already takes. Not thread
+/// Builds one report per 2 minute window from the readings the app already takes. Not thread
 /// safe: feed it from one thread (the app's main thread).
 public final class FleetCollector {
     public struct Process: Sendable {
@@ -335,6 +351,15 @@ public final class FleetCollector {
     public func draft(device: FleetReport.Device, storage: FleetReport.Storage?, crashes: [FleetReport.Crash]) -> FleetReport? {
         guard let s = start, awake > 0 else { return nil }
         return report(from: s, device: device, storage: storage, crashes: crashes)
+    }
+
+    /// The Mac stopped being in use (locked, asleep, logged out): the part window is dropped,
+    /// and the gap counts for nothing when it comes back.
+    public func discard() {
+        start = nil
+        lastAt = nil
+        lastPageins = [:]
+        swapLast = nil
     }
 
     public func observe(_ t: Tick) {
@@ -485,10 +510,11 @@ public final class FleetCollector {
         let n = Fleet.appsPerList
         var keep: [String] = []
         func add(_ list: [FleetReport.App]) { for a in list where !keep.contains(a.name) { keep.append(a.name) } }
-        add(Array(merged.filter { $0.cpuAvg >= 0.1 }.sorted { $0.cpuAvg > $1.cpuAvg }.prefix(n)))
-        add(Array(merged.sorted { $0.memoryMaxMB > $1.memoryMaxMB }.prefix(n)))
-        add(Array(merged.filter { ($0.gpuAvg ?? 0) >= 0.1 }.sorted { ($0.gpuAvg ?? 0) > ($1.gpuAvg ?? 0) }.prefix(5)))
-        add(Array(merged.filter { $0.pageInMB >= 1 }.sorted { $0.pageInMB > $1.pageInMB }.prefix(5)))
+        let small = Fleet.appsPerSmallList
+        add(Array(merged.filter { $0.cpuAvg >= 1 }.sorted { $0.cpuAvg > $1.cpuAvg }.prefix(n)))
+        add(Array(merged.filter { $0.memoryMaxMB >= Fleet.appMemoryFloorMB }.sorted { $0.memoryMaxMB > $1.memoryMaxMB }.prefix(n)))
+        add(Array(merged.filter { ($0.gpuAvg ?? 0) >= 1 }.sorted { ($0.gpuAvg ?? 0) > ($1.gpuAvg ?? 0) }.prefix(small)))
+        add(Array(merged.filter { $0.pageInMB >= 1 }.sorted { $0.pageInMB > $1.pageInMB }.prefix(small)))
         // Two app bundles with the same name (two copies of an app) stay as the first, busiest one.
         let byName = Dictionary(merged.map { ($0.name, $0) }, uniquingKeysWith: { a, b in a.cpuAvg >= b.cpuAvg ? a : b })
         return keep.compactMap { byName[$0] }

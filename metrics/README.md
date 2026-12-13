@@ -15,7 +15,8 @@ the metrics bucket. It cannot read, list, delete, or write as another Mac.
 | `metrics/template.yaml` | CloudFormation: bucket, trust anchor, role, profile |
 | `metrics/make-test-ca.sh` | Throwaway certificate authority, in its own keychain |
 | `metrics/mock-aws.py` | The local stand-in |
-| `metrics/COLLECTOR.md` | What each 10 minute report holds, and what is never sent |
+| `metrics/COLLECTOR.md` | What each 2 minute report holds, network use, and what is never sent |
+| `metrics/fake-fleet.py` | Made-up reports from 50 Macs (IDs ZZTEST*) to see the console; `--delete` removes them |
 | `metrics/make-setup.sh` | Setup files: the settings profile, per-Mac certificate profiles for the pilot, or MDM steps (Jamf, Intune, Kandji/Iru, Mosyle, Workspace ONE) |
 
 ## Run it locally

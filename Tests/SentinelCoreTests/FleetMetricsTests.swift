@@ -6,9 +6,10 @@ final class FleetMetricsTests: XCTestCase {
     // 2026-12-13 10:00:00 UTC
     let t0 = Date(timeIntervalSince1970: 1_797_156_000)
 
-    func testWindowsAlignToTenMinutes() {
-        XCTAssertEqual(Fleet.windowStart(t0.addingTimeInterval(599)), t0)
-        XCTAssertEqual(Fleet.windowStart(t0.addingTimeInterval(600)), t0.addingTimeInterval(600))
+    func testWindowsAlignToTwoMinutes() {
+        XCTAssertEqual(Fleet.window, 120)
+        XCTAssertEqual(Fleet.windowStart(t0.addingTimeInterval(119)), t0)
+        XCTAssertEqual(Fleet.windowStart(t0.addingTimeInterval(120)), t0.addingTimeInterval(120))
     }
 
     func testStats() {
@@ -47,7 +48,7 @@ final class FleetMetricsTests: XCTestCase {
             return m
         }
         for i in 0..<60 {
-            let at = t0.addingTimeInterval(Double(i) * 10)
+            let at = t0.addingTimeInterval(Double(i) * 2)
             c.observe(FleetCollector.Tick(
                 at: at, cpu: i < 30 ? 20 : 40, memory: mem(i < 30 ? 8 << 30 : 12 << 30, UInt64(i) << 20, i >= 54 ? .warning : .normal),
                 gpu: 5, battery: BatteryStatus(onBattery: true, percent: 80 - i / 10, watts: 10, cycleCount: 200, maxCapacity: 4000, designCapacity: 5000),
@@ -60,27 +61,27 @@ final class FleetMetricsTests: XCTestCase {
             c.observe(link: .init(at: at, link: "wifi", vpn: "Zscaler", wifi: WiFiInfo(ssid: "Home-1234", rssi: -60, noise: -90, txRate: 400, band: 5),
                                   down: 1_000_000, up: 125_000))
         }
-        c.observe(test: LinkHealth(routerMs: 3, routerLoss: 0, internetMs: 40, internetLoss: 0, dnsMs: 12, at: t0.addingTimeInterval(125)))
+        c.observe(test: LinkHealth(routerMs: 3, routerLoss: 0, internetMs: 40, internetLoss: 0, dnsMs: 12, at: t0.addingTimeInterval(65)))
 
-        XCTAssertNil(c.seal(now: t0.addingTimeInterval(599), device: device, storage: nil, crashes: []))
-        let r = c.seal(now: t0.addingTimeInterval(600), device: device, storage: nil, crashes: [.init(name: "Teams", version: "24.1", count: 2)])!
+        XCTAssertNil(c.seal(now: t0.addingTimeInterval(119), device: device, storage: nil, crashes: []))
+        let r = c.seal(now: t0.addingTimeInterval(120), device: device, storage: nil, crashes: [.init(name: "Teams", version: "24.1", count: 2)])!
         XCTAssertEqual(r.from, t0)
-        XCTAssertEqual(r.awakeMinutes, 9.83)
+        XCTAssertEqual(r.awakeMinutes, 1.97)
         XCTAssertEqual(r.cpu?.avg, 30)
         XCTAssertEqual(r.cpu?.max, 40)
         XCTAssertEqual(r.memory?.usedPercent.max, 75)
         XCTAssertEqual(r.memory?.swapInMB, 59)
-        XCTAssertEqual(r.memory?.warningMinutes, 1)
-        XCTAssertEqual(r.power?.onBatteryMinutes, 9.83)
+        XCTAssertEqual(r.memory?.warningMinutes, 0.2)
+        XCTAssertEqual(r.power?.onBatteryMinutes, 1.97)
         XCTAssertEqual(r.power?.batteryStart, 80)
         XCTAssertEqual(r.power?.batteryEnd, 75)
         XCTAssertEqual(r.power?.batteryHealth, 80)
         XCTAssertEqual(r.power?.chipMaxC, 66)
 
-        // Per minute: ten minutes, the test in minute 2, 8 Mbit/s down, and never the Wi-Fi name.
-        XCTAssertEqual(r.network.map(\.m), Array(0..<10))
-        XCTAssertEqual(r.network[2].internetMs, 40)
-        XCTAssertNil(r.network[3].internetMs)
+        // Per minute: two minutes, the test in minute 1, 8 Mbit/s down, and never the Wi-Fi name.
+        XCTAssertEqual(r.network.map(\.m), [0, 1])
+        XCTAssertEqual(r.network[1].internetMs, 40)
+        XCTAssertNil(r.network[0].internetMs)
         XCTAssertEqual(r.network[0].downMbps, 8)
         XCTAssertEqual(r.network[0].vpn, "Zscaler")
         let json = String(decoding: try! JSONEncoder().encode(r), as: UTF8.self)
@@ -103,7 +104,7 @@ final class FleetMetricsTests: XCTestCase {
     func testSleepDoesNotCountAsAwake() {
         let c = FleetCollector()
         c.observe(.init(at: t0, cpu: 10))
-        c.observe(.init(at: t0.addingTimeInterval(500), cpu: 10))
+        c.observe(.init(at: t0.addingTimeInterval(100), cpu: 10))
         XCTAssertEqual(c.draft(device: device, storage: nil, crashes: [])?.awakeMinutes, 1)
     }
 
@@ -116,7 +117,7 @@ final class FleetMetricsTests: XCTestCase {
     func testCompressedReportIsSmall() throws {
         let c = FleetCollector()
         for i in 0..<120 {
-            let at = t0.addingTimeInterval(Double(i) * 5)
+            let at = t0.addingTimeInterval(Double(i))
             c.observe(.init(at: at, cpu: Double(i % 50), gpu: 3, processes: (0..<300).map {
                 .init(pid: Int32($0), key: "/Applications/App\($0).app", name: "App \($0)", path: "/Applications/App\($0).app/x",
                       version: "1.\($0)", cpu: Double(($0 * 7 + i) % 40), memory: UInt64($0) << 22, pageins: UInt64(i * $0))
@@ -124,9 +125,68 @@ final class FleetMetricsTests: XCTestCase {
             c.observe(link: .init(at: at, link: "wifi", wifi: WiFiInfo(rssi: -55, noise: -92, txRate: 600, band: 5), down: 3e5, up: 4e4))
         }
         let r = c.draft(device: device, storage: nil, crashes: [])!
-        XCTAssertLessThanOrEqual(r.apps.count, 2 * Fleet.appsPerList + 10)
+        XCTAssertLessThanOrEqual(r.apps.count, 2 * Fleet.appsPerList + 2 * Fleet.appsPerSmallList)
         let data = try FleetReport.encoder.encode(r)
         let gz = try AWSDeviceAuth.gzip(data)
-        XCTAssertLessThan(gz.count, 15_000)
+        // Every 2 minutes, so it must stay small even on a Mac running 300 apps.
+        XCTAssertLessThan(gz.count, 3_000)
+    }
+
+    func testDiscardDropsThePartWindowAndTheGap() {
+        let c = FleetCollector()
+        c.observe(.init(at: t0, cpu: 90))
+        c.observe(.init(at: t0.addingTimeInterval(30), cpu: 90))
+        c.discard()
+        XCTAssertNil(c.draft(device: device, storage: nil, crashes: []))
+        // Back 10 minutes later: the time locked is not counted as in use.
+        c.observe(.init(at: t0.addingTimeInterval(600), cpu: 10))
+        c.observe(.init(at: t0.addingTimeInterval(610), cpu: 10))
+        let r = c.draft(device: device, storage: nil, crashes: [])!
+        XCTAssertEqual(r.from, t0.addingTimeInterval(600))
+        XCTAssertEqual(r.awakeMinutes, 0.17)
+        XCTAssertEqual(r.cpu?.max, 10)
+    }
+
+    func testQueueKeepsOrderAndLimit() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fleet-queue-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let q = FleetQueue(dir: dir, limit: 3)
+        for i in [3, 1, 2, 4] {
+            try q.add(FleetReport(device: device, from: t0.addingTimeInterval(Double(i) * 120), to: t0.addingTimeInterval(Double(i + 1) * 120), awakeMinutes: 2))
+        }
+        XCTAssertEqual(q.count, 3)  // the oldest went
+        let b = q.next(max: 2)
+        XCTAssertEqual(b.reports.map(\.from), [t0.addingTimeInterval(240), t0.addingTimeInterval(360)])
+        q.remove(b.files)
+        XCTAssertEqual(q.next(max: 5).reports.map(\.from), [t0.addingTimeInterval(480)])
+    }
+
+    func testWhenToSend() {
+        let now = t0
+        XCTAssertFalse(FleetSend.due(now: now, pending: 0, lastSent: nil, metered: false, failures: 0, lastTry: nil))
+        XCTAssertTrue(FleetSend.due(now: now, pending: 1, lastSent: now.addingTimeInterval(-120), metered: false, failures: 0, lastTry: nil))
+        // Hotspot: wait for 10 minutes' worth, unless a lot is waiting.
+        XCTAssertFalse(FleetSend.due(now: now, pending: 2, lastSent: now.addingTimeInterval(-240), metered: true, failures: 0, lastTry: nil))
+        XCTAssertTrue(FleetSend.due(now: now, pending: 5, lastSent: now.addingTimeInterval(-600), metered: true, failures: 0, lastTry: nil))
+        XCTAssertTrue(FleetSend.due(now: now, pending: 30, lastSent: now.addingTimeInterval(-60), metered: true, failures: 0, lastTry: nil))
+        // Failing: 2, 4, 8 ... minutes apart, at most 30.
+        XCTAssertFalse(FleetSend.due(now: now, pending: 1, lastSent: nil, metered: false, failures: 2, lastTry: now.addingTimeInterval(-200)))
+        XCTAssertTrue(FleetSend.due(now: now, pending: 1, lastSent: nil, metered: false, failures: 2, lastTry: now.addingTimeInterval(-240)))
+        XCTAssertTrue(FleetSend.due(now: now, pending: 1, lastSent: nil, metered: false, failures: 20, lastTry: now.addingTimeInterval(-1800)))
+    }
+
+    func testBatchIsOneReportALineAndAwayIsKept() throws {
+        var a = FleetReport(device: device, from: t0, to: t0.addingTimeInterval(120), awakeMinutes: 2)
+        a.away = .init(since: t0.addingTimeInterval(-3600), reason: "locked")
+        let b = FleetReport(device: device, from: t0.addingTimeInterval(120), to: t0.addingTimeInterval(240), awakeMinutes: 2)
+        let gz = try FleetSend.body([a, b])
+        XCTAssertEqual(Array(gz.prefix(2)), [0x1F, 0x8B])
+        let raw = try (gz.dropFirst(10).dropLast(8) as NSData).decompressed(using: .zlib) as Data
+        let lines = String(decoding: raw, as: UTF8.self).split(separator: "\n")
+        XCTAssertEqual(lines.count, 2)
+        let first = try FleetReport.decoder.decode(FleetReport.self, from: Data(lines[0].utf8))
+        XCTAssertEqual(first.away?.reason, "locked")
+        XCTAssertEqual(first.schema, 2)
+        XCTAssertNil(try FleetReport.decoder.decode(FleetReport.self, from: Data(lines[1].utf8)).away)
     }
 }

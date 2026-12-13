@@ -43,6 +43,18 @@ if let secs = opt["collect"].flatMap(Double.init) {
     exit(0)
 }
 
+// --check FILE: every line of a report file (unzipped, one JSON object a line) must read as a
+// FleetReport. For metrics/fake-fleet.py's output.
+if let f = opt["check"] {
+    let text = (try? String(contentsOfFile: f, encoding: .utf8)) ?? ""
+    var ok = 0
+    for line in text.split(separator: "\n") {
+        do { _ = try FleetReport.decoder.decode(FleetReport.self, from: Data(line.utf8)); ok += 1 } catch { print("FAIL  \(error)"); exit(1) }
+    }
+    print("ok    \(ok) reports read")
+    exit(ok > 0 ? 0 : 1)
+}
+
 let region = need("region"), bucket = need("bucket"), device = need("device"), issuer = need("issuer")
 // --local is the test server on this Mac; anything else goes to AWS itself.
 let local = opt["local"].flatMap(Int.init)

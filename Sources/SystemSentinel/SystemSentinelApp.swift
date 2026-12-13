@@ -918,7 +918,7 @@ enum Snapshot {
         }
         // Fleet metrics: what would be sent.
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
-            let host = NSHostingView(rootView: FleetView(model: model, store: model.fleet).background(Color(nsColor: .windowBackgroundColor)))
+            let host = NSHostingView(rootView: FleetView(model: model, store: model.fleet, uploader: model.fleet.uploader).background(Color(nsColor: .windowBackgroundColor)))
             host.appearance = NSAppearance(named: appearance)
             let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 800), styleMask: [.borderless], backing: .buffered, defer: false)
             win.appearance = NSAppearance(named: appearance)
