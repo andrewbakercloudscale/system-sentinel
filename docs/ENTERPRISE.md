@@ -63,7 +63,7 @@ Example payload:
 | ip.zscaler.com | Only when a Zscaler tunnel is present | Nothing about the Mac |
 | origin.asn.cymru.com (DNS TXT, via the Mac's DNS) | Only in the DNS map and route trace, for public addresses | Those addresses |
 
-No telemetry, analytics or crash reporting is sent anywhere.
+No telemetry, analytics or crash reporting is sent to CloudScale or anyone else. The one exception is fleet metrics: they are off unless your MDM installs the fleet metrics profile, and then they go only to the S3 bucket in your own AWS account (see [metrics/COLLECTOR.md](../metrics/COLLECTOR.md)).
 
 ## Recommended for a rollout
 

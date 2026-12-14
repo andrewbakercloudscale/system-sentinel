@@ -65,7 +65,7 @@ Choose where the app comes from (details in `docs/SELF-HOSTING.md`):
 - [ ] Wave 1: about 10% (200 Macs). Wait two working days and check the help desk queue.
 - [ ] Wave 2: about 40%.
 - [ ] Wave 3: everyone else.
-- [ ] A help desk note: what the app is, that it reads but sends nothing, and who owns it.
+- [ ] A help desk note: what the app is, that it only reads (it changes nothing unless the person asks it to), that the only data it sends is fleet metrics to your company's own AWS account if you turn them on, and who owns it.
 
 ## 5. Updates
 
