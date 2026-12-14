@@ -44,6 +44,16 @@ APPS = {
     "analyst":   ["Microsoft Excel", "Tableau", "Google Chrome", "Microsoft Teams", "Python", "Zscaler"],
     "exec":      ["Microsoft Outlook", "Safari", "Microsoft Teams", "Microsoft PowerPoint", "Zscaler"],
 }
+APP_PROFILE = {
+    "Docker Desktop": (70, 3000, 7000, 2, None, 8, 2), "Xcode": (45, 2500, 6000, 2, 3, 2, .3),
+    "IntelliJ IDEA": (30, 2000, 4500, 2, None, 1, .2), "node": (35, 300, 1500, 1, None, 3, 1),
+    "Figma": (20, 1200, 3500, 1, 25, 4, 1), "Adobe Photoshop": (25, 2000, 6000, 3, 30, 1, .2),
+    "Adobe Illustrator": (15, 1200, 3500, 2, 18, 1, .2), "Tableau": (30, 1500, 4000, 2, 4, 3, .3),
+    "Python": (40, 500, 3000, 1, None, 1, .2), "Microsoft Teams": (18, 1200, 2600, 3, 8, 25, 12),
+    "Google Chrome": (12, 1500, 4500, 4, 6, 20, 2), "Microsoft Outlook": (4, 400, 1100, 1, None, 3, 1),
+    "Microsoft Excel": (6, 300, 1500, 1, None, .5, .2), "Microsoft PowerPoint": (4, 300, 1200, 1, 2, .5, .2),
+    "Slack": (3, 300, 900, 1, None, 2, .5), "Safari": (6, 400, 1800, 1, 3, 12, 1), "Zscaler": (4, 150, 400, .2, None, .3, .3),
+}
 VERSIONS = {"Google Chrome": "131.0.6778.86", "Microsoft Teams": "24295.606.3238", "Microsoft Outlook": "16.92",
             "Microsoft Excel": "16.92", "Slack": "4.41.105", "Docker Desktop": "4.36.0", "Xcode": "16.2",
             "Figma": "124.6.5", "Zscaler": "4.4.0.45", "IntelliJ IDEA": "2024.3", "Tableau": "2024.3"}
@@ -175,13 +185,19 @@ def window(m, t0, rnd, state, outage):
 
     apps = []
     for name in APPS[m["persona"]][:8]:
-        heavy = name in ("Docker Desktop", "Xcode", "Figma", "Adobe Photoshop", "Tableau", "Microsoft Teams")
-        cpu_avg = max(.5, rnd.gauss(25 if heavy else 6, 6)) + (rnd.uniform(6, 12) if zs_new and name == "Zscaler" else 0)
+        # name: (CPU % of a core, memory MB low-high, disk reads when short of memory, graphics %, MB down, MB up)
+        cpu_m, mem_lo, mem_hi, reads, gpu_m, down, up = APP_PROFILE.get(name, (5, 150, 900, 1, None, 0.5, 0.1))
+        cpu_avg = max(.5, rnd.gauss(cpu_m, cpu_m / 4)) + (rnd.uniform(6, 12) if zs_new and name == "Zscaler" else 0)
         a = {"name": name, "version": "4.5.0.12" if zs_new and name == "Zscaler" else VERSIONS.get(name), "cpuAvg": r(cpu_avg), "cpuMax": r(cpu_avg * rnd.uniform(1.5, 4)),
-             "memoryMaxMB": r(rnd.uniform(1500, 6000) if heavy else rnd.uniform(150, 1500), 0),
-             "pageInMB": r(rnd.uniform(20, 400) if short else rnd.uniform(0, 15)), "processes": rnd.randint(1, 30 if name == "Google Chrome" else 6)}
-        if name in ("Figma", "Adobe Photoshop", "Google Chrome"):
-            a["gpuAvg"] = r(rnd.uniform(2, 30))
+             "memoryMaxMB": r(rnd.uniform(mem_lo, mem_hi), 0),
+             "pageInMB": r(rnd.uniform(10, 120) * reads if short else rnd.uniform(0, 4) * reads), "processes": rnd.randint(1, 30 if name == "Google Chrome" else 6)}
+        if gpu_m:
+            a["gpuAvg"] = r(max(0, rnd.gauss(gpu_m, gpu_m / 3)))
+        # Data moved in the 2 minutes, MB: calls and sync move the most.
+        if down * rnd.random() >= .05:
+            a["netDownMB"] = r(rnd.uniform(0, 2) * down)
+        if up * rnd.random() >= .05:
+            a["netUpMB"] = r(rnd.uniform(0, 2) * up)
         apps.append({k: v for k, v in a.items() if v is not None})
     apps.sort(key=lambda a: -a["cpuAvg"])
 

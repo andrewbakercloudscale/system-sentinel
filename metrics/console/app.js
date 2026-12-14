@@ -583,14 +583,68 @@ function barList(rows, val, fmt, color, sub) {
   const max = Math.max(...rows.map(val), 0) || 1;
   return rows.length ? `<div class="crows bars">${rows.map(r => `<span><b>${esc(r.name)}</b>${sub ? `<span class="sub">${sub(r)}</span>` : ""}</span><div class="meter"><i style="width:${(val(r) / max * 100).toFixed(1)}%;background:var(${color})"></i></div><b>${fmt(r)}</b><span></span>`).join("")}</div>` : `<p class="empty">Nothing in this period.</p>`;
 }
+// What an app costs a Mac: what it uses itself, and how the Mac fares while it is busy.
+const perH = v => (v == null ? "–" : `${mb(v)}/h`);
+// Flags, worst first. Thresholds are per app, so one heavy Mac does not decide it.
+function appFlags(r, fl, base) {
+  const f = [];
+  if (r.cpu >= 50) f.push(["Hogs the processor", `Half a core or more, typically, while busy (${f0(r.cpu)}%)`]);
+  if (fl && r.swap_h >= Math.max(60, 2 * fl.swap_h) && r.pagein_h >= 30) f.push(["Causes swap", `Macs swap ${perH(r.swap_h)} while it runs, the fleet ${perH(fl.swap_h)}; it reads back ${perH(r.pagein_h)} itself`]);
+  else if (fl && r.swap_h >= Math.max(60, 2 * fl.swap_h)) f.push(["Runs with swap", `Macs swap ${perH(r.swap_h)} while it runs, the fleet ${perH(fl.swap_h)}`]);
+  if (r.mem >= 2048) f.push(["Memory heavy", `${mb(r.mem)} typically`]);
+  if (r.gpu >= 20) f.push(["Graphics heavy", `${f0(r.gpu)}% of the graphics chip`]);
+  if (r.net_h >= 500) f.push(["Network heavy", `Moves ${perH(r.net_h)} while busy`]);
+  if (r.score != null && r.reports >= 5 && r.score < base - 5) f.push(["Slows Macs", `Score ${f0(r.score)} while it runs, the fleet ${f0(base)}`]);
+  return f;
+}
+const flagPills = f => f.map(([t, why]) => `<span class="pill ${/swap|Slows|Hogs/.test(t) ? "bad" : "warn"}" title="${esc(why)}">${t}</span>`).join(" ");
+// A resource score while the app runs, with the gap to the fleet.
+function resCell(r, fl, k) {
+  const s = resScore(rowParts(r), k);
+  if (!fl) return badge(s);
+  const d = s - resScore(rowParts(fl), k);
+  return `${badge(s)}${Math.abs(d) >= 1 ? ` <span class="${d < 0 ? "bad" : "good"}">${d < 0 ? "▼" : "▲"}${f0(Math.abs(d))}</span>` : ""}`;
+}
+function appImpact(el, apps, fl, base) {
+  const rows = apps.map(r => ({ ...r, flags: appFlags(r, fl, base), drop: r.reports >= 5 && r.score != null ? base - r.score : null }));
+  const flagged = rows.filter(r => r.flags.length).sort((a, b) => b.flags.length - a.flags.length || b.macs - a.macs);
+  const top = (k, n = 6) => [...rows].filter(r => r[k] > 0).sort((a, b) => b[k] - a[k]).slice(0, n);
+  el.innerHTML = `<p class="lead">What each app uses itself, and how the Mac does while it is busy. Hover a flag for why. "While it runs" is a link, not proof: heavy apps run on busy Macs.</p>
+    <div class="card">${cardHead("Needs a look", flagged.length ? `${flagged.length} app${flagged.length > 1 ? "s" : ""} flagged, most flags first.` : "Nothing stands out in this period.")}
+      ${flagged.length ? `<ul class="flagged">${flagged.slice(0, 10).map(r => `<li><b>${esc(r.name)}</b> <span class="muted">${r.macs} Mac${r.macs > 1 ? "s" : ""}</span><span>${flagPills(r.flags)}</span></li>`).join("")}</ul>` : ""}</div>
+    <div class="grid g3 three">
+      <div class="card">${cardHead("Processor", "Median share of one core while busy.")}${barList(top("cpu"), r => r.cpu, r => `${f0(r.cpu)}%`, "--cpu", r => `peak ${f0(r.cpumax)}%`)}</div>
+      <div class="card">${cardHead("Memory", "Median memory while busy.")}${barList(top("mem"), r => r.mem, r => mb(r.mem), "--mem", r => `most ${mb(r.memmax)}`)}</div>
+      <div class="card">${cardHead("Swap", `Data the Mac swapped back in per hour while the app ran${fl ? `; the fleet ${perH(fl.swap_h)}` : ""}.`)}${barList(top("swap_h"), r => r.swap_h, r => perH(r.swap_h), "--bad", r => `reads ${perH(r.pagein_h)} itself`)}</div>
+      <div class="card">${cardHead("Graphics", "Average share of the graphics chip while busy.")}${barList(top("gpu"), r => r.gpu, r => `${f0(r.gpu)}%`, "--heat")}</div>
+      <div class="card">${cardHead("Network", "Data received and sent per busy hour.")}${barList(top("net_h"), r => r.net_h, r => perH(r.net_h), "--net")}</div>
+      <div class="card">${cardHead("Lower scores", `Score while each app was busy, against the fleet's ${f0(base)}.`)}${barList(top("drop").filter(r => r.drop > 1), r => r.drop, r => badge(r.score), "--bad", r => `${f1(r.drop)} under, ${r.macs} Macs`)}</div>
+    </div>
+    <div class="card">${cardHead("Every app", "Its own use on the left; the Mac while it runs on the right, with the gap to the fleet. Click a column to sort.")}<div id="t"></div></div>`;
+  table($("#t"), rows, [
+    { key: "name", label: "App", fmt: r => `<b>${esc(r.name)}</b><span class="sub">${r.macs} Mac${r.macs > 1 ? "s" : ""}</span>` },
+    { key: "cpu", label: "CPU", num: true, fmt: r => `${f0(r.cpu)}%<span class="sub">peak ${f0(r.cpumax)}%</span>` },
+    { key: "mem", label: "Memory", num: true, fmt: r => mb(r.mem) },
+    { key: "gpu", label: "GPU", num: true, fmt: r => (r.gpu == null ? "–" : `${f0(r.gpu)}%`) },
+    { key: "pagein_h", label: "Disk reads", num: true, fmt: r => perH(r.pagein_h) },
+    { key: "net_h", label: "Network", num: true, fmt: r => (r.net_h ? perH(r.net_h) : "–") },
+    { key: "swap_h", label: "Mac swap", num: true, fmt: r => `<span class="${fl && r.swap_h >= 2 * fl.swap_h && r.swap_h >= 60 ? "bad" : ""}">${perH(r.swap_h)}</span>` },
+    { key: "r_mem", label: "Memory score", num: true, sort: r => resScore(rowParts(r), "mem"), fmt: r => resCell(r, fl, "mem") },
+    { key: "r_cpu", label: "Processor score", num: true, sort: r => resScore(rowParts(r), "cpu"), fmt: r => resCell(r, fl, "cpu") },
+    { key: "r_net", label: "Network score", num: true, sort: r => resScore(rowParts(r), "net"), fmt: r => resCell(r, fl, "net") },
+    { key: "score", label: "Score", num: true, fmt: r => badge(r.score) },
+    { key: "nflags", label: "Flags", num: true, sort: r => r.flags.length, fmt: r => flagPills(r.flags) || "–" },
+  ], { sort: "nflags", dir: -1 });
+}
 async function appsView() {
   const [j, macs] = await Promise.all([api("apps"), fleet()]);
   const base = fleetScore(macs);
-  const apps = j.apps.map(r => { const o = { ...r }; for (const k of ["macs", "reports", "cpu", "cpumax", "mem", "memmax", "pagein", "gpu", "versions", "score"]) o[k] = num(o[k]); return o; });
+  const apps = j.apps.map(r => { const o = { ...r }; for (const k of Object.keys(o)) if (!["name", "latest"].includes(k)) o[k] = num(o[k]); return o; });
+  const fl = j.fleet && j.fleet[0] ? Object.fromEntries(Object.entries(j.fleet[0]).map(([k, v]) => [k, num(v)])) : null;
   const vers = (j.versions || []).map(r => ({ ...r, macs: num(r.macs), reports: num(r.reports), cpu: num(r.cpu), mem: num(r.mem), gpu: num(r.gpu), score: num(r.score) }));
   const crashes = j.crashes.map(r => ({ ...r, macs: num(r.macs), n: num(r.n) }));
-  const tabs = { usage: "By usage", resources: "By resources", versions: "By version", crashes: `Crashes` };
-  view().innerHTML = pageHead("Apps", `Apps that stood out in a report (1% of a core, 200 MB, or top 3 for graphics or disk reads), ${periodText()}. Fleet score: ${f0(base)}.`) +
+  const tabs = { usage: "By usage", resources: "Impact on Macs", versions: "By version", crashes: `Crashes` };
+  view().innerHTML = pageHead("Apps", `Apps that stood out in a report (1% of a core, 200 MB, or top 3 for graphics, disk reads or network), ${periodText()}. Fleet score: ${f0(base)}.`) +
     `<div class="seg" style="margin-bottom:16px">${Object.entries(tabs).map(([k, v]) => `<button data-t="${k}" class="${k === appsTab ? "on" : ""}">${v}</button>`).join("")}</div><div id="apptab"></div>`;
   view().querySelectorAll("[data-t]").forEach(b => b.onclick = () => { location.hash = `#apps/${b.dataset.t}`; });
   const el = $("#apptab");
@@ -612,16 +666,7 @@ async function appsView() {
       { key: "score", label: "Score while running", num: true, fmt: r => badge(r.score) },
     ], { sort: "macs", dir: -1 });
   } else if (appsTab === "resources") {
-    const top = (k, n = 8) => [...apps].filter(r => r[k] > 0).sort((a, b) => b[k] - a[k]).slice(0, n);
-    const impact = [...apps].filter(r => r.reports >= 5 && r.score != null).map(r => ({ ...r, drop: base - r.score })).filter(r => r.drop > 1).sort((a, b) => b.drop - a.drop).slice(0, 8);
-    el.innerHTML = `<div class="grid g2">
-      <div class="card">${cardHead("Processor", "Median share of one core while busy.")}${barList(top("cpu"), r => r.cpu, r => `${f1(r.cpu)}%`, "--cpu", r => `peak ${f0(r.cpumax)}%`)}</div>
-      <div class="card">${cardHead("Memory", "Median memory while busy.")}${barList(top("mem"), r => r.mem, r => mb(r.mem), "--mem", r => `most ${mb(r.memmax)}`)}</div>
-      <div class="card">${cardHead("Graphics", "Average GPU use while busy.")}${barList(top("gpu"), r => r.gpu, r => `${f1(r.gpu)}%`, "--heat")}</div>
-      <div class="card">${cardHead("Disk reads", "Read from disk per Mac. High numbers often mean memory is short.")}${barList(top("pagein"), r => r.pagein, r => mb(r.pagein), "--lan")}</div>
-    </div>
-    <div class="card">${cardHead("Linked to lower scores", `Fleet score while each app was busy, against the fleet's ${f0(base)}. A link, not proof: heavy apps run on busy Macs.`)}
-      ${barList(impact, r => r.drop, r => `<span class="badge ${scoreClass(r.score)}">${f0(r.score)}</span>`, "--bad", r => `${f1(r.drop)} points under the fleet, ${r.macs} Macs`)}</div>`;
+    appImpact(el, apps, fl, base);
   } else if (appsTab === "versions") {
     const byApp = new Map();
     for (const v of vers) { if (!byApp.has(v.name)) byApp.set(v.name, []); byApp.get(v.name).push(v); }

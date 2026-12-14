@@ -101,6 +101,32 @@ final class FleetMetricsTests: XCTestCase {
         XCTAssertNil(c.draft(device: device, storage: nil, crashes: []))
     }
 
+    func testAppNetworkTraffic() {
+        let c = FleetCollector(home: "/Users/sam")
+        for i in 0..<12 {
+            let at = t0.addingTimeInterval(Double(i) * 10)
+            c.observe(FleetCollector.Tick(at: at, cpu: 10, memory: nil, gpu: nil, battery: nil, thermal: 0, chipC: nil, processes: [
+                .init(pid: 1, key: "/Applications/Slack.app", name: "Slack", path: "/Applications/Slack.app/Contents/MacOS/Slack", cpu: 0.2, memory: 50 << 20)]))
+            c.observe(traffic: ["/Applications/Slack.app": ("Slack", "/Applications/Slack.app/Contents/MacOS/Slack", 1 << 20, 256 << 10),
+                                // Not in any tick: still reported, by its own name.
+                                "/Applications/OneDrive.app": ("OneDrive", "/Applications/OneDrive.app/Contents/MacOS/OneDrive", 0, 5 << 20),
+                                // A program of the person's own: never named.
+                                "/Users/sam/code/secret/run": ("secret-tool", "/Users/sam/code/secret/run", 2 << 20, 0)], at: at)
+        }
+        let r = c.seal(now: t0.addingTimeInterval(120), device: device, storage: nil, crashes: [])!
+        let slack = r.apps.first { $0.name == "Slack" }!
+        XCTAssertEqual(slack.netDownMB, 12)
+        XCTAssertEqual(slack.netUpMB, 3)
+        XCTAssertEqual(slack.netMB, 15)
+        let drive = r.apps.first { $0.name == "OneDrive" }!
+        XCTAssertNil(drive.netDownMB)
+        XCTAssertEqual(drive.netUpMB, 60)
+        XCTAssertEqual(r.apps.first { $0.name == Fleet.ownProgram }?.netDownMB, 24)
+        let json = String(decoding: try! JSONEncoder().encode(r), as: UTF8.self)
+        XCTAssertFalse(json.contains("secret"))
+        XCTAssertFalse(json.contains("\"netMB\""))  // worked out, not sent
+    }
+
     func testSleepDoesNotCountAsAwake() {
         let c = FleetCollector()
         c.observe(.init(at: t0, cpu: 10))

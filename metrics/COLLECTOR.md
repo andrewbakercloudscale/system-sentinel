@@ -30,7 +30,7 @@ handshakes where pings are blocked) runs every minute instead of every 3 minutes
 | Failing | retries 2, 4, 8 ... minutes apart, at most every 30 minutes |
 
 Kept small by: 8 apps by CPU (only ones over 1% of a core) and 8 by memory (only over 200 MB),
-3 by graphics and 3 by swap reads; the 6-hourly folder scan sent once, not in every report;
+3 by graphics, 3 by swap reads and 3 by data moved; the 6-hourly folder scan sent once, not in every report;
 two decimals; gzip.
 
 Off switches: remove the profile (stops at once), or set `MetricsPaused` true in it (stops
@@ -57,7 +57,7 @@ report a line (usually one line; up to 30 after a hotspot spell or time offline)
 | Power | minutes on battery, battery % at start and end, watts, battery health %, cycles, Low Power Mode, minutes hot, hottest chip °C |
 | Network, per minute | link (wifi, ethernet, hotspot, vpn, offline), VPN or zero trust client, Wi-Fi signal, noise, band, link rate, Mbit/s down and up, router and internet delay and loss, DNS time or failure, % of TCP resent. `site` stays nil until the office list exists |
 | Storage | total, free, GB a day, days until full; after each 6-hourly scan: sizes of the known folders (`StoragePlace.all` keys only), what could be cleaned as counts and GB, local snapshots, whether Full Disk Access was there |
-| Apps | top 8 by CPU, top 8 by memory, top 3 by graphics, top 3 by page-ins, each once: name, version, CPU avg and peak (% of one core), memory peak, MB paged in, graphics share, process count |
+| Apps | top 8 by CPU, top 8 by memory, top 3 by graphics, top 3 by page-ins, top 3 by data moved, each once: name, version, CPU avg and peak (% of one core), memory peak, MB paged in, graphics share, process count, MB received and sent (nettop) |
 | Crashes | crash reports (bug type 309/109) and out-of-memory events in the window, by program and version |
 
 macOS does not say which process uses swap. Memory peak plus page-ins (memory read back from disk)

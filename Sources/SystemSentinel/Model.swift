@@ -345,6 +345,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         network.ran = { [weak self] in self?.taskHealth.ran($0) }
         network.onLink = { [weak self] in self?.fleet.observe(link: $0, speed: $1) }
         network.onTest = { [weak self] in self?.fleet.observe(test: $0) }
+        network.onAppTraffic = { [weak self] in self?.fleet.observe(traffic: $0, at: $1) }
         network.fleetWantsTests = { [weak self] in (self?.fleet.sending ?? false) && Managed.fleetPolicy.network }
         if Model.snapshotDir == nil { fleet.watchActivity() }
         sentinel.onBattery = { [weak self] in MainActor.assumeIsolated { self?.battery?.onBattery ?? false } }

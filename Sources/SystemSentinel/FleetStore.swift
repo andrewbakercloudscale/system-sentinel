@@ -134,6 +134,11 @@ final class FleetStore: ObservableObject {
                                       down: speed?.down, up: speed?.up))
     }
 
+    func observe(traffic: [String: (name: String, path: String, down: UInt64, up: UInt64)], at: Date) {
+        guard inactive.isEmpty else { return }
+        collector.observe(traffic: traffic, at: at)
+    }
+
     func observe(test: LinkHealth) {
         guard inactive.isEmpty else { return }
         collector.observe(test: test)

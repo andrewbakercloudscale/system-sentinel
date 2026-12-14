@@ -316,3 +316,15 @@ body.signed-out #tabs, body.signed-out .controls, body.signed-out .foot { displa
 .callout.bad-call b { color: inherit; }
 .card-head select { max-width: 240px; }
 @media (max-width: 700px) { .chg { grid-template-columns: 1fr auto; } .chg b { grid-column: 1; grid-row: 2; } .chg .delta { grid-row: 1 / span 2; grid-column: 2; } }
+
+/* Apps → Impact on Macs */
+.pill.warn { background: var(--warn-bg); color: var(--warn-fg); }
+.pill.bad { background: var(--bad-bg); color: var(--bad-fg); }
+.pill[title] { cursor: help; }
+.flagged { list-style: none; margin: 0; padding: 0; }
+.flagged li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); }
+.flagged li:first-child { border-top: 0; }
+.flagged li > span:last-child { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .grid.three { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .grid.three { grid-template-columns: 1fr; } }

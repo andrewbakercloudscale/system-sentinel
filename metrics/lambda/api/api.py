@@ -126,13 +126,22 @@ FROM b CROSS JOIN UNNEST(b.network) AS t(n) GROUP BY 1, 2, 3"""}
 def q_apps(days):
     b = base(days)
     return {
-        "apps": b + """
-, a AS (SELECT s.serial, s.ts, s.score, x.name, x.version, x.cpuavg, x.cpumax, x.memorymaxmb, x.pageinmb, x.gpuavg
+        # Per app: what it used itself (CPU, memory, graphics, disk reads, data moved), and how the
+        # Mac fared while it was busy (swap, processor, the score and its parts), against "fleet".
+        # Per hour figures: a report is 2 minutes, so the average per report times 30.
+        "apps": b + f"""
+, a AS (SELECT s.*, x.name, x.version, x.cpuavg, x.cpumax, x.memorymaxmb, x.pageinmb, x.gpuavg,
+               coalesce(x.netdownmb, 0) + coalesce(x.netupmb, 0) netmb
           FROM s CROSS JOIN UNNEST(s.apps) AS t(x))
 SELECT name, count(DISTINCT serial) macs, count(*) reports, approx_percentile(cpuavg, 0.5) cpu, max(cpumax) cpumax,
   approx_percentile(memorymaxmb, 0.5) mem, max(memorymaxmb) memmax, sum(pageinmb) / count(DISTINCT serial) pagein,
-  avg(gpuavg) gpu, count(DISTINCT version) versions, max_by(version, ts) latest, avg(score) score
-FROM a GROUP BY 1 ORDER BY count(*) * approx_percentile(cpuavg, 0.5) DESC LIMIT 40""",
+  avg(pageinmb) * 30 pagein_h, avg(netmb) * 30 net_h, max(netmb) * 30 netmax_h,
+  avg(gpuavg) gpu, count(DISTINCT version) versions, max_by(version, ts) latest, avg(score) score,
+  avg(memory.swapinmb) * 30 swap_h, avg(cpu.p95) maccpu, avg(memory.usedpercent.avg) macmem, {PARTS}
+FROM a GROUP BY 1 ORDER BY count(*) * approx_percentile(cpuavg, 0.5) DESC LIMIT 60""",
+        "fleet": b + f"""
+SELECT count(*) reports, avg(score) score, avg(memory.swapinmb) * 30 swap_h, avg(cpu.p95) maccpu,
+  avg(memory.usedpercent.avg) macmem, {PARTS} FROM s""",
         "versions": b + """
 , a AS (SELECT s.serial, s.ts, s.score, x.name, coalesce(x.version, '') version, x.cpuavg, x.memorymaxmb, x.gpuavg
           FROM s CROSS JOIN UNNEST(s.apps) AS t(x))

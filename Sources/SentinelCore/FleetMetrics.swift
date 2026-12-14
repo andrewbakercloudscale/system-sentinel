@@ -230,6 +230,12 @@ public struct FleetReport: Codable, Equatable, Sendable {
         /// Share of the graphics chip, percent.
         public var gpuAvg: Double?
         public var processes: Int
+        /// Data the app received and sent during the window, MB (nettop, all its processes).
+        /// Nil when it moved nothing or the reading was not available.
+        public var netDownMB: Double? = nil
+        public var netUpMB: Double? = nil
+        /// Received and sent together, MB.
+        public var netMB: Double { (netDownMB ?? 0) + (netUpMB ?? 0) }
     }
 
     /// Nothing is sent while a Mac is locked, asleep, logged out or switched to another user,
@@ -324,6 +330,7 @@ public final class FleetCollector {
         var name: String, version: String?
         var cpuSeconds: Double = 0, cpuMax: Double = 0, memoryMax: UInt64 = 0, pageins: UInt64 = 0
         var gpuSeconds: Double = 0, gpuSeen = false
+        var netDown: UInt64 = 0, netUp: UInt64 = 0
         var pids: Set<Int32> = []
     }
 
@@ -413,6 +420,18 @@ public final class FleetCollector {
         lastPageins = lastPageins.filter { live.contains($0.key) }
     }
 
+    /// Bytes each app moved since the previous network reading, by the same app key as
+    /// `Process.key`. An app not seen in a tick yet is added, named from `name` and `path`.
+    public func observe(traffic: [String: (name: String, path: String, down: UInt64, up: UInt64)], at: Date) {
+        begin(at)
+        for (key, t) in traffic where t.down + t.up > 0 {
+            var a = apps[key] ?? AppAcc(name: Fleet.label(name: t.name, path: t.path, home: home), version: nil)
+            a.netDown += t.down
+            a.netUp += t.up
+            apps[key] = a
+        }
+    }
+
     public func observe(link l: Link) {
         begin(l.at)
         guard let m = minute(l.at) else { return }
@@ -489,13 +508,15 @@ public final class FleetCollector {
         r.apps = Self.pick(apps.values.map { a in
             FleetReport.App(name: a.name, version: a.version, cpuAvg: awake > 0 ? Fleet.r(a.cpuSeconds / awake) : 0,
                             cpuMax: Fleet.r(a.cpuMax), memoryMaxMB: Fleet.mb(a.memoryMax), pageInMB: Fleet.mb(a.pageins),
-                            gpuAvg: a.gpuSeen && awake > 0 ? Fleet.r(a.gpuSeconds / awake) : nil, processes: a.pids.count)
+                            gpuAvg: a.gpuSeen && awake > 0 ? Fleet.r(a.gpuSeconds / awake) : nil, processes: a.pids.count,
+                            netDownMB: a.netDown > 0 ? Fleet.r(Double(a.netDown) / 1_048_576) : nil,
+                            netUpMB: a.netUp > 0 ? Fleet.r(Double(a.netUp) / 1_048_576) : nil)
         })
         r.crashes = crashes
         return r
     }
 
-    /// The top apps by CPU, by memory, by graphics and by page-ins, each once. Several programs in
+    /// The top apps by CPU, by memory, by graphics, by page-ins and by network, each once. Several programs in
     /// the home folder become one "Program in home folder" line.
     static func pick(_ all: [FleetReport.App]) -> [FleetReport.App] {
         var merged: [FleetReport.App] = all.filter { $0.name != Fleet.ownProgram }
@@ -505,7 +526,9 @@ public final class FleetCollector {
                                 cpuMax: own.map(\.cpuMax).max() ?? 0, memoryMaxMB: own.reduce(0) { $0 + $1.memoryMaxMB },
                                 pageInMB: own.reduce(0) { $0 + $1.pageInMB },
                                 gpuAvg: own.contains { $0.gpuAvg != nil } ? Fleet.r(own.reduce(0) { $0 + ($1.gpuAvg ?? 0) }) : nil,
-                                processes: own.reduce(0) { $0 + $1.processes }))
+                                processes: own.reduce(0) { $0 + $1.processes },
+                                netDownMB: own.contains { $0.netDownMB != nil } ? Fleet.r(own.reduce(0) { $0 + ($1.netDownMB ?? 0) }) : nil,
+                                netUpMB: own.contains { $0.netUpMB != nil } ? Fleet.r(own.reduce(0) { $0 + ($1.netUpMB ?? 0) }) : nil))
         }
         let n = Fleet.appsPerList
         var keep: [String] = []
@@ -515,6 +538,7 @@ public final class FleetCollector {
         add(Array(merged.filter { $0.memoryMaxMB >= Fleet.appMemoryFloorMB }.sorted { $0.memoryMaxMB > $1.memoryMaxMB }.prefix(n)))
         add(Array(merged.filter { ($0.gpuAvg ?? 0) >= 1 }.sorted { ($0.gpuAvg ?? 0) > ($1.gpuAvg ?? 0) }.prefix(small)))
         add(Array(merged.filter { $0.pageInMB >= 1 }.sorted { $0.pageInMB > $1.pageInMB }.prefix(small)))
+        add(Array(merged.filter { $0.netMB >= 1 }.sorted { $0.netMB > $1.netMB }.prefix(small)))
         // Two app bundles with the same name (two copies of an app) stay as the first, busiest one.
         let byName = Dictionary(merged.map { ($0.name, $0) }, uniquingKeysWith: { a, b in a.cpuAvg >= b.cpuAvg ? a : b })
         return keep.compactMap { byName[$0] }

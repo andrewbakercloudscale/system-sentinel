@@ -48,6 +48,8 @@ final class NetworkStore: ObservableObject {
     /// Fleet metrics: the link and speed every sample, and each test's result.
     var onLink: (NetworkLink, Throughput.Point?) -> Void = { _, _ in }
     var onTest: (LinkHealth) -> Void = { _ in }
+    /// Bytes each app moved since the previous reading, by app key, for fleet reports.
+    var onAppTraffic: ([String: (name: String, path: String, down: UInt64, up: UInt64)], Date) -> Void = { _, _ in }
     /// Fleet metrics want a test every minute: set up, not paused, and the Mac in use.
     var fleetWantsTests: () -> Bool = { false }
     private var lastAutoTest = Date.distantPast
@@ -366,6 +368,8 @@ final class NetworkStore: ObservableObject {
         let paths = Dictionary(processes().map { ($0.pid, $0.path) }, uniquingKeysWith: { a, _ in a })
         var by: [String: (name: String, down: UInt64, up: UInt64)] = [:]
         var near: [String: (down: UInt64, up: UInt64)] = [:]
+        var fleet: [String: (name: String, path: String, down: UInt64, up: UInt64)] = [:]
+        defer { if !fleet.isEmpty { onAppTraffic(fleet, now) } }
         for (pid, cur) in t {
             // A process seen for the first time has no earlier reading: its totals since it
             // started are not this interval's traffic.
@@ -380,6 +384,12 @@ final class NetworkStore: ObservableObject {
             a.down += down
             a.up += up
             by[key] = a
+            // Fleet reports group by the app's key, the way they group CPU and memory.
+            let fk = paths[pid].map(Model.appKey) ?? cur.name
+            var f = fleet[fk] ?? (name, paths[pid] ?? "", 0, 0)
+            f.down += down
+            f.up += up
+            fleet[fk] = f
             // Local share: growth on each local connection since the last reading; one that
             // opened since then counts in full.
             var l = near[key] ?? (0, 0)

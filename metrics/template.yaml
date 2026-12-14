@@ -192,7 +192,7 @@ Resources:
             - {Name: power, Type: "struct<onbatteryminutes:double,batterystart:int,batteryend:int,watts:struct<avg:double,max:double,p95:double>,batteryhealth:int,cycles:int,lowpowermode:boolean,hotminutes:double,chipmaxc:double>"}
             - {Name: network, Type: "array<struct<m:int,link:string,vpn:string,site:string,rssi:int,noise:int,band:double,linkmbps:double,downmbps:double,upmbps:double,routerms:double,routerloss:double,internetms:double,internetloss:double,dnsms:double,dnsfailed:boolean,resentpercent:double>>"}
             - {Name: storage, Type: "struct<totalgb:double,freegb:double,growthgbperday:double,daysuntilfull:double,scan:struct<at:string,fulldiskaccess:boolean,folders:map<string,double>,recoverable:map<string,struct<count:int,gb:double>>,localsnapshots:int>>"}
-            - {Name: apps, Type: "array<struct<name:string,version:string,cpuavg:double,cpumax:double,memorymaxmb:double,pageinmb:double,gpuavg:double,processes:int>>"}
+            - {Name: apps, Type: "array<struct<name:string,version:string,cpuavg:double,cpumax:double,memorymaxmb:double,pageinmb:double,gpuavg:double,processes:int,netdownmb:double,netupmb:double>>"}
             - {Name: crashes, Type: "array<struct<name:string,version:string,count:int>>"}
             - {Name: away, Type: "struct<since:string,reason:string>"}
   DirectoryTable:
