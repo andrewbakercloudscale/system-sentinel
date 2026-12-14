@@ -107,7 +107,7 @@ settings_payload() {
             <!-- With MetricsAnonymous true, set a secret of your own:
             <key>MetricsAnonymousSalt</key><string>a long random string</string> -->
             <key>MetricsUploadMinutes</key><integer>2</integer>
-            <key>MetricsQueueDays</key><integer>2</integer>
+            <key>MetricsQueueDays</key><integer>7</integer>
         </dict>
 EOF
 }

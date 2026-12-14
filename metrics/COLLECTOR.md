@@ -26,7 +26,7 @@ handshakes where pings are blocked) runs every minute instead of every 3 minutes
 | Sign-in | once an hour, about 4 KB |
 | Normal network | a send every 2 minutes in use: about 100 KB an hour, under 1 MB a working day |
 | Hotspot or Low Data Mode | reports go together every 10 minutes: about 35 KB an hour |
-| Offline | kept on disk (up to 2 days of use, or `MetricsQueueDays`) and sent 30 to a request when back |
+| Offline | kept on disk (up to 7 days of use, or `MetricsQueueDays`) and sent 30 to a request when back |
 | Failing | retries 2, 4, 8 ... minutes apart, at most every 30 minutes |
 
 Kept small by: 8 apps by CPU (only ones over 1% of a core) and 8 by memory (only over 200 MB),
@@ -39,7 +39,7 @@ sending and the faster network test; waiting reports stay on the Mac).
 The profile also decides what is sent, how often and how long it is kept: `MetricsCollectApps`,
 `MetricsCollectCrashes`, `MetricsCollectNetwork`, `MetricsCollectStorageScan`, `MetricsAnonymous`
 (and `MetricsAnonymousSalt`), `MetricsUploadMinutes` (2–60, reports still made every 2 minutes
-and sent together) and `MetricsQueueDays` (1–14, default 2). The table is in
+and sent together) and `MetricsQueueDays` (1–14, default 7). The table is in
 docs/ENTERPRISE.md, "Data collection controls"; the logic in `Sources/SentinelCore/FleetPolicy.swift`.
 
 ## File format

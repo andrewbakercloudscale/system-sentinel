@@ -5,11 +5,11 @@ import Foundation
 /// Not thread safe: use from one thread.
 public final class FleetQueue {
     public let dir: URL
-    /// Most reports kept: 2 days of use unless the organisation sets MetricsQueueDays. Past it the
+    /// Most reports kept: 7 days of use unless the organisation sets MetricsQueueDays. Past it the
     /// oldest go, so a Mac that is never online does not fill its disk.
     public var limit: Int
 
-    public init(dir: URL, limit: Int = 1440) {
+    public init(dir: URL, limit: Int = 5040) {
         self.dir = dir
         self.limit = limit
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

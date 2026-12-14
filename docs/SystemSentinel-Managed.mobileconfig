@@ -52,7 +52,7 @@
             <key>MetricsAnonymousSalt</key><string>a long random string</string>
             -->
             <key>MetricsUploadMinutes</key><integer>2</integer>
-            <key>MetricsQueueDays</key><integer>2</integer>
+            <key>MetricsQueueDays</key><integer>7</integer>
         </dict>
         <dict>
             <key>PayloadType</key><string>com.apple.servicemanagement</string>

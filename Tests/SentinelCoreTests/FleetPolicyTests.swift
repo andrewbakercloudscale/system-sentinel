@@ -69,7 +69,7 @@ final class FleetPolicyTests: XCTestCase {
     func testUploadIntervalBatches() {
         var p = FleetPolicy()
         XCTAssertEqual(p.uploadEvery, 0)  // default: each report as it is made
-        XCTAssertEqual(p.queueLimit, 1440)  // 2 days of use, as before
+        XCTAssertEqual(p.queueLimit, 5040)  // 7 days of use
         p.uploadMinutes = 10
         let now = t0
         XCTAssertFalse(FleetSend.due(now: now, pending: 4, lastSent: now.addingTimeInterval(-480), metered: false, failures: 0, lastTry: nil, every: p.uploadEvery))

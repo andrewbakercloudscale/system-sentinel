@@ -20,7 +20,7 @@ public struct FleetPolicy: Equatable, Sendable {
     /// Minutes between uploads; reports are still built every 2 minutes and go together.
     public var uploadMinutes = 2
     /// Days of use unsent reports are kept on the Mac before the oldest go.
-    public var queueDays = 2
+    public var queueDays = 7
 
     public init() {}
 
@@ -54,7 +54,7 @@ public struct FleetPolicy: Equatable, Sendable {
         return r
     }
 
-    /// Unsent reports kept on the Mac: one per 2 minutes of use, so 2 days is 1440, as before.
+    /// Unsent reports kept on the Mac: one per 2 minutes of use, so the default 7 days is 5040.
     public var queueLimit: Int { queueDays * Int(86_400 / Fleet.window) }
     /// Wait between uploads, seconds, for FleetSend.due. 0 at the default 2 minutes: each report
     /// goes as it is made. Otherwise 30 seconds short, because a report is sealed a few seconds

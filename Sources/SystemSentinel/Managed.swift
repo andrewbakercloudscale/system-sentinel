@@ -68,7 +68,7 @@ enum Managed {
 
     /// What fleet reports carry, how often they go and how long unsent ones stay on the Mac.
     /// Every key is optional; one the profile does not force keeps the default (everything
-    /// collected, serial number sent, each report as it is made, 2 days kept).
+    /// collected, serial number sent, each report as it is made, 7 days kept).
     /// docs/ENTERPRISE.md, "Data collection controls".
     static var fleetPolicy: FleetPolicy {
         var p = FleetPolicy()
