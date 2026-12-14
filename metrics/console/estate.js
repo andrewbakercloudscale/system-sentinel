@@ -247,6 +247,18 @@ async function processesView() {
 
 // ---------------- Security tooling ----------------
 let secImpactApp = null;
+// Fetch the other ranges in the background once a page has drawn, so the range buttons answer at once.
+function prefetch(path, list) {
+  setTimeout(() => list.reduce((p, params) => p.then(() => api(path, params).catch(() => {})), Promise.resolve()), 400);
+}
+// Any range or window button: show the choice straight away while the numbers load.
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-pr],[data-hmo]");
+  if (!b || b.classList.contains("on")) return;
+  b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+  b.parentElement.classList.add("busy");
+  b.closest(".card, .pagehead, header")?.querySelectorAll(".card, .stack-chart, svg").forEach(c => c.classList.add("stale"));
+}, true);
 // One scale for every tool, in share of one core, so rows can be compared.
 const SEC_HEAT = [[0, "#bbf7d0", "Under 2%"], [2, "#fde68a", "2–5%"], [5, "#fbbf24", "5–10%"], [10, "#f97316", "10–20%"], [20, "#dc2626", "20% or more"]];
 const secHeat = v => SEC_HEAT.reduce((c, [lo, col]) => v >= lo ? col : c, SEC_HEAT[0][1]);
@@ -417,6 +429,7 @@ async function powerView() {
     </div>
     <div class="card accent" style="--c:var(--bad)">${cardHead(`Most energy ${count(macs.length)}`, "Macs that used the most in this range. Heavy draw on a light job points at a runaway app or an old Mac.")}<div id="t"></div></div>`;
   view().querySelectorAll("[data-pr]").forEach(b => b.onclick = () => { powerRange = +b.dataset.pr; route(); });
+  prefetch("power", [1, 7, 30, 90, 182, 365].map(range => ({ range })));
   view().querySelectorAll("[data-pb]").forEach(b => b.onclick = () => { powerBy = b.dataset.pb; route(); });
   const saveIn = (id, key) => { const i = $("#" + id); if (i) i.onchange = () => { try { localStorage.setItem(key, i.value); } catch { } route(); }; };
   saveIn("tariff", "tariff"); saveIn("co2", "co2");
@@ -496,6 +509,7 @@ async function hardwareView() {
   view().querySelectorAll("[data-hm]").forEach(b => b.onclick = () => { hwMetric = b.dataset.hm; hardwareView().then(polish); });
   view().querySelectorAll("[data-hl]").forEach(b => b.onclick = () => { hwLevel = b.dataset.hl; hardwareView().then(polish); });
   view().querySelectorAll("[data-hmo]").forEach(b => b.onclick = () => { hwMonths = +b.dataset.hmo; hardwareView().then(polish); });
+  prefetch("hardware", [1, 3, 6, 12, 24].map(months => ({ months })));
   view().querySelectorAll("[data-hx]").forEach(b => b.onclick = () => { hwMix = b.dataset.hx; hardwareView().then(polish); });
   $("#hwpct").onchange = e => { hwPct = e.target.checked; hardwareView().then(polish); };
   // Over time: weighted by reports, top 8 groups by Macs.
