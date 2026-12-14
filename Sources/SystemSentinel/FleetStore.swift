@@ -168,7 +168,10 @@ final class FleetStore: ObservableObject {
                 // The folder scan runs every 6 hours: sent once, not with every report.
                 if let at = r.storage?.scan?.at, at == self.state.scanSent { r.storage?.scan = nil }
                 r.away = self.state.away
-                r.device.id = Managed.metricsConfigured ? FleetUploader.serial : nil
+                // What the organisation turned off is never kept or shown as sent.
+                let policy = Managed.fleetPolicy
+                r = policy.apply(r)
+                r.device.id = Managed.metricsConfigured ? FleetUploader.serial.map(policy.deviceID) : nil
                 guard let data = try? FleetReport.encoder.encode(r) else { return }
                 self.last = r
                 self.lastBytes = (try? AWSDeviceAuth.gzip(data))?.count

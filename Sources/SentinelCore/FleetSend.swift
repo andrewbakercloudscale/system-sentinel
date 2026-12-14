@@ -5,9 +5,9 @@ import Foundation
 /// Not thread safe: use from one thread.
 public final class FleetQueue {
     public let dir: URL
-    /// Most reports kept: 2 days of use. Past it the oldest go, so a Mac that is never online
-    /// does not fill its disk.
-    public let limit: Int
+    /// Most reports kept: 2 days of use unless the organisation sets MetricsQueueDays. Past it the
+    /// oldest go, so a Mac that is never online does not fill its disk.
+    public var limit: Int
 
     public init(dir: URL, limit: Int = 1440) {
         self.dir = dir
@@ -56,13 +56,17 @@ public enum FleetSend {
     public static let backoff: TimeInterval = 120
     public static let maxBackoff: TimeInterval = 1800
 
-    public static func due(now: Date, pending: Int, lastSent: Date?, metered: Bool, failures: Int, lastTry: Date?) -> Bool {
+    /// `every`: the organisation's wait between uploads (MetricsUploadMinutes); reports wait and
+    /// go together, at most `batch` to a file.
+    public static func due(now: Date, pending: Int, lastSent: Date?, metered: Bool, failures: Int, lastTry: Date?,
+                           every: TimeInterval = 0) -> Bool {
         guard pending > 0 else { return false }
         if failures > 0, let t = lastTry {
             let wait = min(maxBackoff, backoff * pow(2, Double(failures - 1)))
             if now.timeIntervalSince(t) < wait { return false }
         }
-        if metered, let s = lastSent, now.timeIntervalSince(s) < meteredEvery, pending < batch { return false }
+        let gap = max(every, metered ? meteredEvery : 0)
+        if gap > 0, let s = lastSent, now.timeIntervalSince(s) < gap, pending < batch { return false }
         return true
     }
 

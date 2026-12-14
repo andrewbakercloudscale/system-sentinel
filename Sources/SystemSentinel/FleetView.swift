@@ -55,6 +55,7 @@ struct FleetView: View {
                 if let b = store.lastBytes { Text("Last one \(Self.kb(b)) compressed").font(.callout.weight(.semibold)) }
                 if uploader.sentBytes > 0 { Text("Sent since the app started \(Self.kb(uploader.sentBytes))").font(.callout.weight(.semibold)) }
             }
+            FleetCollectionSettings()
             if let e = uploader.lastError, Managed.metricsConfigured {
                 Label(e, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -272,7 +273,35 @@ struct FleetSettingsCard: View {
             Text(FleetView.headline(store: model.fleet, uploader: model.fleet.uploader)
                  + (Managed.metricsConfigured ? "" : " Your organisation can turn it on with a configuration profile."))
                 .font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            FleetCollectionSettings()
             Button(Managed.metricsConfigured ? "See what is sent" : "See what would be sent") { FleetWindow.show(model) }
+        }
+    }
+}
+
+/// The organisation's data collection settings, read only: what reports carry, which ID, where
+/// they go, how often, and how long unsent ones stay. "Set by your organisation" marks each value
+/// the profile forces; the rest are the defaults.
+struct FleetCollectionSettings: View {
+    var body: some View {
+        let p = Managed.fleetPolicy
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+            row("Apps", p.apps ? "Sent" : "Not sent", "MetricsCollectApps")
+            row("Crashes", p.crashes ? "Sent" : "Not sent", "MetricsCollectCrashes")
+            row("Network", p.network ? "Sent every minute" : "Not sent", "MetricsCollectNetwork")
+            row("Folder scan", p.storageScan ? "Sent after each scan" : "Not sent (free space still is)", "MetricsCollectStorageScan")
+            row("Which Mac", p.anonymous ? "An anonymous ID, not the serial number" : "Serial number", "MetricsAnonymous")
+            row("Sent to", Managed.metricsSetup.setup.map { "\($0.bucket) (\($0.region))" } ?? "Nowhere", "MetricsBucket")
+            row("Uploads", p.uploadMinutes <= 2 ? "Each report as it is made" : "Every \(p.uploadMinutes) minutes", "MetricsUploadMinutes")
+            row("Kept if unsent", "\(p.queueDays) day\(p.queueDays == 1 ? "" : "s") of use", "MetricsQueueDays")
+        }
+    }
+
+    private func row(_ label: String, _ value: String, _ key: String) -> some View {
+        GridRow {
+            Text(label).font(.callout.weight(.semibold))
+            Text(value).font(.callout)
+            Text(Managed.isSet(key) ? "Set by your organisation" : "Default").font(.callout).foregroundStyle(.secondary)
         }
     }
 }

@@ -98,6 +98,16 @@ settings_payload() {
             <key>MetricsProfileARN</key><string>$(xml "$PROFILE")</string>
             <key>MetricsRoleARN</key><string>$(xml "$ROLE")</string>
             <key>MetricsCertificateIssuer</key><string>$(xml "$ISSUER")</string>
+            <!-- Data collection controls (docs/ENTERPRISE.md). These are the defaults. -->
+            <key>MetricsCollectApps</key><true/>
+            <key>MetricsCollectCrashes</key><true/>
+            <key>MetricsCollectNetwork</key><true/>
+            <key>MetricsCollectStorageScan</key><true/>
+            <key>MetricsAnonymous</key><false/>
+            <!-- With MetricsAnonymous true, set a secret of your own:
+            <key>MetricsAnonymousSalt</key><string>a long random string</string> -->
+            <key>MetricsUploadMinutes</key><integer>2</integer>
+            <key>MetricsQueueDays</key><integer>2</integer>
         </dict>
 EOF
 }

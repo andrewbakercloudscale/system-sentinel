@@ -26,7 +26,7 @@ handshakes where pings are blocked) runs every minute instead of every 3 minutes
 | Sign-in | once an hour, about 4 KB |
 | Normal network | a send every 2 minutes in use: about 100 KB an hour, under 1 MB a working day |
 | Hotspot or Low Data Mode | reports go together every 10 minutes: about 35 KB an hour |
-| Offline | kept on disk (up to 2 days of use) and sent 30 to a request when back |
+| Offline | kept on disk (up to 2 days of use, or `MetricsQueueDays`) and sent 30 to a request when back |
 | Failing | retries 2, 4, 8 ... minutes apart, at most every 30 minutes |
 
 Kept small by: 8 apps by CPU (only ones over 1% of a core) and 8 by memory (only over 200 MB),
@@ -35,6 +35,12 @@ two decimals; gzip.
 
 Off switches: remove the profile (stops at once), or set `MetricsPaused` true in it (stops
 sending and the faster network test; waiting reports stay on the Mac).
+
+The profile also decides what is sent, how often and how long it is kept: `MetricsCollectApps`,
+`MetricsCollectCrashes`, `MetricsCollectNetwork`, `MetricsCollectStorageScan`, `MetricsAnonymous`
+(and `MetricsAnonymousSalt`), `MetricsUploadMinutes` (2–60, reports still made every 2 minutes
+and sent together) and `MetricsQueueDays` (1–14, default 2). The table is in
+docs/ENTERPRISE.md, "Data collection controls"; the logic in `Sources/SentinelCore/FleetPolicy.swift`.
 
 ## File format
 
@@ -45,7 +51,7 @@ report a line (usually one line; up to 30 after a hotspot spell or time offline)
 
 | Part | Fields |
 |---|---|
-| Device | serial number (`id`, also the certificate's name), model, chip, memory, disk size, macOS, app version, hours since restart |
+| Device | serial number (`id`, also the certificate's name; `ANON` + 16 hex digits with `MetricsAnonymous`), model, chip, memory, disk size, macOS, app version, hours since restart |
 | CPU, graphics | average, 95th percentile, peak (0–100, whole machine) |
 | Memory | used % (avg/p95/peak), minutes under pressure and critical, swap used, MB swapped in and out in the window, compressed |
 | Power | minutes on battery, battery % at start and end, watts, battery health %, cycles, Low Power Mode, minutes hot, hottest chip °C |
@@ -75,6 +81,7 @@ Known gap: a person's own tool kept in a hidden folder (`~/.local/bin/mytool`) k
 |---|---|
 | `Sources/SentinelCore/FleetMetrics.swift` | Report format, the collector, naming rules, crash headers |
 | `Sources/SentinelCore/FleetSend.swift` | The queue on disk, when to send, the file format |
+| `Sources/SentinelCore/FleetPolicy.swift` | The organisation's data collection controls: sections left out, anonymous ID, upload interval, queue size |
 | `Sources/SystemSentinel/FleetUploader.swift` | Sign-in, upload, hotspot detection, backing off |
 | `Sources/SystemSentinel/FleetStore.swift` | Feeds the collector from the app's readings, seals each window, keeps the last report in `~/Library/Application Support/SystemSentinel/fleet-last-report.json` |
 | `Sources/SystemSentinel/FleetView.swift` | The "what would be sent" window and the Settings card |

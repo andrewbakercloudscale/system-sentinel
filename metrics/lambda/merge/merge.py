@@ -8,7 +8,9 @@ Athena reads merged/. Each window is rebuilt from raw/ when anything in it is ne
 merged file, so running twice is harmless and a late upload is picked up on the next run.
 
 Checks, because a Mac can write anything into its own file:
-  - the device ID is always the file name (the name IAM let it write), never what the file says
+  - the device ID is always the file name (the name IAM let it write), never what the file says,
+    except that a Mac set to MetricsAnonymous says ANON + 16 hex digits and that replaces its
+    serial, so the serial never reaches merged/ (or the console). It can only ever be an ANON ID.
   - files over 2 MB, lines that are not JSON objects and unknown schemas are skipped
   - only the report fields the console knows are kept
 
@@ -29,6 +31,7 @@ s3 = boto3.client("s3", config=Config(max_pool_connections=32, retries={"mode": 
 BUCKET = os.environ["BUCKET"]
 MAX_FILE = 2_000_000
 SERIAL = re.compile(r"^[A-Z0-9]{6,20}$")
+ANON = re.compile(r"^ANON[0-9A-F]{16}$")
 FIELDS = {"schema", "device", "from", "to", "awakeMinutes", "cpu", "memory", "gpu", "power",
           "network", "storage", "apps", "crashes", "away"}
 WINDOW = timedelta(minutes=10)
@@ -76,8 +79,10 @@ def clean(line, serial):
     if not isinstance(d, dict) or d.get("schema") not in (1, 2) or not isinstance(d.get("device"), dict):
         return None
     d = {k: v for k, v in d.items() if k in FIELDS}
-    d["device"]["id"] = serial
-    d["serial"] = serial
+    said = d["device"].get("id")
+    device = said if isinstance(said, str) and ANON.match(said) else serial
+    d["device"]["id"] = device
+    d["serial"] = device
     return d
 
 
@@ -107,9 +112,9 @@ def merge(w, objects):
                 skipped += 1
                 continue
             # A send retried after a lost reply arrives twice; keep one.
-            if (serial, d.get("from")) in seen:
+            if (d["serial"], d.get("from")) in seen:
                 continue
-            seen.add((serial, d.get("from")))
+            seen.add((d["serial"], d.get("from")))
             out["test" if serial.startswith("ZZTEST") else "fleet"].append(json.dumps(d, separators=(",", ":")))
     for g, lines in out.items():
         key = merged_key(w, g)

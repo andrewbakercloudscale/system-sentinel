@@ -40,6 +40,19 @@
             <array>
                 <string>corp.example.com</string>
             </array>
+            <!-- Fleet metrics data collection controls. They apply only once fleet metrics are
+                 set up (MetricsBucket and the other keys metrics/make-setup.sh writes). These
+                 are the defaults; docs/ENTERPRISE.md "Data collection controls" explains each. -->
+            <key>MetricsCollectApps</key><true/>
+            <key>MetricsCollectCrashes</key><true/>
+            <key>MetricsCollectNetwork</key><true/>
+            <key>MetricsCollectStorageScan</key><true/>
+            <key>MetricsAnonymous</key><false/>
+            <!-- With MetricsAnonymous true, set a secret of your own:
+            <key>MetricsAnonymousSalt</key><string>a long random string</string>
+            -->
+            <key>MetricsUploadMinutes</key><integer>2</integer>
+            <key>MetricsQueueDays</key><integer>2</integer>
         </dict>
         <dict>
             <key>PayloadType</key><string>com.apple.servicemanagement</string>

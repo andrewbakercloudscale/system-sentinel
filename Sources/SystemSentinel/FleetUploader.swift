@@ -37,7 +37,7 @@ final class FleetUploader: ObservableObject {
     }()
 
     init(dir: URL) {
-        queue = FleetQueue(dir: dir)
+        queue = FleetQueue(dir: dir, limit: Managed.fleetPolicy.queueLimit)
         pending = queue.count
         path.pathUpdateHandler = { [weak self] p in
             let m = p.isExpensive || p.isConstrained
@@ -60,6 +60,7 @@ final class FleetUploader: ObservableObject {
     }()
 
     func add(_ r: FleetReport) {
+        queue.limit = Managed.fleetPolicy.queueLimit
         do { try queue.add(r) } catch { lastError = "Could not keep the report: \(error.localizedDescription)" }
         pending = queue.count
         flush()
@@ -68,10 +69,14 @@ final class FleetUploader: ObservableObject {
     func flush(now: Date = Date()) {
         guard !busy, !Managed.metricsPaused, let setup = Managed.metricsSetup.setup, let device = Self.serial else { return }
         pending = queue.count
-        guard FleetSend.due(now: now, pending: pending, lastSent: lastSent, metered: metered, failures: failures, lastTry: lastTry) else { return }
+        let policy = Managed.fleetPolicy
+        guard FleetSend.due(now: now, pending: pending, lastSent: lastSent, metered: metered, failures: failures, lastTry: lastTry,
+                            every: policy.uploadEvery) else { return }
         let batch = queue.next(max: FleetSend.batch)
         guard !batch.reports.isEmpty else { queue.remove(batch.files); pending = queue.count; return }
-        let reports = batch.reports.map { r -> FleetReport in var r = r; r.device.id = device; return r }
+        // Applied again here for reports queued before the organisation changed the profile.
+        // The file name stays the serial: the certificate, and so IAM, only allows that name.
+        let reports = batch.reports.map { r -> FleetReport in var r = policy.apply(r); r.device.id = policy.deviceID(serial: device); return r }
         busy = true
         lastTry = now
         Task {
