@@ -127,6 +127,30 @@ final class FleetMetricsTests: XCTestCase {
         XCTAssertFalse(json.contains("\"netMB\""))  // worked out, not sent
     }
 
+    func testProcessStarts() {
+        let c = FleetCollector(home: "/Users/sam")
+        for i in 0..<12 {
+            let at = t0.addingTimeInterval(Double(i) * 10)
+            c.observe(FleetCollector.Tick(at: at, cpu: 30))
+            c.observe(started: 400, by: ["SwiftUpdater": 3, "build.sh": 1, "zsh -c sleep 1; curl x": 1, "Spotlight, Photos and Siri indexing": 1],
+                      detail: ["SwiftUpdater": "/usr/local/bin/SwiftUpdater", "build.sh": "~/code/secret/build.sh"],
+                      kernel: i % 2 == 0 ? 10 : 20, at: at)
+        }
+        let r = c.seal(now: t0.addingTimeInterval(120), device: device, storage: nil, crashes: [])!
+        let s = r.starts!
+        XCTAssertEqual(s.count, 4800)
+        XCTAssertEqual(s.kernelAvg, 15)
+        XCTAssertEqual(s.top.first, .init(name: "SwiftUpdater", share: 0.5))
+        // A script in the person's own folders is not named, and a shell command line never is.
+        XCTAssertEqual(Set(s.top.map(\.name)), ["SwiftUpdater", Fleet.ownProgram, "Shell command", "Spotlight, Photos and Siri indexing"])
+        var p = FleetPolicy(); p.apps = false
+        XCTAssertEqual(p.apply(r).starts?.top, [])
+        XCTAssertEqual(p.apply(r).starts?.count, 4800)
+        // No process readings in a window: nothing to say.
+        c.observe(FleetCollector.Tick(at: t0.addingTimeInterval(130), cpu: 5))
+        XCTAssertNil(c.draft(device: device, storage: nil, crashes: [])?.starts)
+    }
+
     func testSleepDoesNotCountAsAwake() {
         let c = FleetCollector()
         c.observe(.init(at: t0, cpu: 10))

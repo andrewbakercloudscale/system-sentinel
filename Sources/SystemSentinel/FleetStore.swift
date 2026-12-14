@@ -139,6 +139,11 @@ final class FleetStore: ObservableObject {
         collector.observe(traffic: traffic, at: at)
     }
 
+    func observe(starts s: (started: Int, by: [String: Int], detail: [String: String], kernel: Double?), at: Date) {
+        guard inactive.isEmpty else { return }
+        collector.observe(started: s.started, by: s.by, detail: s.detail, kernel: s.kernel, at: at)
+    }
+
     func observe(test: LinkHealth) {
         guard inactive.isEmpty else { return }
         collector.observe(test: test)

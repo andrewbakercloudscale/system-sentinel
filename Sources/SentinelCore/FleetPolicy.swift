@@ -5,7 +5,8 @@ import Foundation
 /// ones are kept. Set by MDM (Managed.fleetPolicy in the app); every part defaults to what the
 /// app did before these settings existed. docs/ENTERPRISE.md, "Data collection controls".
 public struct FleetPolicy: Equatable, Sendable {
-    /// Per-app rows (name, version, CPU, memory, graphics, page-ins).
+    /// Per-app rows (name, version, CPU, memory, graphics, page-ins), and the names of whatever
+    /// started many processes (the count of starts stays).
     public var apps = true
     /// Crashes and out-of-memory events, by program and version.
     public var crashes = true
@@ -60,7 +61,7 @@ public struct FleetPolicy: Equatable, Sendable {
     /// The report with what the organisation turned off taken out. Safe to apply twice.
     public func apply(_ r: FleetReport) -> FleetReport {
         var r = r
-        if !apps { r.apps = [] }
+        if !apps { r.apps = []; r.starts?.top = [] }
         if !crashes { r.crashes = [] }
         if !network { r.network = [] }
         if !storageScan { r.storage?.scan = nil }

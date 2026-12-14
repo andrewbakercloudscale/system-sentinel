@@ -489,6 +489,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
             top = sentinel.top(30)
             totalCPU = sentinel.totalCPU
             recentLoad.record(sentinel.latest, ticks: coreTicks, arguments: { arguments[$0] ?? ProcessDetail.arguments($0) }, at: Date())
+            fleet.observe(starts: recentLoad.lastStarts, at: Date())
             heavyLog.observe(sentinel.latest, at: Date(), arguments: { arguments[$0] ?? ProcessDetail.arguments($0) },
                              folder: ProcessDetail.folder, parent: { self.parentName($0) ?? "" })
             checkMemoryRunaway(Date())

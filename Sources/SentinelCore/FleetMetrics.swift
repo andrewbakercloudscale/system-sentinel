@@ -96,6 +96,9 @@ public struct FleetReport: Codable, Equatable, Sendable {
     public var storage: Storage?
     public var apps: [App] = []
     public var crashes: [Crash] = []
+    /// Processes started in the window and who started them. Many short-lived processes cost
+    /// kernel time that no process row shows. Nil when the app had no process readings.
+    public var starts: Starts? = nil
     /// Set on the first report after a time with nothing sent: when that began and why.
     public var away: Away?
 
@@ -247,6 +250,25 @@ public struct FleetReport: Codable, Equatable, Sendable {
         public init(since: Date, reason: String) { self.since = since; self.reason = reason }
     }
 
+    public struct Starts: Codable, Equatable, Sendable {
+        /// Processes started during the window (how far the newest pid moved on), caught by a sample or not.
+        public var count: Int
+        /// The kernel's share of the whole machine, 0 to 100, averaged over the window: where the
+        /// cost of starting and ending processes shows.
+        public var kernelAvg: Double?
+        /// The biggest starters among the new processes the samples caught, up to 5.
+        public var top: [Starter]
+        public init(count: Int, kernelAvg: Double?, top: [Starter]) { self.count = count; self.kernelAvg = kernelAvg; self.top = top }
+
+        public struct Starter: Codable, Equatable, Sendable {
+            /// The script, program or family that started them (`Fleet.label` rules for the home folder).
+            public var name: String
+            /// Its share of the new processes the samples caught, 0 to 1.
+            public var share: Double
+            public init(name: String, share: Double) { self.name = name; self.share = share }
+        }
+    }
+
     public struct Crash: Codable, Equatable, Sendable {
         public var name: String
         public var version: String?
@@ -325,6 +347,7 @@ public final class FleetCollector {
     private var apps: [String: AppAcc] = [:]
     private var lastPageins: [Int32: UInt64] = [:]
     private var minutes: [Int: MinuteAcc] = [:]
+    private var started = 0, startedBy: [String: Int] = [:], kernel: [Double] = [], startsSeen = false
 
     private struct AppAcc {
         var name: String, version: String?
@@ -432,6 +455,25 @@ public final class FleetCollector {
         }
     }
 
+    /// One process reading's starts (RecentLoad.lastStarts): how many began since the reading
+    /// before, who started the ones it caught, what each starter is, and the kernel's share.
+    public func observe(started n: Int, by: [String: Int], detail: [String: String], kernel k: Double?, at: Date) {
+        begin(at)
+        startsSeen = true
+        started += max(n, 0)
+        for (name, c) in by { startedBy[Self.starter(name, detail: detail[name], home: home), default: 0] += c }
+        if let k { kernel.append(k) }
+    }
+
+    /// A starter's name for the report. A shell command line becomes "Shell command" (it could
+    /// carry anything); a script or program in someone's own folders follows `Fleet.label`.
+    static func starter(_ name: String, detail: String?, home: String) -> String {
+        if name.contains(" -c ") { return "Shell command" }
+        let path = (detail ?? "").hasPrefix("~/") ? home + "/" + detail!.dropFirst(2) : detail ?? ""
+        let n = path.hasPrefix("/") ? Fleet.label(name: name, path: path, home: home) : name
+        return n.count > 60 ? String(n.prefix(60)) : n
+    }
+
     public func observe(link l: Link) {
         begin(l.at)
         guard let m = minute(l.at) else { return }
@@ -466,6 +508,7 @@ public final class FleetCollector {
         batteryFirst = nil; batteryLast = nil; chipMax = nil; lowPower = false
         apps = [:]
         minutes = [:]
+        started = 0; startedBy = [:]; kernel = []; startsSeen = false
         // lastAt and lastPageins carry over: the first tick of the next window counts the time and
         // page-ins since the last one.
     }
@@ -513,6 +556,12 @@ public final class FleetCollector {
                             netUpMB: a.netUp > 0 ? Fleet.r(Double(a.netUp) / 1_048_576) : nil)
         })
         r.crashes = crashes
+        if startsSeen {
+            let caught = Double(max(startedBy.values.reduce(0, +), 1))
+            r.starts = .init(count: started, kernelAvg: kernel.isEmpty ? nil : Fleet.r(kernel.reduce(0, +) / Double(kernel.count)),
+                             top: startedBy.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(5)
+                                 .map { .init(name: $0.key, share: Fleet.r(Double($0.value) / caught)) })
+        }
         return r
     }
 
