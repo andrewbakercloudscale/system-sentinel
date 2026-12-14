@@ -55,6 +55,7 @@ struct FleetView: View {
                 if let b = store.lastBytes { Text("Last one \(Self.kb(b)) compressed").font(.callout.weight(.semibold)) }
                 if uploader.sentBytes > 0 { Text("Sent since the app started \(Self.kb(uploader.sentBytes))").font(.callout.weight(.semibold)) }
             }
+            SupportCodeView()
             FleetCollectionSettings()
             if let e = uploader.lastError, Managed.metricsConfigured {
                 Label(e, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
@@ -273,6 +274,7 @@ struct FleetSettingsCard: View {
             Text(FleetView.headline(store: model.fleet, uploader: model.fleet.uploader)
                  + (Managed.metricsConfigured ? "" : " Your organisation can turn it on with a configuration profile."))
                 .font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            SupportCodeView()
             FleetCollectionSettings()
             Button(Managed.metricsConfigured ? "See what is sent" : "See what would be sent") { FleetWindow.show(model) }
         }
@@ -302,6 +304,44 @@ struct FleetCollectionSettings: View {
             Text(label).font(.callout.weight(.semibold))
             Text(value).font(.callout)
             Text(Managed.isSet(key) ? "Set by your organisation" : "Default").font(.callout).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// The code the service desk finds this Mac by in the fleet console, with a Copy button. With
+/// MetricsAnonymous on it is the anonymous ID, grouped so it can be read out over the phone; the
+/// organisation never sees the serial, so the person chooses whether to give it. Otherwise it is
+/// the serial number. Hidden while fleet metrics are off: nothing is sent, so there is nothing to find.
+struct SupportCodeView: View {
+    @State private var copied = false
+
+    static var code: String? {
+        guard Managed.metricsConfigured, let serial = FleetUploader.serial else { return nil }
+        return Managed.fleetPolicy.deviceID(serial: serial)
+    }
+
+    var body: some View {
+        if let code = Self.code {
+            let anonymous = Managed.fleetPolicy.anonymous
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 12) {
+                    Label("Support code", systemImage: "person.badge.key.fill").font(.callout.weight(.semibold))
+                    Text(FleetPolicy.spoken(code)).font(.title3.monospaced().weight(.semibold)).textSelection(.enabled)
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(code, forType: .string)
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
+                    } label: {
+                        Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    }
+                    .buttonStyle(.bordered)
+                }
+                Text(anonymous
+                     ? "Your organisation sees this Mac only by this code, not by your name or serial number. If you want IT support to look at this Mac, read them this code."
+                     : "IT support can find this Mac in the fleet console by this code, which is its serial number.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

@@ -256,7 +256,7 @@ struct AboutView: View {
             ("Cores and memory", "\(Int(model.cores)) cores, \(ReportDocument.bytes(ProcessInfo.processInfo.physicalMemory)) memory"),
             ("macOS", "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"),
             ("Mac up for", Self.duration(ProcessInfo.processInfo.systemUptime)),
-        ]
+        ] + (SupportCodeView.code.map { [("Support code", FleetPolicy.spoken($0))] } ?? [])
     }
 
     private var detailText: String {

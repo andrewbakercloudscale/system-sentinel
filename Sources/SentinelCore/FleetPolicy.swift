@@ -44,6 +44,19 @@ public struct FleetPolicy: Equatable, Sendable {
         anonymous ? Self.anonymousID(serial: serial, salt: salt) : serial
     }
 
+    /// The ID grouped in fours so a person can read it out over the phone:
+    /// "ANON 1A2B 3C4D 5E6F 7A8B". A serial number is left as it is. The console accepts either form.
+    public static func spoken(_ id: String) -> String {
+        guard id.hasPrefix("ANON"), id.count == 20 else { return id }
+        let hex = Array(id.dropFirst(4))
+        return "ANON " + stride(from: 0, to: 16, by: 4).map { String(hex[$0..<$0 + 4]) }.joined(separator: " ")
+    }
+
+    /// The ID back from what someone typed or read out: spaces and dashes dropped, capitals.
+    public static func unspoken(_ text: String) -> String {
+        text.uppercased().filter { !$0.isWhitespace && $0 != "-" }
+    }
+
     /// The report with what the organisation turned off taken out. Safe to apply twice.
     public func apply(_ r: FleetReport) -> FleetReport {
         var r = r

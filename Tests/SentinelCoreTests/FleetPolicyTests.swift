@@ -78,4 +78,15 @@ final class FleetPolicyTests: XCTestCase {
         // A full batch goes anyway.
         XCTAssertTrue(FleetSend.due(now: now, pending: FleetSend.batch, lastSent: now.addingTimeInterval(-60), metered: false, failures: 0, lastTry: nil, every: 3600))
     }
+
+    func testSupportCodeReadsOutAndBack() {
+        let a = FleetPolicy.anonymousID(serial: "C02XK1ABJG5H", salt: "acme")
+        let spoken = FleetPolicy.spoken(a)
+        XCTAssertEqual(spoken.count, 24)
+        XCTAssertTrue(spoken.hasPrefix("ANON "))
+        XCTAssertEqual(spoken.split(separator: " ").count, 5)
+        XCTAssertEqual(FleetPolicy.unspoken(spoken), a)
+        XCTAssertEqual(FleetPolicy.unspoken(spoken.lowercased().replacingOccurrences(of: " ", with: "-")), a)
+        XCTAssertEqual(FleetPolicy.spoken("C02XK1ABJG5H"), "C02XK1ABJG5H")  // a serial stays as it is
+    }
 }

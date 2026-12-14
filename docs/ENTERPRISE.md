@@ -84,6 +84,12 @@ no names are shown for those Macs. Points to know:
   write a file of that name. So the serial is still in the names of the raw uploads, kept for
   `--raw-days` (default 7); the merge job replaces it with the anonymous ID, and the merged data
   and the console never hold it. Use a short `--raw-days` (1 is enough) with anonymous IDs.
+- **Support code.** Settings → Fleet metrics and About show the person their Mac's code
+  (`ANON 1A2B 3C4D 5E6F 7A8B`, grouped to read out over the phone) with a Copy button. When
+  they call the service desk and choose to give it, type it into the console's search box,
+  with or without the spaces, to open that Mac's page. Without `MetricsAnonymous` the support
+  code is the serial number. Anonymous mode suits fleet-level trends; it rules out proactive
+  calls to a named person, because the console never knows who has which Mac.
 - A Mac could write another anonymous ID into its own file (it would need the salt and the
   other Mac's serial). It can only ever claim an `ANON` ID, never a serial.
 

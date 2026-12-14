@@ -743,9 +743,10 @@ async function insightsView() {
 // ---------------- Macs ----------------
 async function macsView(filter = "") {
   const macs = await fleet();
-  const f = filter.toLowerCase();
-  const rows = f ? macs.filter(m => [m.person, m.serial, m.office, m.department, m.model].some(x => String(x || "").toLowerCase().includes(f))) : macs;
-  view().innerHTML = pageHead(`Macs ${count(rows.length)}`, `Lowest score first. Click a Mac for its page.`, `<input id="mf" type="search" placeholder="Filter by name, office, model" value="${esc(filter)}">`) + `<div class="card"><div id="mt"></div></div>`;
+  const f = filter.toLowerCase(), squashed = f.replace(/[\s-]/g, "");
+  const rows = f ? macs.filter(m => [m.person, m.serial, m.office, m.department, m.model].some(x => String(x || "").toLowerCase().includes(f))
+    || (squashed.length >= 4 && String(m.serial || "").toLowerCase().includes(squashed))) : macs;
+  view().innerHTML = pageHead(`Macs ${count(rows.length)}`, `Lowest score first. Click a Mac for its page.`, `<input id="mf" type="search" placeholder="Filter by name, support code, office, model" value="${esc(filter)}">`) + `<div class="card"><div id="mt"></div></div>`;
   $("#mf").oninput = e => { clearTimeout(macsView.t); macsView.t = setTimeout(() => macsView(e.target.value).then(() => { const i = $("#mf"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }), 200); };
   table($("#mt"), rows, [
     { key: "person", label: "Person", fmt: r => `<span class="pc">${avatar(r.person)}<span><b>${esc(r.person)}</b><span class="sub">${esc(r.serial)}</span></span></span>` },
@@ -899,7 +900,8 @@ async function start() {
   $("#days").onchange = e => { state.days = +e.target.value; try { localStorage.setItem("days", state.days); } catch { } route(); };
   $("#by").onchange = e => { state.by = e.target.value; try { localStorage.setItem("by", state.by); } catch { } route(); };
   $("#search").onchange = e => {
-    const v = e.target.value.trim(), m = v.match(/([A-Z0-9]{6,20})\s*$/);
+    const v = e.target.value.trim(), code = v.replace(/[\s-]/g, "").toUpperCase();
+    const m = /^ANON[0-9A-F]{16}$/.test(code) ? [, code] : v.match(/([A-Z0-9]{6,20})\s*$/);
     if (m) { location.hash = `#mac/${m[1]}`; e.target.value = ""; } else if (v) { macsView(v); }
   };
   $("#passkey").onclick = e => { e.preventDefault(); e.target.closest("details").open = false;
