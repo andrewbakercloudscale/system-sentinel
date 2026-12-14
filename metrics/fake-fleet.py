@@ -20,8 +20,8 @@ console has something to find:
   - people on phone hotspots and Zscaler
   - an ageing tail: Intel MacBook Pros and 8 GB M1 Airs, some stuck on older macOS
   - Macs never restarted, weak home Wi-Fi, old Chrome and System Sentinel versions
-  - security tooling: CrowdStrike Falcon, Jamf Protect, FortiDLP, some on Microsoft Defender too
-    (two scanners, so those Macs pay twice) and a Netskope pilot
+  - security tooling: CrowdStrike Falcon, Jamf Protect and FortiDLP; Falcon is heavy on developer
+    and analyst Macs that also run FortiDLP (both inspect every file a build or data job touches)
   - short-lived processes: developers' build scripts, a few Macs with a runaway helper,
     Microsoft AutoUpdate starting processes on most Macs yesterday 13:00-14:30, and an MDM
     (jamf) policy loop on the Johannesburg office's Macs in the last 45 minutes
@@ -64,16 +64,16 @@ APP_PROFILE = {
     "Microsoft Excel": (6, 300, 1500, 1, None, .5, .2), "Microsoft PowerPoint": (4, 300, 1200, 1, 2, .5, .2),
     "Slack": (3, 300, 900, 1, None, 2, .5), "Safari": (6, 400, 1800, 1, 3, 12, 1), "Zscaler": (4, 150, 400, .2, None, .3, .3),
     # Security tooling: endpoint protection, DLP, secure web gateways.
-    "CrowdStrike Falcon": (3, 200, 450, 2, None, .2, .3), "Microsoft Defender": (9, 400, 900, 6, None, .3, .2),
-    "FortiDLP Agent": (5, 250, 600, 3, None, .1, .4), "Netskope Client": (3, 120, 300, .3, None, .2, .2),
+    "CrowdStrike Falcon": (9, 400, 900, 6, None, .3, .3),
+    "FortiDLP Agent": (5, 250, 600, 3, None, .1, .4),
     "Jamf Protect": (2, 90, 200, 1, None, .1, .1),
 }
 # Which Macs run which security tools (share of Macs), on top of Zscaler.
-SECURITY = {"CrowdStrike Falcon": .95, "FortiDLP Agent": .6, "Microsoft Defender": .25, "Netskope Client": .2, "Jamf Protect": .9}
+SECURITY = {"CrowdStrike Falcon": .95, "FortiDLP Agent": .6, "Jamf Protect": .9}
 VERSIONS = {"Google Chrome": "131.0.6778.86", "Microsoft Teams": "24295.606.3238", "Microsoft Outlook": "16.92",
             "Microsoft Excel": "16.92", "Slack": "4.41.105", "Docker Desktop": "4.36.0", "Xcode": "16.2",
-            "Figma": "124.6.5", "Zscaler": "4.4.0.45", "CrowdStrike Falcon": "7.20.18913", "Microsoft Defender": "101.24112.0002",
-            "FortiDLP Agent": "11.2.1", "Netskope Client": "123.0.0", "Jamf Protect": "6.2.0", "IntelliJ IDEA": "2024.3", "Tableau": "2024.3"}
+            "Figma": "124.6.5", "Zscaler": "4.4.0.45", "CrowdStrike Falcon": "7.20.18913",
+            "FortiDLP Agent": "11.2.1", "Jamf Protect": "6.2.0", "IntelliJ IDEA": "2024.3", "Tableau": "2024.3"}
 
 
 def r(x, n=1):
@@ -168,7 +168,7 @@ def window(m, t0, rnd, state, outage):
     starts = {"count": int(rate * 120), "kernelAvg": r(min(60, 2 + rate * .25 * rnd.uniform(.8, 1.2))),
               "top": [{"name": k, "share": r(v / total)} for k, v in sorted(who.items(), key=lambda x: -x[1])[:5]]}
     # Security tools cost the whole Mac a little: every file opened and process started is checked.
-    sec_cost = {"Microsoft Defender": 6 if "CrowdStrike Falcon" in m["security"] else 2, "FortiDLP Agent": 2, "Netskope Client": 1}
+    sec_cost = {"CrowdStrike Falcon": 6 if "FortiDLP Agent" in m["security"] else 3, "FortiDLP Agent": 2}
     extra = sum(v for k, v in sec_cost.items() if k in m["security"])
     if extra:
         cpu = [min(100, c + extra * rnd.uniform(.5, 1.5)) for c in cpu]
@@ -249,8 +249,8 @@ def window(m, t0, rnd, state, outage):
         # name: (CPU % of a core, memory MB low-high, disk reads when short of memory, graphics %, MB down, MB up)
         cpu_m, mem_lo, mem_hi, reads, gpu_m, down, up = APP_PROFILE.get(name, (5, 150, 900, 1, None, 0.5, 0.1))
         cpu_avg = max(.5, rnd.gauss(cpu_m, cpu_m / 4)) + (rnd.uniform(6, 12) if zs_new and name == "Zscaler" else 0)
-        if name == "Microsoft Defender" and "CrowdStrike Falcon" in m["security"]:
-            cpu_avg += rnd.uniform(8, 20)      # two virus scanners scan each other's files
+        if name == "CrowdStrike Falcon" and "FortiDLP Agent" in m["security"] and m["persona"] in ("developer", "analyst"):
+            cpu_avg += rnd.uniform(8, 20)      # Falcon and FortiDLP both inspect every file a build or data job touches
         if name == "FortiDLP Agent" and short:
             cpu_avg += rnd.uniform(3, 8)
         a = {"name": name, "version": "4.5.0.12" if zs_new and name == "Zscaler" else "129.0.6668.101" if name == "Google Chrome" and m["old_chrome"] else VERSIONS.get(name), "cpuAvg": r(cpu_avg), "cpuMax": r(cpu_avg * rnd.uniform(1.5, 4)),

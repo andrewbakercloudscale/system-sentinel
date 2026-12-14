@@ -499,8 +499,15 @@ a.card:hover, button.card:hover { transform: translateY(-2px); }
 .sc-x { position: absolute; bottom: -20px; left: 0; font-size: 12px; color: var(--muted); white-space: nowrap; }
 
 /* Mac types */
-.hwtable tr.fam td { background: var(--panel-2); border-top: 2px solid var(--line); }
-.hwtable tr.hwsub td:first-child { padding-left: 34px; }
+/* Family › chip › memory, as a tree. */
+.hwtable tr.fam td { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); border-top: 2px solid color-mix(in srgb, var(--accent) 35%, var(--line)); font-size: 16px; }
+.hwtable tr.fam td:first-child { box-shadow: inset 4px 0 0 var(--accent); }
+.hwtable tr.hwchip td:first-child { padding-left: 40px; position: relative; }
+.hwtable tr.hwmem td:first-child { padding-left: 72px; position: relative; }
+.hwtable tr.hwchip td:first-child::before, .hwtable tr.hwmem td:first-child::before { content: ""; position: absolute; top: 0; bottom: 0; border-left: 2px solid var(--line); }
+.hwtable tr.hwchip td:first-child::before { left: 22px; }
+.hwtable tr.hwmem td:first-child::before { left: 54px; }
+.chipname { font-weight: 700; }
 .hwtable .fold { font: inherit; border: 0; background: none; color: var(--muted); cursor: pointer; width: 22px; }
 .subtype { font-weight: 600; }
 
@@ -693,3 +700,19 @@ select:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 40%, 
 .tlegend { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px 24px; margin-top: 12px; }
 .tlegend span { display: flex; align-items: center; gap: 8px; } .tlegend i { width: 11px; height: 11px; border-radius: 50%; display: inline-block; } .tlegend b { margin-left: auto; font-variant-numeric: tabular-nums; }
 @media (max-width: 760px) { .qgrid { grid-template-columns: 1fr 1fr; } .qgrid > b:not(.qg) { display: none; } .qgrid .qg { grid-column: 1 / -1; } }
+
+/* Your security tools (Security page) */
+.sectbl { width: 100%; border-collapse: collapse; margin: 8px 0 12px; }
+.sectbl th { text-align: left; font-size: 13px; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.sectbl td { padding: 8px; border-bottom: 1px solid var(--line); }
+.secadd { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+.secadd input { flex: 1 1 200px; min-width: 0; }
+.secmsg { min-height: 1.4em; margin: 4px 0; font-weight: 600; color: var(--text); }
+.secsave { display: flex; gap: 10px; align-items: center; margin: 4px 0 10px; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn:disabled { opacity: .5; cursor: default; }
+.secknown summary { cursor: pointer; font-weight: 600; margin-top: 6px; }
+.secknown p { margin: 6px 0; }
+
+/* Sign-in: the same living mark as the loading screen. */
+.signin-mark { margin: 0 auto 10px; }

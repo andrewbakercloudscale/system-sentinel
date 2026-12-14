@@ -106,6 +106,7 @@ SELECT serial, IF(ts >= from_iso8601_timestamp('{since}'), 'now', 'before') peri
   sum(reduce(crashes, 0, (a, c) -> a + c.count, a -> a)) crashes,
   approx_percentile(lat, 0.5) lat, avg(loss) loss, approx_percentile(down, 0.5) down, avg(rssi) rssi,
   count_if(link = 'hotspot') * 100.0 / count(*) hotspot_pct, count_if(vpn IS NOT NULL) * 100.0 / count(*) vpn_pct,
+  max_by(link, ts) link_now, max_by(vpn, ts) vpn_now, max_by(rssi, ts) rssi_now, max_by(lat, ts) lat_now,
   count_if(rssi < -70) * 100.0 / greatest(count(rssi), 1) weak_pct, sum(dnsfail) dnsfail, approx_percentile(lan, 0.5) lan,
   sum(memory.warningminutes) warn_min, max_by(storage.scan.fulldiskaccess, IF(storage.scan IS NULL, NULL, ts)) fda,
   avg(rate) start_rate, approx_percentile(rate, 0.95) start_p95, count_if(rate >= 30) * 100.0 / count(*) storm_pct,
@@ -323,12 +324,57 @@ SECURITY_RE = ("crowdstrike|falcon|sentinel ?one|sentineld|defender|wdav|sophos|
                "|nightfall|varonis|zscaler|netskope|umbrella|anyconnect|cisco secure|globalprotect|pangps|cloudflare warp|menlo"
                "|tanium|qualys|rapid7|ir_agent|tenable|nessus|wazuh|osquery|elastic (agent|endpoint)|splunk|absolute|beyondtrust"
                "|cyberark|nexthink|santa|little snitch|lulu")
-SEC = f"regexp_like(lower(x.name), '{SECURITY_RE}')"
+
+# The company's own additions, made on the Security page: {"custom": [{"match", "name", "kind"}]}.
+# "match" is part of the program's name as the Macs report it, compared without case.
+TOOLS_KEY = "config/security-tools.json"
+KINDS = ("edr", "dlp", "net", "mgmt")
+MATCH_OK = re.compile(r"[A-Za-z0-9 ._+()&-]{2,60}")
+s3 = boto3.client("s3")
 
 
-def q_security(days):
+def custom_tools():
+    try:
+        body = s3.get_object(Bucket=os.environ["BUCKET"], Key=TOOLS_KEY)["Body"].read()
+        return [t for t in json.loads(body).get("custom", []) if MATCH_OK.fullmatch(t.get("match", ""))]
+    except s3.exceptions.NoSuchKey:
+        return []
+
+
+def sec_filter(custom):
+    """The SQL test for a security tool: the built-in list plus the company's own names, taken literally."""
+    extra = "".join("|" + re.sub(r"([.+()&-])", r"\\\1", t["match"].lower()) for t in custom)
+    return f"regexp_like(lower(x.name), '{SECURITY_RE}{extra}')"
+
+
+def save_tools(event):
+    """POST security-tools: replace the company's list. The custom header keeps other sites from posting it."""
+    if (event.get("headers") or {}).get("x-sentinel") != "1":
+        return reply(403, {"error": "missing x-sentinel header"})
+    try:
+        raw = event.get("body") or ""
+        if event.get("isBase64Encoded"):
+            raw = base64.b64decode(raw).decode()
+        items = json.loads(raw).get("custom", [])
+    except (ValueError, AttributeError):
+        return reply(400, {"error": "body must be JSON {custom: [...]}"})
+    out = []
+    for t in items[:200] if isinstance(items, list) else []:
+        m, n, k = str(t.get("match", "")).strip(), str(t.get("name", "")).strip()[:60], t.get("kind")
+        if not MATCH_OK.fullmatch(m):
+            return reply(400, {"error": f"'{m[:60]}': use 2-60 letters, digits, spaces or . _ + ( ) & -"})
+        if k not in KINDS:
+            return reply(400, {"error": f"kind must be one of {', '.join(KINDS)}"})
+        out.append({"match": m, "name": n or m, "kind": k})
+    s3.put_object(Bucket=os.environ["BUCKET"], Key=TOOLS_KEY, ContentType="application/json",
+                  Body=json.dumps({"custom": out}, indent=1).encode())
+    return reply(200, {"custom": out})
+
+
+def q_security(days, custom=()):
     """Security tooling across the estate: what each tool costs the Macs running it, per Mac, and by hour."""
     b = base(days)
+    SEC = sec_filter(custom)
     a = f"""
 , a AS (SELECT s.serial, s.ts, s.score, s.cpu.p95 maccpu, s.memory.swapinmb swapin, x.name, coalesce(x.version, '') version,
                x.cpuavg, x.cpumax, x.memorymaxmb, x.pageinmb, coalesce(x.netdownmb, 0) + coalesce(x.netupmb, 0) netmb
@@ -492,6 +538,11 @@ def handler(event, context):
     if not signed_in(event):
         return reply(401, {"error": "signed out"})
     path = event.get("rawPath", "").rstrip("/").rsplit("/", 1)[-1]
+    method = event.get("requestContext", {}).get("http", {}).get("method", "GET")
+    if path == "security-tools":
+        return save_tools(event) if method == "POST" else reply(200, {"custom": custom_tools()})
+    if method != "GET":
+        return reply(405, {"error": "GET only"})
     q = event.get("queryStringParameters") or {}
     try:
         days = min(90, max(1, int(q.get("days", "7"))))
@@ -530,7 +581,8 @@ def handler(event, context):
             months = 12
         queries = q_hardware(days, months)
     elif path == "security":
-        queries = q_security(days)
+        custom = custom_tools()
+        queries = q_security(days, custom)
     elif path == "urgent":
         try:
             minutes = int(q.get("minutes", "60"))
@@ -551,6 +603,8 @@ def handler(event, context):
     except Exception as e:  # noqa: BLE001 - shown to the signed-in admin as is
         print(json.dumps({"path": path, "error": str(e)}))
         return reply(500, {"error": str(e)})
+    if path == "security":
+        out["custom"] = custom
     out["meta"] = {"days": days, "by": by, "timeZone": TZ, "seconds": round(time.time() - started, 1),
                    "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
     return reply(200, out)

@@ -254,6 +254,8 @@ Resources:
                 Action: "s3:GetObject"
                 Resource: [!Sub "${Bucket.Arn}/merged/*", !Sub "${Bucket.Arn}/directory/*", !Sub "${Bucket.Arn}/athena/*"]
               - {Effect: Allow, Action: ["s3:PutObject", "s3:AbortMultipartUpload"], Resource: !Sub "${Bucket.Arn}/athena/*"}
+              # The company's own security tools, kept and changed from the Security page.
+              - {Effect: Allow, Action: ["s3:GetObject", "s3:PutObject"], Resource: !Sub "${Bucket.Arn}/config/*"}
               - {Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: !Ref SessionSecret}
   ApiFunction:
     Type: AWS::Lambda::Function
@@ -266,7 +268,7 @@ Resources:
       MemorySize: 512
       Timeout: 28
       Role: !GetAtt ApiRole.Arn
-      Environment: {Variables: {WORKGROUP: !Ref WorkGroup, DATABASE: !Ref Database, TIME_ZONE: !Ref TimeZone, SECRET_ARN: !Ref SessionSecret}}
+      Environment: {Variables: {WORKGROUP: !Ref WorkGroup, DATABASE: !Ref Database, TIME_ZONE: !Ref TimeZone, SECRET_ARN: !Ref SessionSecret, BUCKET: !Ref Bucket}}
   ApiLogs:
     Type: AWS::Logs::LogGroup
     Properties: {LogGroupName: !Sub "/aws/lambda/${ApiFunction}", RetentionInDays: 30}
@@ -286,6 +288,13 @@ Resources:
       ApiId: !Ref HttpApi
       RouteKey: "GET /api/{proxy+}"
       AuthorizationType: NONE   # the API Lambda checks the sign-in cookie itself
+      Target: !Sub "integrations/${ApiIntegration}"
+  ApiSaveRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: "POST /api/security-tools"
+      AuthorizationType: NONE   # cookie plus the x-sentinel header, checked in the Lambda
       Target: !Sub "integrations/${ApiIntegration}"
   ApiStage:
     Type: AWS::ApiGatewayV2::Stage
@@ -452,7 +461,7 @@ Resources:
             TargetOriginId: api
             ViewerProtocolPolicy: https-only
             Compress: true
-            AllowedMethods: [GET, HEAD]
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]   # POST for the security tools list
             CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad      # CachingDisabled
             OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # AllViewerExceptHostHeader
             ResponseHeadersPolicyId: !Ref Headers

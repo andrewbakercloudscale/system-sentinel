@@ -66,6 +66,7 @@ async function addPasskey() {
 function signInPage(msg = "") {
   document.body.classList.add("signed-out");
   view().innerHTML = `<div class="signin card">
+    <div class="pulse signin-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
     <h2>Sign in to System Sentinel Fleet</h2>
     ${msg ? `<p class="error">${esc(msg)}</p>` : ""}
     ${hasPasskeys() ? `<button id="pk" class="primary">Sign in with a passkey</button>` : ""}
@@ -132,21 +133,64 @@ async function ensureSignedIn() {
 
 // ---------------- data ----------------
 const state = { days: 7, by: "office", cache: new Map(), meta: null, fleet: null };
+// Answers are kept in this browser (IndexedDB) for 12 hours. A page draws at once from the kept
+// answer while a fresh one is fetched; if the fresh one differs, the page redraws quietly.
+const SAVED_MS = 12 * 3600 * 1000;
+const idb = (() => {
+  let db;
+  const open = () => db || (db = new Promise((ok, no) => { try { const r = indexedDB.open("sentinel-console", 1); r.onupgradeneeded = () => r.result.createObjectStore("api"); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); } catch (e) { no(e); } }));
+  const tx = (mode, fn) => open().then(d => new Promise((ok, no) => { const t = d.transaction("api", mode); const r = fn(t.objectStore("api")); t.oncomplete = () => ok(r && r.result); t.onerror = () => no(t.error); }));
+  return {
+    get: k => tx("readonly", st => st.get(k)).catch(() => null),
+    set: (k, v) => tx("readwrite", st => st.put(v, k)).catch(() => null),
+    clear: () => tx("readwrite", st => st.clear()).catch(() => null),
+  };
+})();
+const sameData = (a, b) => { const { meta: _a, ...x } = a || {}; const { meta: _b, ...y } = b || {}; return JSON.stringify(x) === JSON.stringify(y); };
+let redrawT;
+function quietRedraw() {
+  clearTimeout(redrawT);
+  redrawT = setTimeout(() => { if (document.querySelector(".report-veil")) return; const y = scrollY; route(true).then(() => scrollTo(0, y)); }, 250);
+}
 async function api(path, params = {}) {
   const q = new URLSearchParams({ days: state.days, by: state.by, ...params });
   const key = `${path}?${q}`;
   if (state.cache.has(key)) return state.cache.get(key);
-  const p = (async () => {
+  const net = (async () => {
     const r = await fetch(`/api/${key}`);
     if (r.status === 401 && !config.local) { signInPage("Your session ended. Sign in again."); throw new Error("signed out"); }
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || j.message || `HTTP ${r.status}`);
+    idb.set(key, { at: Date.now(), j });
+    return j;
+  })();
+  const p = (async () => {
+    const kept = path === "urgent" ? null : await idb.get(key);
+    if (kept && Date.now() - kept.at < SAVED_MS) {
+      const hash = location.hash;
+      net.then(j => {
+        state.cache.set(key, Promise.resolve(j));
+        if (!sameData(j, kept.j) && location.hash === hash) quietRedraw();
+      }).catch(() => { });
+      state.meta = kept.j.meta;
+      return kept.j;
+    }
+    const j = await net;
     state.meta = j.meta;
     return j;
   })();
   state.cache.set(key, p);
   p.catch(() => state.cache.delete(key));
   return p;
+}
+// After the first page, fetch the other pages' answers one by one while the browser is idle,
+// so moving between tabs is instant.
+let warmed = false;
+function warmUp() {
+  if (warmed) return; warmed = true;
+  const list = [["fleet"], ["security"], ["network"], ["apps"], ["heat"], ["dims"], ["power", { range: 30 }], ["hardware", { months: 12 }]];
+  const next = () => { const it = list.shift(); if (!it) return; api(...it).catch(() => { }).finally(() => setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(next, { timeout: 2000 }) : next()), 300)); };
+  setTimeout(next, 1500);
 }
 
 // One row per Mac for this period, with the previous period alongside.
@@ -746,7 +790,7 @@ async function networkView() {
     <div class="card accent" style="--c:var(--net)">${cardHead(`Quality by ${gw()}`, "Each step of the way out, the median over the period: Mac to router, router to the internet, and name lookups. Green fine, amber noticeable, red people feel it.")}<div id="quality"></div></div>
     <div class="card accent" style="--c:var(--dns)">${cardHead("DNS doctor", "Name lookups across the fleet: every Mac looks one up every few minutes through its own resolver.")}<div id="dnsdoc"></div></div>
     <div class="card accent" style="--c:var(--good)">${cardHead("Speed", `Median download and upload the Macs measured, ${state.days <= 14 ? "each hour" : "each day"}. Nights and weekends left out.`, segBtns([["all", "Fleet"], ...groups.map(g => [g, esc(g)])], netSpeedG, "spg"))}<div id="speedchart"></div></div>
-    <div class="card accent" style="--c:var(--heat)">${cardHead("Top talkers", "Apps that moved the most data over the internet this period, all Macs together. Zero-trust clients and VPNs (Zscaler, Netskope) carry other apps' traffic, so they are listed separately.")}<div id="talkers"></div></div>
+    <div class="card accent" style="--c:var(--heat)">${cardHead("Top talkers", "Apps that moved the most data over the internet this period, all Macs together. Zero-trust clients and VPNs such as Zscaler carry other apps' traffic, so they are marked.")}<div id="talkers"></div></div>
     <div class="card accent" style="--c:var(--cpu)">${cardHead("Internet traffic by app", `Data each app moved over the internet, ${state.days <= 14 ? "per hour" : "per day"}, all Macs together.`, segBtns([["down", "Download"], ["up", "Upload"], ["both", "Both"]], netDir, "ndir"))}<div id="traffic"></div></div>
     ${z ? `<div class="card">${cardHead(`${esc(z)} versus direct`, `The same ${gw()}, the same hours: what the ${esc(z)} path adds. Hotspots left out.`)}<div id="zs"></div></div>` : ""}
     <div class="card">${cardHead("Every path", `Each ${gw()}'s time in use split by path (Zscaler or direct) and link. Share = part of that ${gw()}'s time; per Mac a day = average time each of its Macs spent on it. Local = Mac to router. Weak Wi-Fi = share of the time under -70 dBm.`)}<div id="paths"></div></div>`;
@@ -1047,13 +1091,25 @@ async function drawImpact(el, app, apps, onPick, title = "Change impact") {
 }
 
 // ---------------- Macs ----------------
+// How a Mac was connected in its latest report: Wi-Fi (with signal), cable, or a phone's hotspot, and any VPN.
+// The Wi-Fi network's name (SSID) is never sent, by design.
+function connCell(r) {
+  const on = r.last_seen && Date.now() - new Date(r.last_seen) < 30 * 60000;
+  const seen = on ? `<span class="good">Online now</span>` : `<span class="muted">Last seen ${esc(ago(r.last_seen))}</span>`;
+  const l = r.link_now, rs = r.rssi_now == null ? null : num(r.rssi_now);
+  const what = l === "hotspot" ? `<b class="warn">Phone hotspot</b>` : l === "wifi" ? `<b>Wi-Fi</b> <span class="${rs != null && rs < -70 ? "warn" : ""}">${rs != null ? `${f0(rs)} dBm${rs < -70 ? " weak" : ""}` : ""}</span>` : l === "ethernet" ? `<b>Cable</b>` : l ? `<b>${esc(l)}</b>` : `<span class="muted">Unknown</span>`;
+  const extra = [r.vpn_now ? `via ${esc(r.vpn_now)}` : "", num(r.hotspot_pct) >= 10 && l !== "hotspot" ? `hotspot ${f0(num(r.hotspot_pct))}% of the time` : ""].filter(Boolean).join(" · ");
+  return `${what}<span class="sub">${seen}${extra ? ` · ${extra}` : ""}</span>`;
+}
 async function macsView(filter = "") {
   const { macs } = await careData();
   const f = filter.toLowerCase(), squashed = f.replace(/[\s-]/g, "");
   const rows = f ? macs.filter(m => [m.person, m.serial, m.office, m.department, m.model].some(x => String(x || "").toLowerCase().includes(f))
     || (squashed.length >= 4 && String(m.serial || "").toLowerCase().includes(squashed))) : macs;
-  view().innerHTML = pageHead(`People ${count(rows.length)}`, `Help a caller: type their name, serial or support code, then open their page for a diagnosis. Lowest score first.`) +
-    `<div class="card caller"><label for="mf">Who is calling?</label><input id="mf" type="search" autocomplete="off" placeholder="Name, serial, support code, office or model" value="${esc(filter)}"></div><div class="card"><div id="mt"></div></div>`;
+  view().innerHTML = pageHead(`Investigate a person ${count(rows.length)}`, `Someone says their Mac is slow? Find them here and open their Mac's page for a diagnosis: what is wrong, since when, and what to do.`) +
+    `<div class="card caller"><label for="mf">Who is calling?</label>
+      ${explain(`Every Mac that reported ${periodText()}, worst score first. Type to narrow it down: the person's name, their Mac's serial number, the <b>support code</b>, an office, a department or a model. Click a row for that Mac's page: its score over time, what slowed it (memory, processor, heat, Wi-Fi, office network, internet, name lookups), the apps and security tools that cost it most, crashes, battery and disk, and a plain-English diagnosis with the next step.`,
+        `The support code is for companies that report without names: the person reads it out from System Sentinel's About window (for example "ANON 1A2B 3C4D 5E6F 7A8B"), and you type it here, with or without spaces. Score: 100 is no time lost; the columns show which part held them back, so you know before you call whether it is the Mac, the network or an app.`)}<input id="mf" type="search" autocomplete="off" placeholder="Name, serial, support code, office or model" value="${esc(filter)}"></div><div class="card"><div id="mt"></div></div>`;
   $("#mf").oninput = e => { clearTimeout(macsView.t); macsView.t = setTimeout(() => macsView(e.target.value).then(() => { const i = $("#mf"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }), 200); };
   table($("#mt"), rows, [
     { key: "person", label: "Person", fmt: r => `<span class="pc">${avatar(r.person)}<span><b>${esc(r.person)}</b><span class="sub">${esc(r.serial)}</span></span></span>` },
@@ -1061,6 +1117,7 @@ async function macsView(filter = "") {
     { key: "model", label: "Mac", fmt: r => `${esc(r.chip)}<span class="sub">${f0(r.memgb)} GB · macOS ${esc(r.macos)}</span>`, sort: r => r.memgb },
     { key: "score", label: "Score", num: true, fmt: r => `${badge(r.score)}${r.delta != null && Math.abs(r.delta) >= 3 ? ` <span class="${r.delta > 0 ? "up" : "down"}">${r.delta > 0 ? "▲" : "▼"}${f0(Math.abs(r.delta))}</span>` : ""}` },
     { key: "rnet", label: "Network", num: true, sort: r => r.res.net, fmt: r => badge(r.res.net) },
+    { key: "link_now", label: "Connection", sort: r => r.link_now || "", fmt: r => connCell(r) },
     { key: "rmem", label: "Memory", num: true, sort: r => r.res.mem, fmt: r => badge(r.res.mem) },
     { key: "rcpu", label: "Processor", num: true, sort: r => r.res.cpu, fmt: r => badge(r.res.cpu) },
     { key: "free_gb", label: "Free disk", num: true, fmt: r => badge(r.res.disk, `${f0(r.free_gb)} GB`) },
@@ -1173,10 +1230,10 @@ function aboutView() {
 }
 
 // ---------------- routing ----------------
-async function route() {
+async function route(quiet = false) {
   const h = location.hash.slice(1) || "overview";
   document.querySelectorAll("#tabs a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + h.split("/")[0] || (h.startsWith("mac/") && a.getAttribute("href") === "#macs")));
-  view().innerHTML = loader();
+  if (!quiet) view().innerHTML = loader();
   try {
     if (h === "overview") await overview();
     else if (h === "issues") await issuesView();
@@ -1196,6 +1253,7 @@ async function route() {
     else if (h.startsWith("mac/")) await macView(h.slice(4));
     else await overview();
     polish();
+    warmUp();
   } catch (e) {
     view().innerHTML = `<p class="error">Could not load this page: ${esc(e.message)}</p>`;
   }
@@ -1229,7 +1287,7 @@ async function start() {
   };
   $("#passkey").onclick = e => { e.preventDefault(); e.target.closest("details").open = false;
     addPasskey().then(() => alertBar("Passkey added. Next time, sign in with it."), err => err.name === "NotAllowedError" || alertBar(err.message)); };
-  $("#signout").onclick = async e => { e.preventDefault(); e.target.closest("details").open = false; await auth("logout", {}).catch(() => { }); me = null; signInPage(); };
+  $("#signout").onclick = async e => { e.preventDefault(); e.target.closest("details").open = false; await auth("logout", {}).catch(() => { }); me = null; state.cache.clear(); await idb.clear(); signInPage(); };
   addEventListener("hashchange", () => { if (config.local || (me && !document.body.classList.contains("signed-out"))) route(); });
   if (config.local) { setWho("Local preview"); return route(); }
   try { if (await ensureSignedIn()) signedIn(); } catch (e) { signInPage(e.message); }

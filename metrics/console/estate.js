@@ -33,11 +33,69 @@ const SEC_TOOLS = [
   [/cyberark/i, "CyberArk EPM", "mgmt"], [/nexthink/i, "Nexthink", "mgmt"], [/santa/i, "Santa", "mgmt"],
   [/little snitch|lulu/i, "Network firewall app", "mgmt"],
 ];
-const secTool = name => { const t = SEC_TOOLS.find(([re]) => re.test(name || "")); return t ? { product: t[1], kind: t[2] } : { product: name, kind: "mgmt" }; };
+// The company's own additions (Security page, "Your security tools"), checked before the built-in list.
+let SEC_CUSTOM = [];
+const secTool = name => {
+  const n = (name || "").toLowerCase();
+  const c = SEC_CUSTOM.find(t => n.includes(t.match.toLowerCase()));
+  if (c) return { product: c.name || c.match, kind: SEC_KINDS[c.kind] ? c.kind : "mgmt", custom: true };
+  const t = SEC_TOOLS.find(([re]) => re.test(name || "")); return t ? { product: t[1], kind: t[2] } : { product: name, kind: "mgmt" };
+};
+
+// ---------------- Your security tools: the built-in list plus the company's own ----------------
+let secDraft = null;   // the list being edited; null when it matches what is saved
+const secSame = () => JSON.stringify(secDraft) === JSON.stringify(SEC_CUSTOM);
+function secToolsCard() {
+  const d = secDraft || SEC_CUSTOM;
+  const known = Object.keys(SEC_KINDS).map(k => `<p><b>${SEC_KINDS[k].name}:</b> ${[...new Set(SEC_TOOLS.filter(t => t[2] === k).map(t => t[1]))].map(esc).join(", ")}</p>`).join("");
+  return `<div class="card accent" style="--c:var(--lan)" id="sectools">${cardHead(`Your security tools ${count(d.length)}`, "Which programs count as security tools on this page and in each person's diagnosis.")}
+    ${explain(`System Sentinel already knows ${new Set(SEC_TOOLS.map(t => t[1])).size} common tools by name. Add your company's own: type part of the program's name as it appears on the Apps or Processes page (for example <b>acme-agent</b> or <b>com.acme.scanner</b>), how to show it, and what kind of tool it is.`, "Then its cost to each Mac is counted here, with the vendor tools, and not blamed on the person.")}
+    ${d.length ? `<table class="sectbl"><thead><tr><th>Program name contains</th><th>Shown as</th><th>Kind</th><th></th></tr></thead><tbody>${d.map((t, i) => `<tr><td><b>${esc(t.match)}</b></td><td>${esc(t.name)}</td><td>${kindTag(t.kind)}</td><td><button class="btn" data-secdel="${i}">Remove</button></td></tr>`).join("")}</tbody></table>` : `<p class="empty">None added yet: only the built-in list is used.</p>`}
+    <form class="secadd" id="secadd">
+      <input id="secm" list="secapps" placeholder="Program name contains" maxlength="60" required>
+      <input id="secn" placeholder="Shown as (optional)" maxlength="60">
+      <select id="seck">${Object.entries(SEC_KINDS).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join("")}</select>
+      <button class="btn">Add</button><datalist id="secapps"></datalist>
+    </form>
+    <p class="secmsg" id="secmsg" role="status"></p>
+    <div class="secsave"><button class="btn primary" id="secsave" ${secDraft && !secSame() ? "" : "disabled"}>Save</button><button class="btn" id="secrevert" ${secDraft && !secSame() ? "" : "disabled"}>Revert</button>${secDraft && !secSame() ? `<span class="muted">Not saved yet</span>` : ""}</div>
+    <details class="secknown"><summary>The built-in list</summary>${known}</details></div>`;
+}
+function wireSecTools(redraw) {
+  const box = $("#sectools"); if (!box) return;
+  const msg = t => { $("#secmsg").textContent = t; };
+  box.querySelector("#secm").addEventListener("focus", async () => {
+    const dl = $("#secapps"); if (dl.children.length) return;
+    try { const j = await api("apps"); dl.innerHTML = [...new Set((j.apps || j.usage || []).map(a => a.name))].filter(n => n && !secTool(n).custom && !SEC_TOOLS.some(([re]) => re.test(n))).slice(0, 300).map(n => `<option value="${esc(n)}">`).join(""); } catch { }
+  }, { once: true });
+  box.querySelector("#secadd").addEventListener("submit", e => {
+    e.preventDefault();
+    const m = $("#secm").value.trim(), n = $("#secn").value.trim(), k = $("#seck").value;
+    if (!/^[A-Za-z0-9 ._+()&-]{2,60}$/.test(m)) return msg("Use 2 to 60 letters, digits, spaces or . _ + ( ) & -");
+    const d = [...(secDraft || SEC_CUSTOM)];
+    if (d.some(t => t.match.toLowerCase() === m.toLowerCase())) return msg(`"${m}" is already on the list.`);
+    d.push({ match: m, name: n || m, kind: k }); secDraft = d; redraw();
+  });
+  box.querySelectorAll("[data-secdel]").forEach(b => b.addEventListener("click", () => { const d = [...(secDraft || SEC_CUSTOM)]; d.splice(+b.dataset.secdel, 1); secDraft = d; redraw(); }));
+  $("#secrevert").addEventListener("click", () => { secDraft = null; redraw(); });
+  $("#secsave").addEventListener("click", async () => {
+    const b = $("#secsave"); b.disabled = true; msg("Saving…");
+    try {
+      const r = await fetch("/api/security-tools", { method: "POST", headers: { "content-type": "application/json", "x-sentinel": "1" }, body: JSON.stringify({ custom: secDraft || [] }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      SEC_CUSTOM = j.custom; secDraft = null;
+      for (const k of [...state.cache.keys()]) if (k.startsWith("security?")) state.cache.delete(k);
+      await securityView();
+      $("#secmsg") && ($("#secmsg").textContent = "Saved. The page now counts them.");
+    } catch (e) { msg(`Not saved: ${e.message}`); b.disabled = false; }
+  });
+}
 const kindTag = k => `<span class="cause"><i style="background:var(${SEC_KINDS[k].color})"></i>${SEC_KINDS[k].name}</span>`;
 
 // Each Mac's security tools, with what the same tool costs a typical Mac and whether it runs two scanners.
 function attachSecurity(macs, sec) {
+  if (sec.custom) SEC_CUSTOM = sec.custom;
   const by = new Map(macs.map(m => [m.serial, m]));
   const peer = Object.fromEntries((sec.tools || []).map(t => [t.name, num(t.cpu)]));
   for (const m of macs) { m.security = []; m.sec_cpu = 0; }
@@ -266,9 +324,11 @@ const SEC_HEAT = [[0, "#bbf7d0", "Under 2%"], [2, "#fde68a", "2–5%"], [5, "#fb
 const secHeat = v => SEC_HEAT.reduce((c, [lo, col]) => v >= lo ? col : c, SEC_HEAT[0][1]);
 async function securityView() {
   const [{ macs }, sec, net] = await Promise.all([careData(), api("security"), api("network").catch(() => ({ paths: [] }))]);
+  SEC_CUSTOM = sec.custom || [];
   const total = macs.length || 1;
   const tools = (sec.tools || []).map(t => ({ ...t, ...secTool(t.name), macs: num(t.macs), reports: num(t.reports), versions: num(t.versions), cpu: num(t.cpu), cpu95: num(t.cpu95), cpumax: num(t.cpumax), mem: num(t.mem), pagein_h: num(t.pagein_h), net_h: num(t.net_h), score: num(t.score), maccpu: num(t.maccpu) }));
-  if (!tools.length) { view().innerHTML = pageHead("Security", "Security tooling across the estate.") + `<div class="card"><p class="empty">No known security tools were seen in this period.</p></div>`; return; }
+  const redrawTools = () => { $("#sectools").outerHTML = secToolsCard(); wireSecTools(redrawTools); };
+  if (!tools.length) { view().innerHTML = pageHead("Security", "Security tooling across the estate.") + `<div class="card"><p class="empty">No known security tools were seen in this period.</p></div>` + secToolsCard(); wireSecTools(redrawTools); return; }
   // With and without: the same fleet, the Macs running a tool against the ones that don't.
   for (const t of tools) {
     const on = macs.filter(m => (m.security || []).some(x => x.name === t.name)), off = macs.filter(m => !(m.security || []).some(x => x.name === t.name));
@@ -331,7 +391,9 @@ async function securityView() {
       ${explain("Each tool's versions in use, with what they cost.", "Security agents update themselves. A heavy new version shows up here before people call.")}
       <div class="grid g2">${verRows.map(({ t, vs }) => `<div><h3>${esc(t.product)}</h3><ul class="list">${vs.map((v, i) => { const prev = vs[i + 1]; const worse = prev && v.cpu > prev.cpu * 1.3 && v.cpu - prev.cpu >= 2; return `<li><span><b>${esc(v.version || "unknown")}</b> <span class="muted">${v.macs} Mac${v.macs === 1 ? "" : "s"}</span>${worse ? ` <span class="fpill s3">+${f0(v.cpu - prev.cpu)}% processor</span>` : ""}</span><b>${f1(v.cpu)}% · ${badge(v.score)}</b></li>`; }).join("")}</ul></div>`).join("")}</div></div>` : ""}
     <div class="card accent" style="--c:var(--accent)" id="secimpact"></div>
-    <div class="card">${cardHead("Every tool", "Click a column to sort.")}<div id="t"></div></div>`;
+    <div class="card">${cardHead("Every tool", "Click a column to sort.")}<div id="t"></div></div>
+    ${secToolsCard()}`;
+  wireSecTools(redrawTools);
   const multiV = tools.filter(t => t.versions > 1).map(t => t.name);
   if (!secImpactApp || !tools.some(t => t.name === secImpactApp)) secImpactApp = multiV[0] || tools[0].name;
   drawImpact($("#secimpact"), secImpactApp, [...multiV, ...tools.map(t => t.name).filter(n => !multiV.includes(n))], a => { secImpactApp = a; }, "Security tool versions over time");
@@ -478,16 +540,20 @@ async function hardwareView() {
   const perf = (h.perf || []).map(r => ({ ...r, ...macType(r.model, r.chip), memgb: num(r.memgb), macs: num(r.macs), reports: num(r.reports), score: num(r.score), cpu: num(r.cpu), mem: num(r.mem), swap_h: num(r.swap_h), watts: num(r.watts), gpu: num(r.gpu), starts: num(r.starts) }));
   const mix = (h.mix || []).map(r => ({ ...r, ...macType(r.model, r.chip), memgb: num(r.memgb), macs: num(r.macs) }));
   for (const m of macs) Object.assign(m, { type: macType(m.model, m.chip) });
-  // Family, then subtype (family + chip), then memory.
-  const fams = new Map();
-  for (const m of macs) {
-    const f = m.type.family; if (!fams.has(f)) fams.set(f, new Map());
-    const k = `${m.type.sub} · ${f0(m.memgb)} GB`; const g = fams.get(f); if (!g.has(k)) g.set(k, []); g.get(k).push(m);
-  }
+  // Family, then chip, then memory: MacBook Air › M2 › 8 GB.
   const stat = ms => ({ n: ms.length, score: fleetScore(ms), mem: avgOf(ms.map(m => m.res.mem)), cpu: avgOf(ms.map(m => m.res.cpu)), net: avgOf(ms.map(m => m.res.net)),
     cpuUse: avgOf(ms.map(m => m.cpu_avg)), memUse: avgOf(ms.map(m => m.mem_used)), slow: avgOf(ms.map(m => m.slow_pct)), crashes: avgOf(ms.map(m => appCrashes(m).n)),
     battery: avgOf(ms.map(m => m.battery)), age: avgOf(ms.map(m => macAge(m))), due: ms.filter(m => (replaceIn(m).bucket ?? 99) <= 3).length });
-  const famRows = [...fams.entries()].map(([f, g]) => ({ f, ms: [...g.values()].flat(), s: stat([...g.values()].flat()), subs: [...g.entries()].map(([k, ms]) => ({ k, ms, s: stat(ms) })).sort((a, b) => b.s.n - a.s.n) })).sort((a, b) => b.s.n - a.s.n);
+  // Newest chip first: M3 Max, M3 Pro, M3, M2 … M1, then Intel.
+  const chipRank = c => { const g = /M(\d+)/.exec(c); return g ? +g[1] * 10 + (/Ultra/.test(c) ? 3 : /Max/.test(c) ? 2 : /Pro/.test(c) ? 1 : 0) : /i9/.test(c) ? -1 : /i7/.test(c) ? -2 : -3; };
+  const group = (ms, key) => { const g = new Map(); for (const m of ms) { const k = key(m); if (!g.has(k)) g.set(k, []); g.get(k).push(m); } return g; };
+  const famRows = [...group(macs, m => m.type.family).entries()].map(([f, ms]) => ({
+    f, ms, s: stat(ms),
+    chips: [...group(ms, m => m.type.sub.replace(f + " ", "")).entries()].map(([c, cms]) => ({
+      c, ms: cms, s: stat(cms), mems: [...group(cms, m => f0(m.memgb)).entries()].map(([g, gms]) => ({ g: +g, ms: gms, s: stat(gms) })).sort((a, b) => b.g - a.g),
+    })).sort((a, b) => chipRank(b.c) - chipRank(a.c)),
+  })).sort((a, b) => b.s.n - a.s.n);
+  for (const f of famRows) f.subs = f.chips.flatMap(c => c.mems);
   const best = Math.max(...famRows.flatMap(f => f.subs.map(x => x.s.score)));
   const row = (label, s, cls, ms, title) => `<tr class="${cls} pickrow" ${drill(title, ms, m => `${causeTag(m.cause)} ${badge(m.score)}`, "Every Mac of this type, worst first.")}><td>${label}</td><td class="num">${s.n} <span class="muted">${f0(s.n / Math.max(1, macs.length) * 100)}%</span></td>
     <td class="num">${badge(s.score)}${s.score < best - 4 ? ` <span class="down">▼${f0(best - s.score)}</span>` : ""}</td><td class="num">${badge(s.mem)}</td><td class="num">${badge(s.cpu)}</td><td class="num">${badge(s.net)}</td>
@@ -495,11 +561,15 @@ async function hardwareView() {
   view().innerHTML = pageHead("Mac types", `Every kind of Mac in the fleet: how each model, chip and memory copes, ${periodText()}, and how the fleet's make-up changes over time.`) + `
     <p class="hint">Types are worked out from the model each Mac reports, so there is nothing to add or set up: a new kind of Mac appears here with its first report.</p>
     <div class="grid g4">${famRows.slice(0, 4).map((f, i) => `<div class="card kpi accent pick" style="--c:${pal(i)}" ${drill(f.f, f.ms, m => `${esc(macName(m.model, m.chip))}, ${f0(m.memgb)} GB ${badge(m.score)}`, `Every ${f.f} in the fleet.`)}><div class="l">${esc(f.f)}</div><div class="v">${f.s.n}</div><div class="s">${f0(f.s.n / Math.max(1, macs.length) * 100)}% of the fleet · score ${badge(f.s.score)}</div>
-      <div class="kpi-split">${f.subs.map(x => `<span>${esc(x.k.replace(f.f + " ", ""))} <b>${x.s.n}</b></span>`).join("")}</div><div class="s"><u>Show who</u></div></div>`).join("")}</div>
-    <div class="card accent" style="--c:var(--cpu)">${cardHead("By type and chip", "Each family, then each chip and memory within it. ▼ marks a type clearly behind the best. Click a family to fold it.")}
-      ${explain("Score and resource scores per kind of Mac, with what they use, how often they are slow, crashes per Mac, battery health, age and how many are due for replacement within 3 months.", "Compare like with like: an MacBook Air M3 against an M2 tells you whether the newer chip is worth it for that work, and which types to stop buying.")}
+      <div class="kpi-split">${f.chips.flatMap(c => c.mems.map(x => `<span>${esc(c.c)} · ${f0(x.g)} GB <b>${x.s.n}</b></span>`)).join("")}</div><div class="s"><u>Show who</u></div></div>`).join("")}</div>
+    <div class="card accent" style="--c:var(--cpu)">${cardHead("By type and chip", "Each family, then each chip in it, newest first, then each memory size. ▼ marks a type clearly behind the best. Click ▾ to fold a family.")}
+      ${explain("Score and resource scores per kind of Mac, with what they use, how often they are slow, crashes per Mac, battery health, age and how many are due for replacement within 3 months.", "Compare like with like: a MacBook Air M3 against an M2 tells you whether the newer chip is worth it for that work, and which types to stop buying.")}
       <div class="scroll"><table class="keep hwtable"><thead><tr><th>Type</th><th class="num">Macs</th><th class="num">Score</th><th class="num">Memory</th><th class="num">Processor</th><th class="num">Network</th><th class="num">CPU used</th><th class="num">Memory used</th><th class="num">Slow</th><th class="num">Crashes/Mac</th><th class="num">Battery</th><th class="num">Age</th><th class="num">Due ≤3 mo</th></tr></thead>
-      <tbody>${famRows.map((f, i) => row(`<button class="fold" data-fam="${i}">▾</button><b>${esc(f.f)}</b>`, f.s, "fam", f.ms, f.f) + f.subs.map(x => row(`<span class="subtype">${esc(x.k.replace(f.f + " ", ""))}</span>`, x.s, `hwsub f${i}`, x.ms, x.k)).join("")).join("")}</tbody></table></div></div>
+      <tbody>${famRows.map((f, i) => row(`<button class="fold" data-fam="${i}" aria-label="Fold">▾</button><b>${esc(f.f)}</b> <span class="muted">${f.subs.length} variant${f.subs.length === 1 ? "" : "s"}</span>`, f.s, "fam", f.ms, f.f)
+        + f.chips.map(c => c.mems.length > 1
+          ? row(`<span class="chipname">${esc(c.c)}</span> <span class="muted">${c.mems.length} memory sizes</span>`, c.s, `hwchip f${i}`, c.ms, `${f.f} ${c.c}`)
+            + c.mems.map(x => row(`<span class="subtype">${f0(x.g)} GB</span>`, x.s, `hwsub hwmem f${i}`, x.ms, `${f.f} ${c.c} · ${f0(x.g)} GB`)).join("")
+          : row(`<span class="chipname">${esc(c.c)}</span> <span class="subtype">· ${f0(c.mems[0].g)} GB</span>`, c.s, `hwchip f${i}`, c.ms, `${f.f} ${c.c} · ${f0(c.mems[0].g)} GB`)).join("")).join("")}</tbody></table></div></div>
     <div class="card accent" style="--c:var(--heat)">${cardHead("Performance over time", `Each type's daily average, ${periodText()}. Choose the measure, and whether to compare families or chips within them.`)}
       <div class="pickbar">${segBtns(Object.entries(HW_METRICS).map(([k, v]) => [k, v[0]]), hwMetric, "hm")}${segBtns([["family", "Families"], ["sub", "Type + chip"]], hwLevel, "hl")}</div>
       <div id="hw-perf"></div></div>
