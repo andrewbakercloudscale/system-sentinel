@@ -165,7 +165,8 @@ async function api(path, params = {}) {
     return j;
   })();
   const p = (async () => {
-    const kept = path === "urgent" ? null : await idb.get(key);
+    // A PDF export waits for the server: it must not print a saved answer that is hours old.
+    const kept = path === "urgent" || state.fresh ? null : await idb.get(key);
     if (kept && Date.now() - kept.at < SAVED_MS) {
       const hash = location.hash;
       net.then(j => {
@@ -451,7 +452,7 @@ async function overview() {
       rows: macs.filter(m => appCrashes(m).n > 0).sort((a, b) => appCrashes(b).n - appCrashes(a).n),
       val: m => { const c = appCrashes(m); return `<span class="crashv"><b>${esc(c.top.replace(/^Google |^Microsoft /, ""))}</b> ${f0(c.topN)}×</span>`; } },
     { title: "Battery worn", why: "Battery health under 80%.",
-      rows: macs.filter(m => m.battery != null && m.battery < 80).sort((a, b) => a.battery - b.battery), val: m => `${f0(m.battery)}%` },
+      rows: macs.filter(m => m.battery != null && m.battery < 80).sort((a, b) => a.battery - b.battery), val: m => `holds ${f0(m.battery)}% of its new charge` },
     { title: "Over-specified Macs", why: "32 GB or more, rarely using half of it: could go to someone short of memory.",
       rows: macs.filter(m => m.memgb >= 32 && m.mem_used < 45).sort((a, b) => b.memgb - a.memgb), val: m => `${f0(m.memgb)} GB · ${f0(m.mem_used)}% used` },
   ];
@@ -514,7 +515,7 @@ const ISSUES = [
     fleet: "Disks filling everywhere: check sync clients, caches or a policy that keeps local copies.",
     group: "A team with large local files: shared storage or bigger disks for that team.",
     people: "Clean-up on each Mac: its page shows the biggest folders and what can go." },
-  { k: "bat", name: "Battery", color: "--good", test: m => m.battery != null && m.battery < 80, val: m => `${f0(m.battery)}%`,
+  { k: "bat", name: "Battery", color: "--good", test: m => m.battery != null && m.battery < 80, val: m => `holds ${f0(m.battery)}% of its new charge`,
     fleet: "An ageing fleet: plan battery service or replacement.",
     group: "One batch of older Macs in that group: plan a refresh.",
     people: "Book a battery service for these Macs." },

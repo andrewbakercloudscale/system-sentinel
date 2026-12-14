@@ -17,6 +17,22 @@ const REPORT_TABS = [
   ["hardware", "Mac types", () => hardwareView()],
   ["insights", "Insights", () => insightsView()],
 ];
+// What each page is for, written for someone reading the report without the console in front of them.
+const PAGE_INTRO = {
+  overview: "The overall picture. Every Mac scores its own experience out of 100 every two minutes: it starts at 100 and loses points for each thing that gets in the person's way, such as running out of memory, a busy processor, a weak Wi-Fi signal or a slow internet connection. This page shows the fleet's average score, how many Macs are struggling, and the few things that stand out this period.",
+  urgent: "Problems happening now, compared with the week before: whole offices or many people slowed down at the same time, Macs that suddenly got worse, and apps crashing on many Macs. High means act now; medium means look at it today.",
+  calls: "A prioritised work list for the service desk. People are split into three groups: those worth a call because something a conversation can fix is slowing them down, problems IT can fix remotely through device management (MDM) without disturbing anyone, and hardware that needs planning, such as a replacement, more memory or a battery service.",
+  refresh: "The hardware plan. Each Mac is judged on how well it copes with its person's actual work, not only on its age. It shows which Macs to replace, which need a model with more memory, which need a battery service, and which have more than their person needs and could be handed to someone else before anything new is bought.",
+  issues: "Each kind of problem (network, memory, processor, storage, battery) and how widespread it is. If most Macs are affected, the cause is shared by everyone, for example a security tool or the internet connection. If one office or department is affected, look at what that group shares. If only a few people are affected, it is their own setup or Mac.",
+  network: "How good the network is for people: the round trip to the internet, packet loss, DNS lookups, Wi-Fi signal and download speed, by office and by connection type. It separates the office network (the path to the local router) from the internet beyond it, so the right team gets the problem.",
+  apps: "The apps people use most, how much processor and memory each one takes, and which apps crash. A heavy or crashing app that is on many Macs can usually be fixed once, centrally, by updating it or changing its settings.",
+  processes: "How often new processes are started on each Mac. A Mac starting dozens of processes a second (a 'process storm') is usually a script, a management agent or a security tool caught in a loop. It wastes processor time and battery, and the person feels it as general slowness.",
+  security: "The security software on the Macs (endpoint protection, data loss prevention, web gateways and compliance agents), what each tool costs the Macs in processor and memory, when during the day it works hardest, which versions are installed, and Macs that run two virus scanners at once.",
+  power: "The electricity the fleet uses while the Macs are in use, worked out from each Mac's measured power draw. It is converted to a yearly figure, a cost at the stated price per kilowatt-hour, and the carbon dioxide that electricity produces at the stated grid factor.",
+  hardware: "Every kind of Mac in the fleet: how each model, chip and memory size copes with the work, how old they are, how many are due for replacement, and how the make-up of the fleet and its macOS versions have changed over time. Use it to decide which models to keep buying and which to retire.",
+  insights: "The fleet cut by Mac model, macOS version and app version, to find where recurring problems cluster. A problem that shows up mostly on one model or one version points to that model or version as the cause.",
+};
+let REPORT_N = 0;   // Macs in the fleet this period, for the affected pies
 const ROWS_PER_CARD = 5, CARDS_PER_TAB = 8;
 
 const clean = el => (el ? strip(el).innerText.replace(/\bShow who\b|\bShow \d+ more.*$/gm, "").replace(/[ \t]+/g, " ").replace(/\n{2,}/g, "\n").trim() : "");
@@ -31,9 +47,67 @@ function strip(el) {
   document.body.append(c); setTimeout(() => c.remove());
   return c;
 }
+// Short on-screen labels need a full title on paper, and on-screen hints (hover, click) mean nothing there.
+const PROPER = { "Call": "People to call", "Fix remotely": "Fixes to push remotely (MDM)", "Plan hardware": "Hardware to plan",
+  "Replace": "Macs to replace", "Versions": "Versions in use", "Every tool": "Every security tool", "Every app": "Every app",
+  "Every starter": "Every process starter", "Experience": "Experience over time", "Causes": "What costs points" };
+const proper = t => PROPER[t] || t;
+const noUi = t => (t || "").split(/(?<=[.!?])\s+/).filter(x => !/\b(Hover|Click|Tap|Choose|Pick|fold|to sort|Show who)\b/i.test(x)).join(" ");
+// One cell: a score pill if it is only a badge, otherwise its text (badges inside become pills after it).
+function cellPart(el) {
+  const b = el.querySelectorAll(".badge"), only = b.length === 1 && clean(el) === clean(b[0]);
+  if (only) return { pill: clean(b[0]), tone: [...b[0].classList].find(x => /good|warn|bad/.test(x)) || "" };
+  const tone = /\bbad\b|down/.test(el.innerHTML) && el.querySelector(".bad, .down") ? "bad" : "";
+  return { t: clean(el).replace(/\n/g, " · "), tone, num: el.classList.contains("num") };
+}
+function pdfRow(li) {
+  const list = li.closest("ul, ol"), h4 = list && list.previousElementSibling && list.previousElementSibling.matches("h4") ? list.previousElementSibling.cloneNode(true) : null;
+  if (h4) h4.querySelectorAll(".count").forEach(x => x.remove());
+  return { section: h4 ? clean(h4) : "", ...rowBody(li) };
+}
+function rowBody(li) {
+  const who = li.querySelector(".who");
+  const pills = [...li.querySelectorAll(".badge")].map(b => ({ pill: clean(b), tone: [...b.classList].find(x => /good|warn|bad/.test(x)) || "" }));
+  if (who) {
+    const val = li.querySelector(".val"), v = val ? val.cloneNode(true) : null;
+    if (v) v.querySelectorAll(".badge").forEach(x => x.remove());
+    return { name: clean(who.querySelector("b")), group: clean(who.querySelector("span")), val: v ? clean(v).replace(/\n/g, " · ") : "", pills };
+  }
+  const c = li.cloneNode(true); c.querySelectorAll(".badge").forEach(x => x.remove());
+  const lines = clean(c).split("\n").filter(Boolean);
+  return { title: lines[0] || "", val: lines.slice(1).join(" · ").replace(/^(\d+) of (\d+)$/, "$1 of $2 Macs"), pills };
+}
+// A chart, heat map or bar list copied with its computed look written inline, so it prints the same
+// in the report window, which has none of the console's styles.
+const SNAP_PROPS = ["display", "position", "top", "right", "bottom", "left", "width", "height", "min-width", "min-height", "max-width",
+  "flex-direction", "flex-wrap", "flex-grow", "flex-shrink", "flex-basis", "justify-content", "align-items", "align-self", "gap",
+  "grid-template-columns", "grid-template-rows", "grid-column", "grid-row", "background-color", "background-image", "color",
+  "font-family", "font-size", "font-weight", "line-height", "letter-spacing", "text-align", "text-transform", "white-space",
+  "border-top", "border-right", "border-bottom", "border-left", "border-radius", "margin", "padding", "box-sizing", "overflow",
+  "opacity", "text-decoration", "transform", "transform-origin", "vertical-align", "list-style", "text-overflow", "visibility",
+  "fill", "stroke", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-opacity", "fill-opacity",
+  "text-anchor", "dominant-baseline"];
+const CONTROLS = ".card-head, .explain, .callout, .pickbar, .seg, button:not(.due-col), input, label, details, .hint, h4.due-h, .due-h, .more-btn, .pager";
+function snapshot(card) {
+  const c = card.cloneNode(true);
+  const o = [card, ...card.querySelectorAll("*")], k = [c, ...c.querySelectorAll("*")];
+  o.forEach((x, i) => { const cs = getComputedStyle(x); k[i].setAttribute("style", SNAP_PROPS.map(p => `${p}:${cs.getPropertyValue(p)}`).join(";")); k[i].removeAttribute("class"); k[i].removeAttribute("id"); });
+  // Drop the controls and the parts the report writes itself (title, explanation, callout).
+  const drop = new Set(card.querySelectorAll(CONTROLS));
+  o.forEach((x, i) => { if (drop.has(x)) k[i].remove(); });
+  c.querySelectorAll("[onclick], [data-drill]").forEach(x => { x.removeAttribute("onclick"); });
+  // Long lists of people inside a chart card: the first eight are enough on paper.
+  c.querySelectorAll("ul, ol").forEach(l => [...l.children].slice(8).forEach(x => x.remove()));
+  c.style.border = "0"; c.style.boxShadow = "none"; c.style.margin = "0"; c.style.padding = "0"; c.style.backgroundImage = "none"; c.style.height = "auto";
+  const w = card.getBoundingClientRect().width || 700;
+  return { html: c.outerHTML, w };
+}
+// A card is a picture when it draws something: a chart, a heat map, or bars sized inline.
+const isVisual = c => !c.classList.contains("issue-card") && !!c.querySelector("h3:not(.card-head h3), svg:not(.ring), .sc-wrap, .sec-heat, [style*='width:'], [style*='height:'], .stack i");
+
 // What is worth keeping from one drawn tab.
 function harvest(root, rowsPer = ROWS_PER_CARD, cardsPer = CARDS_PER_TAB) {
-  const out = { sub: clean(root.querySelector(".page-head p")), kpis: [], tiles: [], cards: [] };
+  const out = { sub: noUi(clean(root.querySelector(".page-head p"))), kpis: [], tiles: [], cards: [] };
   const hero = root.querySelector(".card.hero");
   if (hero) {
     const lines = clean(hero.querySelector(".meters")).split("\n");
@@ -42,30 +116,39 @@ function harvest(root, rowsPer = ROWS_PER_CARD, cardsPer = CARDS_PER_TAB) {
   }
   root.querySelectorAll(".kpi").forEach(k => {
     const l = clean(k.querySelector(".l")), v = clean(k.querySelector(".v")), s = clean(k.querySelector(".s"));
-    if (l && v) out.kpis.push({ l, v, s });
+    const tone = k.classList.contains("tone-bad") || k.querySelector(".v.bad") ? "bad" : k.classList.contains("tone-warn") ? "warn" : k.querySelector(".v.good") ? "good" : "";
+    if (l && v) out.kpis.push({ l: proper(l), v, s: noUi(s), tone });
   });
   root.querySelectorAll(".tile").forEach(t => out.tiles.push({ big: clean(t.querySelector(".big")), title: clean(t.querySelector("b")), text: clean(t.querySelector("span:last-child")) }));
   for (const c of root.querySelectorAll(".card:not(.kpi)")) {
     if (out.cards.length >= cardsPer) break;
     if (c.querySelector(".tiles") || c.closest(".kpi")) continue;
     const h = c.querySelector("h2, h3");
-    const title = clean(h);
+    const hc = h && h.cloneNode(true), n = hc && hc.querySelector(".count");
+    if (n) n.remove();
+    const title = proper(hc ? clean(hc) : ""), count = n ? clean(n) : "";
     if (!title) continue;
-    const sub = clean(c.querySelector(".card-head p")) || clean(c.querySelector(":scope > p"));
-    const callout = clean(c.querySelector(".callout, .verdict"));
-    let rows = [];
-    // People and item lists: one line each.
-    const li = c.querySelectorAll("ul.people > li, ul.urg-people > li, ol.starts > li, ul.flagged > li, ul.incs > li, ul.list > li, .sec-row, .issue-card .person");
-    if (li.length) rows = [...li].slice(0, rowsPer).map(x => clean(x).replace(/\n/g, " · "));
-    else {
-      const tr = c.querySelectorAll("table tbody tr");
-      const th = [...c.querySelectorAll("table thead th")].map(x => clean(x));
-      if (tr.length) rows = [...tr].slice(0, rowsPer).map(r => [...r.children].slice(0, 6).map((td, i) => (i && th[i] ? `${th[i].toLowerCase()} ` : "") + clean(td).replace(/\n/g, " ")).filter(Boolean).join(" · "));
+    const sub = noUi(clean(c.querySelector(".card-head p")) || clean(c.querySelector(":scope > p")));
+    const ex = c.querySelector(".explain");
+    const what = ex ? clean(ex.querySelector("p:first-child")).replace(/^What this shows:\s*/, "") : "", why = ex && ex.querySelectorAll("p")[1] ? clean(ex.querySelectorAll("p")[1]).replace(/^Why it matters:\s*/, "") : "";
+    const callout = clean(c.querySelector(".callout"));
+    const tag = clean(c.querySelector(".verdict"));
+    const stat = clean(c.querySelector(".issue-n")).replace(/\n/g, " ").replace(/(\d+) of (\d+) Macs (\d+%)/, "$1 of $2 Macs ($3)");
+    // Rows keep their parts: a person (name, group), plain values and score pills.
+    let rows = [], head = null;
+    const li = c.querySelectorAll("ul.people > li, ul.urg-people > li, ol.starts > li, ul.flagged > li, ul.incs > li, ul.list > li, .sec-row");
+    const tr = c.querySelectorAll("table tbody tr");
+    if (li.length) rows = [...li].slice(0, rowsPer).map(pdfRow);
+    else if (tr.length) {
+      head = [...c.querySelectorAll("table thead th")].slice(0, 7).map(x => clean(x));
+      rows = [...tr].slice(0, rowsPer).map(r => ({ cells: [...r.children].slice(0, 7).map(td => cellPart(td)) }));
     }
+    const pic = isVisual(c) ? snapshot(c) : null;
+    if (pic) rows = [];
     // A Urgent Attention item says what to do.
     const todo = [...c.querySelectorAll("p")].map(p => clean(p)).find(t => /^Do:/.test(t));
-    if (!rows.length && !callout && !todo && !sub) continue;
-    out.cards.push({ title, sub, callout, todo, rows, more: Math.max(0, (li.length || c.querySelectorAll("table tbody tr").length) - rowsPer) });
+    if (!rows.length && !pic && !callout && !todo && !sub) continue;
+    out.cards.push({ title, count, tag, stat, pic, what: noUi(what), why: noUi(why), sub, callout, todo, rows, head, more: Math.max(0, (li.length || tr.length) - rowsPer) });
   }
   return out;
 }
@@ -73,12 +156,14 @@ function harvest(root, rowsPer = ROWS_PER_CARD, cardsPer = CARDS_PER_TAB) {
 // ---------------- executive summary: the fleet on one or two pages ----------------
 const EX_COLORS = ["#0f766e", "#3b5bdb", "#9333ea", "#d97706", "#0891b2", "#db2777", "#65a30d", "#dc2626", "#4b5563"];
 const exKpi = (l, v, s, tone = "") => `<div class="kpi ${tone}"><span>${esc(l)}</span><b>${esc(String(v))}</b>${s ? `<small>${esc(s)}</small>` : ""}</div>`;
-// One horizontal bar split by share, with a legend: [{ name, n }].
-function exBar(items, total) {
+// A pie (donut) of shares, with its legend beside it: [{ name, n }].
+function exBar(items, total, colors = EX_COLORS, size = 120) {
   total = total || items.reduce((a, x) => a + x.n, 0) || 1;
-  const col = i => EX_COLORS[i % EX_COLORS.length];
-  return `<div class="hbar">${items.map((x, i) => x.n ? `<i style="flex:${x.n};background:${col(i)}"></i>` : "").join("")}</div>
-    <div class="legend">${items.map((x, i) => `<span><i style="background:${col(i)}"></i>${esc(x.name)} <b>${x.n}</b> (${Math.round(x.n / total * 100)}%)</span>`).join("")}</div>`;
+  const col = i => colors[i % colors.length], r = 15.915, sum = items.reduce((a, x) => a + x.n, 0) || 1;
+  let at = 0;
+  const segs = items.map((x, i) => { const p = x.n / sum * 100, seg = x.n ? `<circle r="${r}" cx="21" cy="21" fill="none" stroke="${col(i)}" stroke-width="7" stroke-dasharray="${p.toFixed(2)} ${(100 - p).toFixed(2)}" stroke-dashoffset="${(25 - at).toFixed(2)}"/>` : ""; at += p; return seg; }).join("");
+  return `<div class="pie"><svg viewBox="0 0 42 42" width="${size}" height="${size}" role="img" aria-label="${esc(items.map(x => `${x.name} ${x.n}`).join(", "))}">${segs}</svg>
+    <div class="legend col">${items.map((x, i) => `<span><i style="background:${col(i)}"></i>${esc(x.name)} <b>${x.n}</b> (${Math.round(x.n / total * 100)}%)</span>`).join("")}</div></div>`;
 }
 // Versions over time as one bar a period, newest period last: rows [{ t, v, macs }].
 function exTrend(rows, order, max = 8) {
@@ -144,13 +229,13 @@ function execSummary(parts, macs, tr) {
       ${exKpi("Average Mac age", avgAge == null ? "–" : `${avgAge.toFixed(1)} years`, `${ageB[3].n} Macs 5 years or older`)}
       ${exKpi("Energy a year", (power.find(k => /year/i.test(k.l)) || {}).v || "–", (power.find(k => /year/i.test(k.l)) || {}).s || "")}
     </div>
-    ${ov.hero?.meters?.length ? `<div class="card"><h3>Where experience stands</h3><div class="meters">${ov.hero.meters.map(x => `<span>${esc(x.l)}</span><div class="hbar thin"><i style="flex:${+x.v || 0};background:${+x.v >= 85 ? "#15803d" : +x.v >= 70 ? "#d97706" : "#dc2626"}"></i><i style="flex:${100 - (+x.v || 0)};background:#e5e7eb"></i></div><b>${esc(x.v)}</b>`).join("")}</div></div>` : ""}
-    ${ov.tiles.length ? `<div class="card"><h3>What stands out</h3><ul class="stand">${ov.tiles.slice(0, 6).map(t => `<li><b>${esc(t.big)} ${esc(t.title)}</b> ${esc(t.text)}</li>`).join("")}</ul></div>` : ""}
+    ${ov.hero?.meters?.length ? `<div class="card"><h3>Where experience stands</h3><p class="sub">The fleet's average score for each part of the experience, out of 100. 85 and over is good, 70 to 84 needs watching, under 70 is a problem people feel.</p><div class="meters">${ov.hero.meters.map(x => `<span>${esc(x.l)}</span><div class="hbar thin"><i style="flex:${+x.v || 0};background:${+x.v >= 85 ? "#15803d" : +x.v >= 70 ? "#d97706" : "#dc2626"}"></i><i style="flex:${100 - (+x.v || 0)};background:#e5e7eb"></i></div><b>${esc(x.v)}</b>`).join("")}</div></div>` : ""}
+    ${ov.tiles.length ? `<div class="card"><h3>What stands out</h3><p class="sub">The most important findings this period, worked out from every Mac's reports.</p><ul class="stand">${ov.tiles.slice(0, 6).map(t => `<li><b>${esc(t.big)} ${esc(t.title)}</b> ${esc(t.text)}</li>`).join("")}</ul></div>` : ""}
     <div class="two">
-      <div class="card"><h3>Mac age</h3><p class="sub">From each Mac's chip. Average ${avgAge == null ? "–" : avgAge.toFixed(1)} years.</p>${exBar(ageB, ages.length)}<p class="sub" style="margin-top:8px">By chip generation</p>${exBar(genItems, n)}</div>
-      <div class="card"><h3>Replacement forecast</h3><p class="sub">Running total of Macs to replace: five years from the chip's release, sooner if it already holds its person back.</p>
+      <div class="card"><h3>Mac age</h3><p class="sub">Worked out from the release year of each Mac's chip. The average Mac is ${avgAge == null ? "of unknown age" : `${avgAge.toFixed(1)} years old`}. Apple supports a Mac with macOS updates for about seven years, and most companies replace them after five.</p>${exBar(ageB, ages.length)}<p class="sub" style="margin-top:8px">By chip generation</p>${exBar(genItems, n)}</div>
+      <div class="card"><h3>Replacement forecast</h3><p class="sub">How many Macs will be due for replacement by each date, as a running total. A Mac falls due five years after its chip was released, or sooner if it already slows its person down (an Intel Mac, a struggling score, too little memory or a disk that is too small).</p>
         <table class="trend">${forecast.map(f => `<tr><th>${esc(f.name)}</th><td><div class="hbar thin"><i style="flex:${f.n};background:#dc2626"></i><i style="flex:${n - f.n};background:#e5e7eb"></i></div></td><td class="pct">${f.n} (${pc(f.n)})</td></tr>`).join("")}</table>
-        <p class="sub" style="margin-top:8px">Hardware actions now: <b>${plan.replace.length}</b> replace · <b>${plan.memory.length}</b> new Mac with more memory · <b>${plan.battery.length}</b> battery service · <b>${spare.length}</b> over-specified, could be handed on.</p></div>
+        <p class="sub" style="margin-top:8px">What to do now: replace <b>${plan.replace.length}</b> Macs; give <b>${plan.memory.length}</b> people a Mac with more memory (memory in Apple silicon Macs cannot be upgraded); book a battery service for <b>${plan.battery.length}</b>. <b>${spare.length}</b> Macs have far more memory than their person uses and could be handed to someone who needs it before buying new.</p></div>
     </div>
     <div class="two">
       <div class="card"><h3>macOS versions</h3><p class="sub">${behind ? `${behind} Macs (${pc(behind)}) are behind ${esc(osOrder[osOrder.length - 1])}.` : `Every Mac is on ${esc(osOrder[osOrder.length - 1] || "the same version")}.`}</p>
@@ -158,20 +243,42 @@ function execSummary(parts, macs, tr) {
         ${(t => t ? `<p class="sub" style="margin-top:8px">Over the last 12 months</p>${t}` : "")(exTrend(osRows, osAll))}</div>
       <div class="card"><h3>Power</h3>${power.length ? `<div class="kpis two-col">${power.slice(0, 4).map(k => exKpi(k.l, k.v, k.s)).join("")}</div>` : `<p class="sub">No power figures in this period.</p>`}</div>
     </div>
-    ${secBlocks.length ? `<div class="card"><h3>Security tools: versions</h3><p class="sub">Share of Macs on each version, by month. Macs left on old versions of a security tool are a gap.</p>
+    ${secBlocks.length ? `<div class="card"><h3>Security tools: versions</h3><p class="sub">For each security tool: how many Macs run it, how many versions are installed, and the share of Macs on the newest version. The bars show the share of Macs on each version month by month. A Mac left on an old version of a security tool may miss protection the newer version gives.</p>
       <div class="two">${secBlocks.map(b => `<div><h4>${esc(b.name)}</h4><p class="sub">${b.T} Macs · ${b.versions} version${b.versions === 1 ? "" : "s"} now · <b>${Math.round(b.onNew / b.T * 100)}%</b> on the newest, ${esc(b.newest)}</p>${b.html}</div>`).join("")}</div></div>` : ""}
-    ${headline.length ? `<div class="card"><h3>Headlines from each page</h3><table class="heads">${headline.map(h => `<tr><th>${esc(h.name)}</th><td>${h.ks.map(k => `${esc(k.l)} <b>${esc(k.v)}</b>`).join(" · ")}</td></tr>`).join("")}</table></div>` : ""}
+    ${headline.length ? `<div class="card"><h3>Headline figures from the other pages</h3><p class="sub">The detail for each is in its own section later in this report.</p><table class="heads">${headline.map(h => `<tr><th>${esc(h.name)}</th><td>${h.ks.map(k => `${esc(k.l)} <b>${esc(k.v)}</b>`).join(" · ")}</td></tr>`).join("")}</table></div>` : ""}
   </section>`;
 }
 
 function reportHtml(parts, title = "System Sentinel fleet report", summary = "") {
   const when = new Date().toLocaleString(undefined, { timeZone: tz(), dateStyle: "long", timeStyle: "short" });
-  const sec = parts.map(({ name, d, err }) => `<section><h2>${esc(name)}</h2>${err ? `<p class="err">Could not load: ${esc(err)}</p>` : `
-    ${d.sub ? `<p class="lead">${esc(d.sub)}</p>` : ""}
-    ${d.kpis.length ? `<div class="kpis">${d.kpis.slice(0, 8).map(k => `<div class="kpi"><span>${esc(k.l)}</span><b>${esc(k.v)}</b>${k.s ? `<small>${esc(k.s)}</small>` : ""}</div>`).join("")}</div>` : ""}
-    ${d.tiles.length ? `<div class="tiles">${d.tiles.map(t => `<div class="tile"><b>${esc(t.big)}</b><h4>${esc(t.title)}</h4><p>${esc(t.text)}</p></div>`).join("")}</div>` : ""}
-    ${d.cards.map(c => `<div class="card"><h3>${esc(c.title)}</h3>${c.sub ? `<p class="sub">${esc(c.sub)}</p>` : ""}${c.callout ? `<p class="callout">${esc(c.callout)}</p>` : ""}${c.todo ? `<p class="todo">${esc(c.todo)}</p>` : ""}
-      ${c.rows.length ? `<ol>${c.rows.map(r => `<li>${esc(r)}</li>`).join("")}</ol>${c.more ? `<p class="more">and ${c.more} more in the console</p>` : ""}` : ""}</div>`).join("")}`}</section>`).join("");
+  const pill = p => `<span class="pill ${p.tone}">${esc(p.pill)}</span>`;
+  const hue = n => [...n].reduce((a, ch) => a + ch.charCodeAt(0), 0) % 360;
+  const rowsHtml = c => {
+    if (c.head) return `<table class="rows"><thead><tr>${c.head.map((h, i) => `<th class="${i ? "r" : ""}">${esc(h)}</th>`).join("")}</tr></thead><tbody>${c.rows.map(r => `<tr>${r.cells.map((x, i) => `<td class="${i ? "r" : ""} ${x.tone}">${x.pill != null ? pill(x) : esc(x.t)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    return `<table class="rows"><tbody>${c.rows.map((r, i) => (r.section && r.section !== (c.rows[i - 1] || {}).section ? `<tr class="sect"><td colspan="3">${esc(r.section)}</td></tr>` : "") + (r.name != null
+      ? `<tr><td class="who"><span class="av" style="background:hsl(${hue(r.name)} 55% 42%)">${esc(r.name.split(/\s+/).slice(0, 2).map(w => w[0]).join(""))}</span><span><b>${esc(r.name)}</b><small>${esc(r.group)}</small></span></td><td class="r">${esc(r.val)}</td><td class="r p">${r.pills.length ? `<span class="pl">score</span> ` : ""}${r.pills.map(pill).join(" ")}</td></tr>`
+      : `<tr><td><b>${esc(r.title)}</b></td><td class="r">${esc(r.val)}</td><td class="r p">${r.pills.map(pill).join(" ")}</td></tr>`)).join("")}</tbody></table>`;
+  };
+  // Who is affected out of the whole fleet, as a pie: from "6 of 50 Macs", or from the card's count.
+  const affected = c => {
+    const people = c.rows.length && c.rows[0].name != null;
+    const m = /(\d+) of (\d+) Macs/.exec(c.stat || ""), n = m ? +m[1] : c.head || !people ? null : +c.count, T = m ? +m[2] : REPORT_N;
+    if (n == null || isNaN(n) || !T || n > T || c.count === "" && !m) return "";
+    return exBar([{ name: "Affected", n }, { name: "Not affected", n: T - n }], T, ["#dc2626", "#cbd5e1"], 84);
+  };
+  const card = c => `<div class="card ${c.head || c.pic ? "wide" : ""}"><div class="ch"><h3>${esc(c.title)}</h3>${c.count !== "" && c.count != null ? `<span class="cnt">${esc(c.count)}</span>` : ""}${c.tag ? `<span class="tag">${esc(c.tag)}</span>` : ""}</div>${c.stat ? `<p class="stat">${esc(c.stat)}</p>` : ""}${affected(c)}${c.sub ? `<p class="sub">${esc(c.sub)}</p>` : ""}${c.what || c.why ? `<div class="ex">${c.what ? `<p><b>What this shows:</b> ${esc(c.what)}</p>` : ""}${c.why ? `<p><b>Why it matters:</b> ${esc(c.why)}</p>` : ""}</div>` : ""}${c.callout ? `<p class="callout">${esc(c.callout)}</p>` : ""}${c.todo ? `<p class="todo">${esc(c.todo)}</p>` : ""}
+      ${c.pic ? `<div class="snap"><div style="zoom:${Math.min(1, 690 / c.pic.w).toFixed(3)}">${c.pic.html}</div></div>` : ""}
+      ${c.rows.length ? rowsHtml(c) + (c.more ? `<p class="more">+ ${c.more} more in the console</p>` : "") : ""}</div>`;
+  const sec = parts.map(({ key, name, d, err }) => {
+    if (err) return `<section><div class="band"><h2>${esc(name)}</h2></div><p class="err">Could not load: ${esc(err)}</p></section>`;
+    const full = d.cards.filter(c => c.rows.length || c.pic || c.callout || c.todo), clear = d.cards.filter(c => !full.includes(c));
+    return `<section><div class="band"><h2>${esc(name)}</h2>${d.sub ? `<p>${esc(d.sub)}</p>` : ""}</div>
+    ${PAGE_INTRO[key] ? `<p class="intro">${esc(PAGE_INTRO[key])}</p>` : ""}
+    ${d.kpis.length ? `<div class="kpis">${d.kpis.slice(0, key === "hardware" ? 24 : 8).map(k => `<div class="kpi ${k.tone}"><span>${esc(k.l)}</span><b>${esc(k.v)}</b>${k.s ? `<small>${esc(k.s)}</small>` : ""}</div>`).join("")}</div>` : ""}
+    ${d.tiles.length ? `<div class="tiles">${d.tiles.map(t => `<div class="tile"><b>${esc(t.big)}</b><h4>${esc(t.title)}</h4><p>${esc(noUi(t.text))}</p></div>`).join("")}</div>` : ""}
+    <div class="cards">${full.map(card).join("")}</div>
+    ${clear.length ? `<p class="clear"><b>Nothing to report this period:</b> ${clear.map(c => esc(c.title)).join(", ")}.</p>` : ""}</section>`;
+  }).join("");
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)} ${esc(new Date().toISOString().slice(0, 10))}</title>
 <style>
   @page { size: A4; margin: 14mm 12mm; }
@@ -198,6 +305,30 @@ function reportHtml(parts, title = "System Sentinel fleet report", summary = "")
   .todo { font-weight: 600; margin: 6px 0; }
   ol { margin: 4px 0 0; padding-left: 20px; } li { margin: 2px 0; }
   .more { color: #4b5563; margin: 4px 0 0; } .err { color: #b91c1c; }
+  .band { background: linear-gradient(120deg, #0f766e, #3b5bdb); color: #fff; border-radius: 10px; padding: 10px 16px; margin: 0 0 12px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .band h2 { color: #fff; border: 0; margin: 0; padding: 0; } .band p { margin: 2px 0 0; opacity: .92; font-size: 12px; }
+  .kpi { border-top: 3px solid #0f766e; } .kpi.bad { border-top-color: #dc2626; } .kpi.bad b { color: #b91c1c; }
+  .kpi.warn { border-top-color: #d97706; } .kpi.warn b { color: #b45309; } .kpi.good b { color: #15803d; }
+  .kpi, .tile { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; } .cards .card { margin: 0; } .cards .card.wide { grid-column: 1 / -1; }
+  .ch { display: flex; align-items: center; gap: 8px; } .cnt { background: #0f766e; color: #fff; border-radius: 99px; padding: 0 8px; font-size: 12px; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  table.rows { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 4px; }
+  table.rows th { text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: #374151; border-bottom: 1.5px solid #d1d5db; padding: 4px 6px; }
+  table.rows td { padding: 5px 6px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; } table.rows tr:last-child td { border-bottom: 0; }
+  table.rows .r { text-align: right; } table.rows td.p { white-space: nowrap; width: 1%; } table.rows td.bad { color: #b91c1c; font-weight: 600; }
+  table.rows small { display: block; color: #4b5563; font-size: 11.5px; }
+  td.who { display: flex; align-items: center; gap: 8px; } td.who b { display: block; }
+  .av { flex: none; width: 24px; height: 24px; border-radius: 50%; color: #fff; font-size: 10px; font-weight: 700; display: grid; place-items: center; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .pill { display: inline-block; min-width: 28px; text-align: center; border-radius: 99px; padding: 1px 8px; font-weight: 700; font-size: 11.5px; background: #e5e7eb; color: #111827; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .pill.good { background: #dcfce7; color: #166534; } .pill.warn { background: #fef3c7; color: #92400e; } .pill.bad { background: #fee2e2; color: #991b1b; }
+  .tag { margin-left: auto; background: #eef2ff; color: #3730a3; border-radius: 99px; padding: 1px 10px; font-size: 11.5px; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .stat { margin: 2px 0 4px; font-weight: 600; }
+  tr.sect td { font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: #374151; font-weight: 700; padding-top: 8px; border-bottom: 1.5px solid #d1d5db; }
+  .intro { font-size: 13px; color: #1f2937; background: #f8fafc; border-left: 3px solid #3b5bdb; border-radius: 6px; padding: 8px 12px; margin: 0 0 12px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .ex { background: #fffbeb; border-radius: 6px; padding: 6px 10px; margin: 6px 0; font-size: 12px; -webkit-print-color-adjust: exact; print-color-adjust: exact; } .ex p { margin: 2px 0; }
+  .pl { font-size: 10.5px; color: #4b5563; text-transform: uppercase; letter-spacing: .03em; }
+  .snap { margin-top: 6px; overflow: hidden; } .snap * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .clear { color: #374151; background: #f0fdf4; border-radius: 8px; padding: 8px 12px; margin-top: 10px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .exec .kpis { grid-template-columns: repeat(4, 1fr); } .kpi.bad b { color: #b91c1c; }
   .kpis.two-col { grid-template-columns: repeat(2, 1fr); }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .two > .card { margin-bottom: 10px; }
@@ -205,6 +336,9 @@ function reportHtml(parts, title = "System Sentinel fleet report", summary = "")
   .hbar { display: flex; height: 14px; border-radius: 4px; overflow: hidden; background: #e5e7eb; margin: 4px 0; } .hbar.thin { height: 10px; margin: 0; }
   .hbar i, .legend i { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: #374151; margin-top: 4px; }
+  .pie { display: flex; align-items: center; gap: 16px; margin: 6px 0; break-inside: avoid; } .pie svg { flex: none; }
+  .pie circle { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .legend.col { flex-direction: column; gap: 4px; font-size: 13px; margin: 0; }
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
   table.trend, table.heads { width: 100%; border-collapse: collapse; font-size: 12px; }
   table.trend th, table.heads th { text-align: left; font-weight: 600; white-space: nowrap; padding: 2px 8px 2px 0; width: 1%; vertical-align: top; }
@@ -221,10 +355,10 @@ ${summary}${sec}</body></html>`;
 
 let exporting = false;
 async function exportReport() {
-  exporting = true;
+  exporting = true; state.fresh = true; state.cache.clear();
   // Open the window inside the click, or the browser blocks it as a pop-up.
   const w = window.open("", "_blank");
-  if (!w) { exporting = false; alertBar("Allow pop-ups for this site to export the report."); return; }
+  if (!w) { exporting = false; state.fresh = false; alertBar("Allow pop-ups for this site to export the report."); return; }
   w.document.write(`<p style="font:16px -apple-system,sans-serif;padding:40px">Building the fleet report…</p>`);
   const back = location.hash || "#overview";
   const veil = document.createElement("div");
@@ -241,24 +375,26 @@ async function exportReport() {
     let summary = "";
     try {
       const [{ macs }, tr] = await Promise.all([careData(), api("trends", { months: 12 }).catch(() => ({}))]);
+      REPORT_N = macs.length;
       summary = execSummary(parts, macs, tr);
     } catch (e) { summary = `<section><h2>Executive summary</h2><p class="err">Could not build: ${esc(e.message)}</p></section>`; }
     w.document.open(); w.document.write(reportHtml(parts, "System Sentinel fleet report", summary)); w.document.close();
     setTimeout(() => { try { w.focus(); w.print(); } catch { } }, 400);
   } finally {
     veil.remove();
-    exporting = false;
+    exporting = false; state.fresh = false;
     if (location.hash !== back) location.hash = back; else route();
   }
 }
 
 // One page: what is on screen now, with more rows per card than the fleet report.
-function exportPage() {
+async function exportPage() {
   const root = view();
   const name = clean(root.querySelector(".page-head h1")) || "Page";
   const w = window.open("", "_blank");
   if (!w) { alertBar("Allow pop-ups for this site to export the page."); return; }
   const d = harvest(root, 15, 40);
+  try { REPORT_N = (await careData()).macs.length; } catch { }
   w.document.open(); w.document.write(reportHtml([{ name, d }], `System Sentinel · ${name}`)); w.document.close();
   setTimeout(() => { try { w.focus(); w.print(); } catch { } }, 400);
 }
