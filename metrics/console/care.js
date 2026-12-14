@@ -41,18 +41,24 @@ const LIFE_MONTHS = 60;
 const DUE = [{ k: 0, name: "Now", color: "--bad" }, { k: 1, name: "1 month", color: "--due1" }, { k: 3, name: "3 months", color: "--warn" },
   { k: 6, name: "6 months", color: "--due6" }, { k: 12, name: "12 months", color: "--due12" }, { k: 18, name: "18 months", color: "--good" }];
 function replaceIn(m) {
-  const y = chipYear(m.chip), why = [];
-  let due = y == null ? 99 : LIFE_MONTHS - ((new Date().getFullYear() - y) * 12 + new Date().getMonth() - 5);   // out mid-year
-  if (due <= 0) why.push(`${chipGen(m.chip)}, past 5 years`);
-  else if (due <= 18) why.push(`${chipGen(m.chip)}, 5 years in ${f0(due)} months`);
-  if (chipGen(m.chip) === "Intel") { due = 0; why.unshift("Intel"); }
-  if (m.score < 70) { due = 0; why.push(`struggling (score ${f0(m.score)})`); }
-  else if (m.memgb <= 8 && m.res.mem < 70) { due = 0; why.push(`${f0(m.memgb)} GB, memory score ${f0(m.res.mem)}`); }
-  else if (m.score < 80 || m.res.mem < 80) { due = Math.min(due, 3); why.push(`starting to strain (score ${f0(m.score)}, memory ${f0(m.res.mem)})`); }
-  else if (m.memgb <= 8 && m.res.mem < 90) { due = Math.min(due, 6); why.push(`${f0(m.memgb)} GB, memory filling up`); }
-  if (m.total_gb && m.total_gb <= 256 && m.free_gb / m.total_gb < 0.15) { due = Math.min(due, 12); why.push("disk too small"); }
-  const b = DUE.find(d => due <= d.k);
-  return { due, bucket: b ? b.k : null, why: why.join("; ") };
+  // Every reason carries the month it points to; the earliest decides the bucket and is named first,
+  // so the reason always matches the column the Mac sits in.
+  const y = chipYear(m.chip), rs = [], gen = chipGen(m.chip);
+  const add = (due, text) => rs.push({ due, text });
+  const age = y == null ? 99 : LIFE_MONTHS - ((new Date().getFullYear() - y) * 12 + new Date().getMonth() - 5);   // out mid-year
+  if (gen === "Intel") add(0, "Intel: replace with Apple silicon");
+  else if (age <= 0) add(0, `${gen}, past 5 years`);
+  else if (age <= 18) add(age, `${gen}, 5 years old in ${f0(age)} months`);
+  const weak = RK.reduce((a, k) => ((m.res[k] ?? 100) < (m.res[a] ?? 100) ? k : a), RK[0]);
+  if (m.score < 70) add(0, `struggling now (score ${f0(m.score)}, ${RES[weak].name.toLowerCase()} ${f0(m.res[weak])})`);
+  else if (m.memgb <= 8 && m.res.mem < 70) add(0, `${f0(m.memgb)} GB and short of memory now (memory ${f0(m.res.mem)})`);
+  else if (m.score < 80 || m.res.mem < 80) add(3, `starting to strain (score ${f0(m.score)}, ${RES[weak].name.toLowerCase()} ${f0(m.res[weak])})`);
+  else if (m.memgb <= 8 && m.res.mem < 90) add(6, `${f0(m.memgb)} GB, memory filling up (memory ${f0(m.res.mem)})`);
+  if (m.total_gb && m.total_gb <= 256 && m.free_gb / m.total_gb < 0.15) add(12, `${f0(m.total_gb)} GB disk, under 15% free`);
+  rs.sort((a, b) => a.due - b.due);
+  const due = rs.length ? rs[0].due : 99, b = DUE.find(d => due <= d.k);
+  const why = rs.length ? rs[0].text + (rs.length > 1 ? `. Also: ${rs.slice(1).map(r => r.text).join("; ")}` : "") : "";
+  return { due, bucket: b ? b.k : null, why };
 }
 
 // The fleet's yardsticks: the newest macOS and app versions most Macs could be on.

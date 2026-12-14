@@ -151,6 +151,7 @@ FROM s JOIN w ON w.serial = s.serial GROUP BY 1, 4"""}
 
 
 def q_network(days, by):
+    fmt = "%Y-%m-%d %H" if days <= 14 else "%Y-%m-%d"
     return {"paths": base(days) + f"""
 SELECT {by} grp, coalesce(n.vpn, 'Direct') path, n.link link, count(*) minutes, count(DISTINCT serial) macs,
   approx_percentile(n.internetms, 0.5) lat, approx_percentile(n.internetms, 0.95) lat95,
@@ -158,7 +159,24 @@ SELECT {by} grp, coalesce(n.vpn, 'Direct') path, n.link link, count(*) minutes, 
   approx_percentile(n.upmbps, 0.5) up, approx_percentile(n.dnsms, 0.5) dns, count_if(n.dnsfailed) dnsfail,
   approx_percentile(n.rssi, 0.5) rssi, count_if(n.rssi < -70) * 100.0 / count(*) weak_pct,
   approx_percentile(n.band, 0.5) band, avg(n.resentpercent) resent
-FROM b CROSS JOIN UNNEST(b.network) AS t(n) GROUP BY 1, 2, 3"""}
+FROM b CROSS JOIN UNNEST(b.network) AS t(n) GROUP BY 1, 2, 3""",
+        # Speed and name lookups over time, by office: hourly, or daily past two weeks.
+        "speed": base(days) + f"""
+SELECT date_format(at_timezone(ts, '{TZ}'), '{fmt}') t, {by} grp, count(DISTINCT serial) macs,
+  approx_percentile(n.downmbps, 0.5) down, approx_percentile(n.upmbps, 0.5) up, max(n.downmbps) downmax, max(n.upmbps) upmax,
+  approx_percentile(n.dnsms, 0.5) dns, approx_percentile(n.dnsms, 0.95) dns95, count_if(n.dnsfailed) dnsfail, count(*) samples
+FROM b CROSS JOIN UNNEST(b.network) AS t(n) GROUP BY 1, 2""",
+        # Data each app moved over the internet, per hour or day.
+        "traffic": base(days) + f"""
+, a AS (SELECT date_format(at_timezone(ts, '{TZ}'), '{fmt}') t, x.name, coalesce(x.netdownmb, 0) d, coalesce(x.netupmb, 0) u
+        FROM b CROSS JOIN UNNEST(b.apps) AS t(x))
+SELECT t, name, sum(d) down, sum(u) up FROM a GROUP BY 1, 2 HAVING sum(d) + sum(u) > 0""",
+        # Office DNS: median and slow lookups, failures, and the Macs with the most failures.
+        "dnsmacs": base(days) + f"""
+SELECT serial, max(person) person, max({by}) grp, approx_percentile(n.dnsms, 0.5) dns, approx_percentile(n.dnsms, 0.95) dns95,
+  count_if(n.dnsfailed) dnsfail, count(*) samples
+FROM b CROSS JOIN UNNEST(b.network) AS t(n) GROUP BY 1 HAVING count_if(n.dnsfailed) > 0 OR approx_percentile(n.dnsms, 0.95) > 150
+ORDER BY count_if(n.dnsfailed) DESC LIMIT 50"""}
 
 
 def q_apps(days):

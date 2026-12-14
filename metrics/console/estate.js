@@ -101,17 +101,19 @@ function refreshTimeline(macs) {
   const total = macs.length || 1;
   const buckets = DUE.map(d => ({ ...d, ms: rows.filter(r => r.bucket === d.k).sort((a, b) => a.due - b.due || a.m.score - b.m.score) }));
   const later = rows.filter(r => r.bucket == null).length;
-  const maxPct = Math.max(1, ...buckets.map(b => pctOf(b.ms.length, total)));
-  let cum = 0;
+  // Running totals: each column is every Mac due by then; the coloured top is what that step adds.
+  let cumN = 0;
   const cols = buckets.map(b => {
-    const p = pctOf(b.ms.length, total); cum += p;
+    const before = cumN; cumN += b.ms.length;
+    const pc = pctOf(cumN, total), pb = pctOf(before, total);
     return `<button class="due-col ${dueOn === b.k ? "on" : ""}" data-due="${b.k}" style="--c:var(${b.color})">
-      <span class="due-pct">${f0(p)}%</span><span class="due-bar"><i style="height:${Math.max(2, p / maxPct * 100).toFixed(0)}%"></i></span>
-      <b>${b.name}</b><span class="sub">${b.ms.length} Mac${b.ms.length === 1 ? "" : "s"} · ${f0(cum)}% by then</span></button>`;
+      <span class="due-pct">${cumN} <small>Mac${cumN === 1 ? "" : "s"}</small></span><span class="due-sharepct">${f0(pc)}% of the fleet</span>
+      <span class="due-bar cum"><i class="add" style="height:${(pc - pb).toFixed(1)}%"></i><i class="prev" style="height:${pb.toFixed(1)}%"></i></span>
+      <b>${b.k === 0 ? "Now" : `By ${b.name}`}</b><span class="sub">${b.ms.length ? `+${b.ms.length} in this step` : "none added"}</span></button>`;
   }).join("");
   const stack = buckets.map(b => `<i style="width:${pctOf(b.ms.length, total).toFixed(2)}%;background:var(${b.color})" title="${b.name}: ${b.ms.length} Macs"></i>`).join("") + `<i style="width:${pctOf(later, total).toFixed(2)}%;background:var(--chip)" title="Later: ${later} Macs"></i>`;
   const sel = buckets.find(b => b.k === dueOn) || buckets[0];
-  return `<div class="card accent" style="--c:var(--bad)">${cardHead("Replacement timeline", "Share of the whole fleet to replace now, and within 1, 3, 6, 12 and 18 months. Click a column for the people.")}
+  return `<div class="card accent" style="--c:var(--bad)">${cardHead("Replacement timeline", "Running total of Macs to replace: now, and by 1, 3, 6, 12 and 18 months. The coloured top of each column is what that step adds. Click a column for those people.")}
     ${explain("Each Mac's replacement date: five years from its chip's release, brought forward if it already holds its person back (Intel, struggling, short of memory, disk too small).", "Spread the spend: budget each quarter for the Macs falling due, and replace first the ones costing people time today.")}
     <div class="due-stack">${stack}</div>
     <div class="due-legend">${buckets.map(b => `<span class="cause"><i style="background:var(${b.color})"></i>${b.name} ${f0(pctOf(b.ms.length, total))}%</span>`).join("")}<span class="cause"><i style="background:var(--chip)"></i>Later ${f0(pctOf(later, total))}%</span></div>

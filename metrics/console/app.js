@@ -187,24 +187,42 @@ function lineChart(el, series, opts = {}) {
   let lo = opts.min ?? Math.min(0, ...pts.map(p => p[1])), hi = opts.max ?? Math.max(...pts.map(p => p[1]));
   if (hi <= lo) hi = lo + 1;
   hi = opts.max ?? hi * 1.08;
-  const x = t => L + (W - L - R) * ((+t - t0) / Math.max(1, t1 - t0)), y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
   const fmt = opts.fmt || f1;
   // Heat-map hours are already local time strings, read as UTC: show them in UTC so they stay put.
   const zone = opts.utc ? "UTC" : tz();
+  const gap = opts.gap || 3 * 3600000;
+  const times = [...new Set(series.flatMap(s => s.points.filter(p => p[1] != null && !isNaN(p[1])).map(p => +p[0])))].sort((a, b) => a - b);
+  // Nights and weekends with no data are left out of the x axis rather than drawn as empty space:
+  // the hours in use sit side by side, with a faint line where each day starts.
+  const compact = opts.compact ?? times.some((t, i) => i && t - times[i - 1] >= gap);
+  const idx = new Map(times.map((t, i) => [t, i]));
+  const x = compact ? t => L + (W - L - R) * ((idx.get(+t) ?? 0) / Math.max(1, times.length - 1))
+                    : t => L + (W - L - R) * ((+t - t0) / Math.max(1, t1 - t0));
+  const dayOf = t => new Date(t).toLocaleDateString("en-CA", { timeZone: zone });
   let svg = `<svg viewBox="0 0 ${W} ${H}" height="${H}">`;
   for (let i = 0; i <= 4; i++) { const v = lo + (hi - lo) * i / 4; svg += `<line class="gridline" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v)}</text>`; }
   const span = t1 - t0, ticks = 6;
-  for (let i = 0; i <= ticks; i++) {
+  if (compact) {
+    const starts = times.filter((t, i) => !i || dayOf(t) !== dayOf(times[i - 1]) || t - times[i - 1] >= gap);
+    const every = Math.ceil(starts.length / 8);
+    starts.forEach((t, i) => {
+      if (i) svg += `<line class="daysep" x1="${x(t)}" x2="${x(t)}" y1="${T}" y2="${H - B}"/>`;
+      if (i % every === 0) {
+        const label = span > 1.5 * 86400000 ? new Date(t).toLocaleDateString(undefined, { timeZone: zone, weekday: "short", day: "numeric" }) : new Date(t).toLocaleTimeString(undefined, { timeZone: zone, hour: "2-digit", minute: "2-digit" });
+        svg += `<text class="axis" x="${x(t) + 3}" y="${H - 6}" text-anchor="start">${label}</text>`;
+      }
+    });
+  } else for (let i = 0; i <= ticks; i++) {
     const t = new Date(t0 + span * i / ticks);
     const label = span > 2.5 * 86400000 ? t.toLocaleDateString(undefined, { timeZone: zone, weekday: "short", day: "numeric" }) : t.toLocaleTimeString(undefined, { timeZone: zone, hour: "2-digit", minute: "2-digit" });
     svg += `<text class="axis" x="${x(t)}" y="${H - 6}" text-anchor="middle">${label}</text>`;
   }
-  const gap = opts.gap || 3 * 3600000;
   for (const s of series) {
     let d = "", prev = null;
     for (const [t, v] of s.points) {
       if (v == null || isNaN(v)) { prev = null; continue; }
-      d += (prev && +t - prev < gap ? "L" : "M") + x(t).toFixed(1) + "," + y(v).toFixed(1);
+      d += (prev && (compact || +t - prev < gap) ? "L" : "M") + x(t).toFixed(1) + "," + y(v).toFixed(1);
       prev = +t;
     }
     svg += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/>`;
@@ -212,12 +230,10 @@ function lineChart(el, series, opts = {}) {
   svg += `<line class="cursor" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="${css("--muted")}" stroke-dasharray="3 3" visibility="hidden"/></svg>`;
   el.innerHTML = `<div class="chart">${svg}</div>` + (series.length > 1 ? `<div class="legend">${series.map(s => `<span class="cause"><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("")}</div>` : "");
   const sv = $("svg", el), cur = $(".cursor", el);
-  const times = [...new Set(series.flatMap(s => s.points.map(p => +p[0])))].sort((a, b) => a - b);
   sv.addEventListener("mousemove", e => {
     const r = sv.getBoundingClientRect(), px = (e.clientX - r.left) * W / r.width;
-    const t = t0 + (px - L) / (W - L - R) * (t1 - t0);
     let best = times[0];
-    for (const tt of times) if (Math.abs(tt - t) < Math.abs(best - t)) best = tt;
+    for (const tt of times) if (Math.abs(x(tt) - px) < Math.abs(x(best) - px)) best = tt;
     cur.setAttribute("x1", x(best)); cur.setAttribute("x2", x(best)); cur.setAttribute("visibility", "visible");
     const rows = series.map(s => { const p = s.points.find(p => +p[0] === best); return p && p[1] != null ? `<div><span class="cause"><i style="background:${s.color}"></i>${esc(s.name)}</span>: <b style="display:inline">${fmt(p[1])}${s.unit || ""}</b></div>` : ""; }).join("");
     showTip(e, `<b>${new Date(best).toLocaleString(undefined, { timeZone: zone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</b>${rows}${opts.extra ? opts.extra(best) : ""}`);
@@ -258,7 +274,15 @@ const avatar = (n, big) => `<span class="avatar${big ? " big" : ""}" aria-hidden
 const periodText = () => (state.days === 1 ? "the last 24 hours" : `the last ${state.days} days`);
 const gw = () => (state.by === "office" ? "office" : "department");
 const GW = () => (state.by === "office" ? "Office" : "Department");
-const pageHead = (title, sub, right = "") => `<div class="page-head"><div><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ""}</div>${right}</div>`;
+// Every page states its period and lets you change it where you are looking (same setting as the header).
+const PERIODS = [[1, "24 hours"], [3, "3 days"], [7, "7 days"], [14, "14 days"], [30, "30 days"], [90, "90 days"]];
+const periodSeg = () => `<div class="seg period" role="group" aria-label="Period">${PERIODS.map(([d, l]) => `<button data-days="${d}" class="${state.days === d ? "on" : ""}">${l}</button>`).join("")}</div>`;
+function setDays(d) {
+  state.days = d; try { localStorage.setItem("days", d); } catch { }
+  $("#days").value = d; route();
+}
+document.addEventListener("click", e => { const b = e.target.closest("[data-days]"); if (b && !b.classList.contains("on")) { b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); setDays(+b.dataset.days); } });
+const pageHead = (title, sub, right = periodSeg()) => `<div class="page-head"><div><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ""}</div>${right}</div>`;
 const cardHead = (title, sub, right = "", tag = "h2") => `<div class="card-head"><div><${tag}>${title}</${tag}>${sub ? `<p>${sub}</p>` : ""}</div>${right}</div>`;
 const count = n => `<span class="count ${n ? "on" : ""}">${n}</span>`;
 const mb = v => (v == null ? "–" : v >= 1024 ? `${f1(v / 1024)} GB` : `${f0(v)} MB`);
@@ -382,7 +406,8 @@ async function overview() {
     { title: "Over-specified Macs", why: "32 GB or more, rarely using half of it: could go to someone short of memory.",
       rows: macs.filter(m => m.memgb >= 32 && m.mem_used < 45).sort((a, b) => b.memgb - a.memgb), val: m => `${f0(m.memgb)} GB · ${f0(m.mem_used)}% used` },
   ];
-  view().innerHTML = pageHead("Overview", `${macs.length} Macs over ${periodText()}. Times in ${esc(tz())}.`) + `
+  view().innerHTML = pageHead("Overview", `${macs.length} Macs over ${periodText()}. Times in ${esc(tz())}.`,
+    `<div class="head-right">${periodSeg()}<button class="report-btn" id="exportPdf" title="Goes through every tab and puts the main findings in one PDF">Export PDF report</button></div>`) + `
     <div class="grid g4">
       <div class="card hero">${ring(score)}<div class="body">
         <div class="head"><span class="l">Fleet experience</span>${deltaChip(prev == null ? null : score - prev, state.days === 1 ? "the day before" : `the ${state.days} days before`)}</div>
@@ -395,7 +420,7 @@ async function overview() {
     <div class="grid g2">
       <div class="card">${cardHead("Where the points go", "Each Mac starts every 2 minutes on 100. Average points lost, by cause.")}${causeBar(parts)}
         <div class="callout">${parts[top] > 0.5 ? `<b>${CAUSES[top].name}</b> costs the most. ${CAUSES[top].what}` : "Nothing is costing much right now."}</div></div>
-      <div class="card">${cardHead(`Experience by ${gw()}`, `Is one ${gw()} worse than the others, and when? Hourly average score while most of its Macs are in use; gaps are nights and weekends. ${matchMedia("(hover: hover)").matches ? "Hover" : "Tap"} for the main cause.`)}<div id="trend"></div></div>
+      <div class="card">${cardHead(`Experience by ${gw()}`, `Is one ${gw()} worse than the others, and when? Hourly average score while most of its Macs are in use; nights and weekends are left out, and a faint line marks each new day. ${matchMedia("(hover: hover)").matches ? "Hover" : "Tap"} for the main cause.`)}<div id="trend"></div></div>
     </div>
     <div class="card">${cardHead(`Incidents ${count(inc.length)}`, `Hours when a whole ${gw()} was slow.`, `<a href="#heat">Open the heat map</a>`)}
       ${inc.length ? `<ul class="incs" data-n="6">${inc.map(r => `<li>${incidentRow(r)}</li>`).join("")}</ul>` : `<p class="empty">No ${gw()} had a slow hour in this period.</p>`}</div>
@@ -615,8 +640,89 @@ async function heatView() {
 }
 
 // ---------------- network ----------------
+let netSpeedG = "all", netDir = "up";
+// "2026-12-14 09" (office time) or "2026-12-14": a Date read as UTC so it stays in office time.
+const tLocal = t => new Date(t.length > 10 ? t.replace(" ", "T") + ":00:00Z" : t + "T00:00:00Z");
+const dot = cls => `<i class="qdot ${cls}"></i>`;
+function drawNetExtras(nj, rows, groups, wavg, palette) {
+  const sp = (nj.speed || []).map(r => ({ t: r.t, grp: r.grp, macs: num(r.macs), down: num(r.down), up: num(r.up), downmax: num(r.downmax), dns: num(r.dns), dns95: num(r.dns95), dnsfail: num(r.dnsfail), samples: num(r.samples) }));
+  // Quality: one row per group, like the Mac app's Quality card.
+  const q = groups.map(g => { const rs = rows.filter(r => r.grp === g && r.link !== "hotspot");
+    const wifi = rs.filter(r => r.link === "wifi");
+    return { g, lan: wavg(rs, "lan"), lat: wavg(rs, "lat"), loss: wavg(rs, "loss"), dns: wavg(rs, "dns"), fail: rs.reduce((a, r) => a + (r.dnsfail || 0), 0), rssi: wavg(wifi, "rssi"), weak: wavg(wifi, "weak_pct"), down: wavg(rs, "down") }; });
+  const lv = (v, a, b) => v == null ? "" : v >= b ? "bad" : v >= a ? "warn" : "good";
+  $("#quality").innerHTML = `<div class="qgrid"><span></span><b>To the router</b><b>To the internet</b><b>Name lookup</b><b>Wi-Fi signal</b><b>Download</b>
+    ${q.map(x => `<b class="qg">${esc(x.g)}</b>
+      <span>${dot(lv(x.lan, 10, 30))}<b>${f0(x.lan)} ms</b><small>inside the ${gw()}</small></span>
+      <span>${dot(x.loss >= 2 ? "bad" : lv(x.lat, 60, 120))}<b>${f0(x.lat)} ms</b><small>${f1(x.loss)}% loss</small></span>
+      <span>${dot(x.fail ? (x.fail > 20 ? "bad" : "warn") : lv(x.dns, 80, 200))}<b>${f0(x.dns)} ms</b><small>${x.fail ? `${x.fail} failed` : "no failures"}</small></span>
+      <span>${x.rssi == null ? "–" : `${dot(x.rssi <= -75 ? "bad" : x.rssi <= -67 ? "warn" : "good")}<b>${f0(x.rssi)} dBm</b><small>${f0(x.weak)}% of the time weak</small>`}</span>
+      <span>${dot(x.down < 2 ? "bad" : x.down < 10 ? "warn" : "good")}<b>${f1(x.down)} Mbps</b><small>median</small></span>`).join("")}</div>`;
+  // DNS doctor: per group, an hourly strip of lookups (red share failed, amber slow), and the Macs failing most.
+  const slowMs = 1000;
+  const tot = sp.reduce((a, r) => a + r.samples, 0), failed = sp.reduce((a, r) => a + r.dnsfail, 0);
+  const slow = sp.filter(r => r.dns95 >= slowMs).reduce((a, r) => a + Math.round(r.samples * 0.05), 0);
+  const ts = [...new Set(sp.map(r => r.t))].sort();
+  const strip = gs => { const rs = sp.filter(r => gs.includes(r.grp));
+    const by = new Map(); for (const r of rs) { const o = by.get(r.t) || { n: 0, f: 0, slow: 0 }; o.n += r.samples; o.f += r.dnsfail; if (r.dns95 >= slowMs) o.slow += Math.round(r.samples * 0.05); by.set(r.t, o); }
+    const every = Math.ceil(ts.length / 8);
+    return `<div class="dnsstrip" style="--n:${ts.length}">${ts.map((t, i) => { const o = by.get(t); if (!o) return `<span class="off"></span>`;
+      const fp = o.f / o.n * 100, sp_ = o.slow / o.n * 100;
+      return `<span title="${esc(t.length > 10 ? t + ":00" : t)} · ${o.n} lookups, ${o.f} failed${o.slow ? `, ~${o.slow} slow` : ""}"><i class="f" style="height:${fp ? Math.max(8, fp * 4).toFixed(0) : 0}%"></i><i class="s" style="height:${sp_ ? Math.max(8, sp_ * 4).toFixed(0) : 0}%"></i></span>`; }).join("")}</div>
+      <div class="dnsx">${ts.map((t, i) => `<span>${i % every === 0 ? esc(t.length > 10 ? (t.slice(11) === "00" || i === 0 ? new Date(t.slice(0, 10) + "T12:00Z").toLocaleDateString(undefined, { weekday: "short", timeZone: "UTC" }) + " " : "") + t.slice(11) : t.slice(5)) : ""}</span>`).join("")}</div>`; };
+  const dm = (nj.dnsmacs || []).map(r => ({ ...r, dns: num(r.dns), dns95: num(r.dns95), dnsfail: num(r.dnsfail), samples: num(r.samples) }));
+  $("#dnsdoc").innerHTML = `
+    <h4 class="dnsh">${periodText()}: ${tot.toLocaleString()} lookups, ${failed.toLocaleString()} failed (${f1(failed / Math.max(1, tot) * 100)}%)${slow ? `, about ${slow.toLocaleString()} slow` : ", none slow"}</h4>
+    ${strip(groups)}
+    <p class="muted small">Each column is ${state.days <= 14 ? "an hour" : "a day"}; grey is no Mac awake. Red: share of lookups that failed. Amber: lookups over a second.</p>
+    <div class="grid g2">
+      <div><h4 class="dnsh">Each ${gw()}</h4><div class="dnsoff">${groups.map(g => { const rs = sp.filter(r => r.grp === g), n = rs.reduce((a, r) => a + r.samples, 0), f = rs.reduce((a, r) => a + r.dnsfail, 0);
+        const med = avgOf(rs.map(r => r.dns), rs.map(r => r.samples)), p95 = Math.max(0, ...rs.map(r => r.dns95));
+        return `<div>${dot(f / Math.max(1, n) > .02 ? "bad" : f ? "warn" : med > 80 ? "warn" : "good")}<b>${esc(g)}</b><span class="muted">${n.toLocaleString()} lookups · ${f} failed · worst hour ${f0(p95)} ms</span><b class="num">${f0(med)} ms</b></div>`; }).join("")}</div></div>
+      <div><h4 class="dnsh">Macs with failing or slow lookups ${count(dm.length)}</h4>${dm.length ? `<ul class="people" data-n="6">${dm.map(r => `<li><a class="person" href="#mac/${esc(r.serial)}">${avatar(r.person)}<span class="who"><b>${esc(r.person)}</b><span>${esc(r.grp)}</span></span><span class="val">${r.dnsfail ? `<span class="bad">${r.dnsfail} failed</span> · ` : ""}worst ${f0(r.dns95)} ms</span></a></li>`).join("")}</ul>` : `<p class="good">${dot("good")} Every Mac's lookups answered, and quickly.</p>`}</div>
+    </div>`;
+  // Speed over time.
+  const drawSpeed = () => {
+    const rs = sp.filter(r => netSpeedG === "all" || r.grp === netSpeedG), by = new Map();
+    for (const r of rs) { const o = by.get(r.t) || { w: 0, d: 0, u: 0 }; o.w += r.samples; o.d += r.down * r.samples; o.u += r.up * r.samples; by.set(r.t, o); }
+    const pts = [...by.entries()].sort();
+    lineChart($("#speedchart"), [{ name: "Download", color: css("--net"), unit: " Mbps", points: pts.map(([t, o]) => [tLocal(t), o.d / o.w]) }, { name: "Upload", color: css("--heat"), unit: " Mbps", points: pts.map(([t, o]) => [tLocal(t), o.u / o.w]) }], { utc: true, height: 200, min: 0, fmt: f1, gap: 2 * 3600000 });
+  };
+  drawSpeed();
+  view().querySelectorAll("[data-spg]").forEach(b => b.onclick = () => { netSpeedG = b.dataset.spg; view().querySelectorAll("[data-spg]").forEach(x => x.classList.toggle("on", x === b)); drawSpeed(); });
+  // Traffic by app: stacked columns, top apps plus "Other".
+  const tr = (nj.traffic || []).map(r => ({ t: r.t, name: r.name, down: num(r.down), up: num(r.up) }));
+  const drawTraffic = () => {
+    const v = r => netDir === "down" ? r.down : netDir === "up" ? r.up : r.down + r.up;
+    const totals = new Map(); for (const r of tr) totals.set(r.name, (totals.get(r.name) || 0) + v(r));
+    const top = [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([n]) => n);
+    const keys = [...top.map((n, i) => ({ k: n, name: n, color: pal(i) })), { k: "Other", name: "Other apps", color: css("--muted") }];
+    const tsT = [...new Set(tr.map(r => r.t))].sort();
+    const buckets = tsT.map(t => { const parts = {}; for (const r of tr.filter(r => r.t === t)) { const k = top.includes(r.name) ? r.name : "Other"; parts[k] = (parts[k] || 0) + v(r); }
+      return { t, label: t.length > 10 ? `${t.slice(8, 10)}/${t.slice(5, 7)} ${t.slice(11)}:00` : new Date(t + "T12:00Z").toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "UTC" }), parts }; });
+    const el = $("#traffic");
+    stackBars(el, buckets, keys, { fmt: v => mb(v), unit: "" });
+    const sum = [...totals.values()].reduce((a, b) => a + b, 0), other = sum - top.reduce((a, n) => a + totals.get(n), 0);
+    el.insertAdjacentHTML("beforeend", `<div class="tlegend">${keys.map(k => { const t = k.k === "Other" ? other : totals.get(k.k) || 0; return t ? `<span><i style="background:${k.color}"></i>${esc(k.name)}<b>${mb(t)}</b></span>` : ""; }).join("")}</div>
+      <p class="muted small">${netDir === "down" ? "Received" : netDir === "up" ? "Sent" : "Sent and received"} by each app over the internet, all Macs together. ${mb(sum)} in all.</p>`);
+    el.querySelector(".legend")?.remove();
+  };
+  drawTraffic();
+  const tun = /zscaler|netskope|globalprotect|anyconnect|forticlient|warp|tunnel/i;
+  const tk = new Map(); for (const r of tr) { const o = tk.get(r.name) || { name: r.name, down: 0, up: 0 }; o.down += r.down; o.up += r.up; tk.set(r.name, o); }
+  const hrs = Math.max(1, new Set(tr.map(r => r.t)).size);
+  table($("#talkers"), [...tk.values()].map(o => ({ ...o, tot: o.down + o.up, carrier: tun.test(o.name) })).sort((a, b) => a.carrier - b.carrier || b.tot - a.tot), [
+    { key: "name", label: "App", fmt: r => `<b>${esc(r.name)}</b>${r.carrier ? ` <span class="pill">carries other apps</span>` : ""}` },
+    { key: "down", label: "Received", num: true, fmt: r => mb(r.down) },
+    { key: "up", label: "Sent", num: true, fmt: r => mb(r.up) },
+    { key: "tot", label: "Total", num: true, fmt: r => `<b>${mb(r.tot)}</b>` },
+    { key: "rate", label: `Per ${state.days <= 14 ? "hour" : "day"} in use`, num: true, sort: r => r.tot, fmt: r => mb(r.tot / hrs) },
+  ], { sort: "tot", dir: -1 });
+  view().querySelectorAll("[data-ndir]").forEach(b => b.onclick = () => { netDir = b.dataset.ndir; view().querySelectorAll("[data-ndir]").forEach(x => x.classList.toggle("on", x === b)); drawTraffic(); });
+}
 async function networkView() {
-  const [net, heat] = await Promise.all([api("network").then(j => j.paths), api("heat").then(j => j.heat)]);
+  const [nj, heat] = await Promise.all([api("network"), api("heat").then(j => j.heat)]);
+  const net = nj.paths || [];
   const rows = net.map(r => { const o = { ...r }; for (const k of Object.keys(o)) if (!["grp", "path", "link"].includes(k)) o[k] = num(o[k]); return o; });
   const groups = [...new Set(rows.map(r => r.grp))].sort();
   const wavg = (rs, k) => { const w = rs.reduce((a, r) => a + (r[k] != null ? r.minutes : 0), 0); return w ? rs.reduce((a, r) => a + (r[k] != null ? r[k] * r.minutes : 0), 0) / w : null; };
@@ -634,6 +740,11 @@ async function networkView() {
       <div class="card">${cardHead(`Network score by ${gw()}`, "100 is no time lost to the network.")}<div class="meters">${gscore.map(x => meterRow(esc(x.g), x.s)).join("")}</div></div>
       <div class="card">${cardHead(`Internet latency by ${gw()}`, "Median round trip to the internet each hour.")}<div id="latchart"></div></div>
     </div>
+    <div class="card accent" style="--c:var(--net)">${cardHead(`Quality by ${gw()}`, "Each step of the way out, the median over the period: Mac to router, router to the internet, and name lookups. Green fine, amber noticeable, red people feel it.")}<div id="quality"></div></div>
+    <div class="card accent" style="--c:var(--dns)">${cardHead("DNS doctor", "Name lookups across the fleet: every Mac looks one up every few minutes through its own resolver.")}<div id="dnsdoc"></div></div>
+    <div class="card accent" style="--c:var(--good)">${cardHead("Speed", `Median download and upload the Macs measured, ${state.days <= 14 ? "each hour" : "each day"}. Nights and weekends left out.`, segBtns([["all", "Fleet"], ...groups.map(g => [g, esc(g)])], netSpeedG, "spg"))}<div id="speedchart"></div></div>
+    <div class="card accent" style="--c:var(--heat)">${cardHead("Top talkers", "Apps that moved the most data over the internet this period, all Macs together. Zero-trust clients and VPNs (Zscaler, Netskope) carry other apps' traffic, so they are listed separately.")}<div id="talkers"></div></div>
+    <div class="card accent" style="--c:var(--cpu)">${cardHead("Internet traffic by app", `Data each app moved over the internet, ${state.days <= 14 ? "per hour" : "per day"}, all Macs together.`, segBtns([["down", "Download"], ["up", "Upload"], ["both", "Both"]], netDir, "ndir"))}<div id="traffic"></div></div>
     ${z ? `<div class="card">${cardHead(`${esc(z)} versus direct`, `The same ${gw()}, the same hours: what the ${esc(z)} path adds. Hotspots left out.`)}<div id="zs"></div></div>` : ""}
     <div class="card">${cardHead("Every path", `Each ${gw()}'s time in use split by path (Zscaler or direct) and link. Share = part of that ${gw()}'s time; per Mac a day = average time each of its Macs spent on it. Local = Mac to router. Weak Wi-Fi = share of the time under -70 dBm.`)}<div id="paths"></div></div>`;
   const palette = ["--cpu", "--net", "--mem", "--heat", "--wifi", "--lan", "--good", "--dns"].map(css);
@@ -648,6 +759,7 @@ async function networkView() {
     { key: "dd", label: "Direct download", num: true, sort: r => r.Direct.down, fmt: r => `${f1(r.Direct.down)} Mbps` },
     { key: "zd", label: `${esc(z)} download`, num: true, sort: r => r[z].down, fmt: r => `${f1(r[z].down)} Mbps` },
   ], { sort: "add", dir: -1 });
+  drawNetExtras(nj, rows, groups, wavg, palette);
   // Time on a path only means something per Mac and against the group's whole time in use.
   const grpMin = {}; for (const r of rows) grpMin[r.grp] = (grpMin[r.grp] || 0) + r.minutes;
   for (const r of rows) { r.permac = r.minutes / Math.max(1, r.macs) / state.days; r.share = r.minutes / Math.max(1, grpMin[r.grp]) * 100; }
@@ -1105,7 +1217,7 @@ async function start() {
   catch { view().innerHTML = `<p class="error">The console is not set up yet: config.json is missing. Run metrics/setup-aws.sh.</p>`; return; }
   try { state.days = +(localStorage.getItem("days") || 7); state.by = localStorage.getItem("by") || "office"; } catch { }
   $("#days").value = state.days; $("#by").value = state.by;
-  $("#days").onchange = e => { state.days = +e.target.value; try { localStorage.setItem("days", state.days); } catch { } route(); };
+  $("#days").onchange = e => setDays(+e.target.value);
   $("#by").onchange = e => { state.by = e.target.value; try { localStorage.setItem("by", state.by); } catch { } route(); };
   $("#search").onchange = e => {
     const v = e.target.value.trim(), code = v.replace(/[\s-]/g, "").toUpperCase();

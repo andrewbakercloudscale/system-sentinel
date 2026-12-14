@@ -649,3 +649,45 @@ select:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 40%, 
 .hint { color: var(--muted); margin: 0 0 12px; }
 .kpi-split { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .kpi-split span { background: var(--chip); border-radius: 99px; padding: 3px 10px; font-size: 13px; color: var(--text); }
+
+.daysep { stroke: var(--line); stroke-dasharray: 2 4; }
+
+.report-btn { font: inherit; font-weight: 600; color: #fff; background: rgba(255, 255, 255, .16); border: 1px solid rgba(255, 255, 255, .55); border-radius: 99px; padding: 9px 18px; cursor: pointer; white-space: nowrap; }
+.report-btn:hover { background: rgba(255, 255, 255, .28); }
+.report-btn:disabled { opacity: .6; cursor: progress; }
+.report-veil { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(6px); }
+.report-veil > div { display: grid; gap: 10px; justify-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 28px 36px; box-shadow: 0 20px 50px rgba(0, 0, 0, .15); min-width: 320px; }
+.report-veil .mark { width: 36px; height: 36px; border-radius: 10px; background: var(--accent); animation: pulse 1s ease-in-out infinite; }
+.report-veil span { color: var(--muted); }
+.report-veil i { display: block; width: 100%; height: 6px; border-radius: 99px; background: linear-gradient(90deg, var(--accent) var(--p), var(--chip) var(--p)); }
+
+.due-col .due-pct small { font-size: 14px; font-weight: 600; }
+.due-col .due-sharepct { display: block; color: var(--muted); font-size: 13px; margin-bottom: 4px; }
+.due-bar.cum { display: flex; flex-direction: column; justify-content: flex-end; }
+.due-bar.cum i { position: static; width: 100%; border-radius: 0; }
+.due-bar.cum i.add { background: var(--c); border-radius: 6px 6px 0 0; }
+.due-bar.cum i.prev { background: color-mix(in srgb, var(--muted) 35%, var(--chip)); }
+.due-bar.cum { align-items: stretch; }
+
+.head-right { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: flex-end; }
+.page-head .seg.period button { padding: 6px 12px; }
+
+.qgrid { display: grid; grid-template-columns: minmax(120px, auto) repeat(5, 1fr); gap: 10px 16px; align-items: start; }
+.qgrid > b:not(.qg) { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.qgrid .qg { font-weight: 700; padding-top: 2px; }
+.qgrid > span { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: center; }
+.qgrid > span small { grid-column: 2; color: var(--muted); font-size: 13px; }
+.qdot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+.qdot.good { background: var(--good); } .qdot.warn { background: var(--warn); } .qdot.bad { background: var(--bad); }
+.dnsh { margin: 6px 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.dnsstrip { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 2px; height: 64px; }
+.dnsstrip span { position: relative; background: var(--good); border-radius: 3px; display: flex; flex-direction: column; overflow: hidden; opacity: .85; }
+.dnsstrip span.off { background: var(--chip); }
+.dnsstrip i.f { background: var(--bad); display: block; } .dnsstrip i.s { background: var(--warn); display: block; }
+.dnsx { display: grid; grid-template-columns: repeat(${0}, 1fr); }
+.dnsx { display: flex; font-size: 12px; color: var(--muted); margin-top: 4px; } .dnsx span { flex: 1; min-width: 0; white-space: nowrap; overflow: visible; }
+.dnsoff > div { display: grid; grid-template-columns: auto auto 1fr auto; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.small { font-size: 13px; }
+.tlegend { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px 24px; margin-top: 12px; }
+.tlegend span { display: flex; align-items: center; gap: 8px; } .tlegend i { width: 11px; height: 11px; border-radius: 50%; display: inline-block; } .tlegend b { margin-left: auto; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) { .qgrid { grid-template-columns: 1fr 1fr; } .qgrid > b:not(.qg) { display: none; } .qgrid .qg { grid-column: 1 / -1; } }
