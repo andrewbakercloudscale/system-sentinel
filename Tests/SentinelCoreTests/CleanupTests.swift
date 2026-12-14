@@ -324,4 +324,87 @@ final class CleanupTests: XCTestCase {
         XCTAssertEqual(t.runs, 1)
         XCTAssertEqual(t.bytes, 1_200)
     }
+
+    func run(_ date: Date, _ trigger: CleanupRun.Trigger = .schedule, moved: [(String, UInt64, CleanupCategory)] = []) -> CleanupRun {
+        var r = CleanupRun(date: date, trigger: trigger)
+        r.moved = moved.map { CleanupRecord(path: $0.0, trashed: "/t" + $0.0, bytes: $0.1, category: $0.2) }
+        return r
+    }
+
+    func testHistoryEntrySumsPerCategory() {
+        var r = run(now, .lowSpace, moved: [("/a", 100, .logs), ("/b", 50, .logs), ("/c", 1_000, .developer)])
+        r.putBack = ["/b"]
+        r.emptiedCount = 3; r.emptiedBytes = 7
+        r.failed = ["/x"]
+        let e = CleanupHistoryEntry(r)
+        XCTAssertEqual(e.trigger, .lowSpace)
+        XCTAssertEqual(e.parts.map(\.category), [.developer, .logs], "largest first")
+        XCTAssertEqual(e.parts[1].count, 2)
+        XCTAssertEqual(e.parts[1].bytes, 150)
+        XCTAssertEqual(e.parts[1].putBackCount, 1)
+        XCTAssertEqual(e.parts[1].clearedBytes, 100)
+        XCTAssertEqual(e.movedCount, 3)
+        XCTAssertEqual(e.movedBytes, 1_150)
+        XCTAssertEqual(e.failedCount, 1)
+        XCTAssertEqual(e.clearedBytes, 1_107, "moved, less put back, plus old Trash deleted")
+        XCTAssertEqual(e.clearedBytes, r.cleanedBytes)
+    }
+
+    func testHistoryRecordsPersistsAndTotals() {
+        let url = root.appendingPathComponent("history.json")
+        let h = CleanupHistory(fileURL: url)
+        XCTAssertNil(h.last)
+        XCTAssertEqual(h.total.runs, 0)
+        h.record(run(now.addingTimeInterval(-86_400), .manual, moved: [("/a", 10, .temporary)]))
+        var later = run(now, .schedule, moved: [("/b", 20, .browsers)])
+        later.emptiedBytes = 5
+        h.record(later)
+        XCTAssertEqual(h.newestFirst.map(\.trigger), [.schedule, .manual])
+        XCTAssertEqual(h.total.runs, 2)
+        XCTAssertEqual(h.total.bytes, 35)
+
+        let again = CleanupHistory(fileURL: url)
+        XCTAssertEqual(again.entries, h.entries)
+        XCTAssertEqual(again.last?.clearedBytes, 25)
+    }
+
+    func testHistoryPutBackReplacesTheSameRun() {
+        let h = CleanupHistory(fileURL: root.appendingPathComponent("history.json"))
+        var r = run(now, .manual, moved: [("/a", 10, .downloads), ("/b", 30, .downloads)])
+        h.record(r)
+        r.putBack = ["/b"]
+        h.record(r)
+        XCTAssertEqual(h.entries.count, 1)
+        XCTAssertEqual(h.last?.clearedBytes, 10)
+        XCTAssertEqual(h.last?.putBackCount, 1)
+    }
+
+    func testHistoryKeepsTheNewestUpToItsLimit() {
+        let url = root.appendingPathComponent("history.json")
+        let h = CleanupHistory(fileURL: url, limit: 3)
+        for i in 0..<5 { h.record(run(now.addingTimeInterval(Double(i) * 60), moved: [("/\(i)", UInt64(i), .logs)])) }
+        XCTAssertEqual(h.entries.count, 3)
+        XCTAssertEqual(h.entries.map(\.movedBytes), [2, 3, 4], "oldest dropped first")
+        XCTAssertEqual(CleanupHistory(fileURL: url, limit: 3).entries.count, 3)
+        XCTAssertEqual(CleanupHistory.defaultLimit, 100)
+        let big = CleanupHistory(fileURL: nil)
+        for i in 0..<120 { big.record(run(now.addingTimeInterval(Double(i)))) }
+        XCTAssertEqual(big.entries.count, 100)
+    }
+
+    func testHistorySeedsFromTheLogOnlyOnce() {
+        let url = root.appendingPathComponent("history.json")
+        let seeded = CleanupHistory(fileURL: url, seed: [run(now, moved: [("/a", 9, .nodeModules)]), run(now.addingTimeInterval(-60))])
+        XCTAssertEqual(seeded.entries.map(\.movedBytes), [0, 9], "sorted oldest first")
+        // A saved history wins over the log, which forgets runs after 30 days.
+        let reopened = CleanupHistory(fileURL: url, seed: [run(now.addingTimeInterval(60))])
+        XCTAssertEqual(reopened.entries.count, 2)
+    }
+
+    func testHistoryEntryRoundTrip() throws {
+        let e = CleanupHistoryEntry(run(now, moved: [("/a", 4, .installers)]))
+        let back = try JSONDecoder().decode([CleanupHistoryEntry].self, from: JSONEncoder().encode([e]))
+        XCTAssertEqual(back, [e])
+    }
 }
+

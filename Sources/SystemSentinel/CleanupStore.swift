@@ -25,9 +25,12 @@ final class CleanupStore: ObservableObject {
     @Published private(set) var measuring = false
     @Published private(set) var running = false
     @Published private(set) var runs: [CleanupRun] = []
+    /// The last 100 runs, newest last, per category; kept after the 30-day log lets them go.
+    @Published private(set) var history: [CleanupHistoryEntry] = []
 
     weak var storage: StorageStore?
     private let log: CleanupLog
+    private let historyLog: CleanupHistory
     private let readOnly: Bool
     private var pending: CleanupSettings?
 
@@ -47,6 +50,8 @@ final class CleanupStore: ObservableObject {
         self.readOnly = readOnly
         log = CleanupLog(fileURL: readOnly ? nil : supportDir.appendingPathComponent("cleanup-log.json"))
         runs = log.runs
+        historyLog = CleanupHistory(fileURL: readOnly ? nil : supportDir.appendingPathComponent("cleanup-history.json"), seed: log.runs)
+        history = historyLog.entries
         if let d = UserDefaults.standard.data(forKey: Self.settingsKey), let s = try? JSONDecoder().decode(CleanupSettings.self, from: d) {
             settings = s
         } else {
@@ -67,8 +72,11 @@ final class CleanupStore: ObservableObject {
     var lastRun: CleanupRun? { runs.last }
 
     /// "Last run Sat 12 Dec at 14:05 (2 days ago, on schedule): cleaned 3.2 GB ...".
-    static func lastRunText(_ r: CleanupRun?) -> String {
-        guard let r else { return "Not run yet." }
+    static func lastRunText(_ r: CleanupRun?, history: CleanupHistoryEntry? = nil) -> String {
+        guard let r else {
+            guard let h = history else { return "Not run yet." }
+            return "Last run \(h.date.formatted(.relative(presentation: .named))): \(ReportDocument.bytes(h.clearedBytes)) cleared."
+        }
         let when = r.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
         let ago = r.date.formatted(.relative(presentation: .named))
         let why = ["schedule": "on schedule", "lowSpace": "free space was low", "manual": "Clean now"][r.trigger.rawValue] ?? ""
@@ -89,6 +97,14 @@ final class CleanupStore: ObservableObject {
         let t = CleanupLog.total(runs, since: Date().addingTimeInterval(-CleanupLog.keepDays * 86_400))
         guard t.runs > 1 else { return nil }
         return "Last 30 days: \(t.runs) runs, \(ReportDocument.bytes(t.bytes)) cleaned."
+    }
+
+    /// "All 12 runs since 3 Oct: 41.2 GB cleared."
+    var historyTotalText: String? {
+        guard let first = history.first else { return nil }
+        let bytes = history.reduce(UInt64(0)) { $0 + $1.clearedBytes }
+        let n = history.count
+        return "\(n == 1 ? "1 run" : "All \(n) runs") since \(first.date.formatted(.dateTime.day().month(.abbreviated).year())): \(ReportDocument.bytes(bytes)) cleared."
     }
 
     var nextRun: Date? {
@@ -202,6 +218,8 @@ final class CleanupStore: ObservableObject {
         // A run that found nothing still counts, so the schedule moves on.
         log.add(run)
         runs = log.runs
+        historyLog.record(run)
+        history = historyLog.entries
         let moved = run.movedBytes
         storage?.movedToTrash(Set(run.moved.map(\.path)), bytes: moved)
         if run.emptiedBytes > 0 { storage?.found.places["trash"].map { storage?.found.places["trash"] = $0 > run.emptiedBytes ? $0 - run.emptiedBytes : 0 } }
@@ -230,6 +248,8 @@ final class CleanupStore: ObservableObject {
                 r.putBack += back
                 self.log.update(r)
                 self.runs = self.log.runs
+                self.historyLog.record(r)
+                self.history = self.historyLog.entries
                 let bytes = records.filter { back.contains($0.path) }.reduce(UInt64(0)) { $0 + $1.bytes }
                 if let t = self.storage?.found.places["trash"] { self.storage?.found.places["trash"] = t > bytes ? t - bytes : 0 }
                 self.storage?.toast(Model.Toast(ok: !back.isEmpty, title: back.isEmpty ? "Nothing to put back" : "Put back \(back.count) item\(back.count == 1 ? "" : "s") (\(ReportDocument.bytes(bytes)))",
@@ -371,10 +391,13 @@ struct CleanupSettingsCard: View {
             }
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(CleanupStore.lastRunText(store.lastRun)).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Text(CleanupStore.lastRunText(store.lastRun, history: store.history.last)).font(.callout).fixedSize(horizontal: false, vertical: true)
                     if let m = store.monthText { Text(m).font(.callout) }
                 }
                 Spacer()
+                Button("History") { CleanupHistoryWindow.show(store) }
+                    .disabled(store.history.isEmpty)
+                    .tip(store.history.isEmpty ? "Not run yet" : "Every run: when, why and how much it cleared")
                 Button("Review choices") { CleanupSetupWindow.show(store) }
                     .tip("Open the setup screen from the first launch")
                 if store.running {
@@ -537,9 +560,12 @@ struct CleanupCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Text(schedule(s)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                if let r = store.lastRun { last(r) } else { Text(CleanupStore.lastRunText(nil)).font(.callout) }
+                if let r = store.lastRun { last(r) } else { Text(CleanupStore.lastRunText(nil, history: store.history.last)).font(.callout) }
                 HStack {
                     Spacer()
+                    Button("History") { CleanupHistoryWindow.show(store) }
+                        .disabled(store.history.isEmpty)
+                        .tip(store.history.isEmpty ? "Not run yet" : "Every run: when, why and how much it cleared")
                     Button("Change") { CleanupSetupWindow.show(store) }
                     if store.running { BusyButton(title: "Cleaning…") }
                     else { Button("Clean now") { CleanupStore.confirmRun(store) } }
@@ -614,7 +640,7 @@ struct CleanupLink: View {
     private var status: String {
         guard store.settings.anything else { return "Off. Choose what may be moved to the Trash, and how often." }
         var t = "On: \(store.settings.schedule.title)"
-        return t + ". " + CleanupStore.lastRunText(store.lastRun)
+        return t + ". " + CleanupStore.lastRunText(store.lastRun, history: store.history.last)
     }
 
     var body: some View {
@@ -639,5 +665,121 @@ struct CleanupLink: View {
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.cardFill))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.cardStroke.opacity(0.5)))
+    }
+}
+
+/// Every clean-up run, newest first: when, why, how much it cleared, and per category.
+struct CleanupHistoryView: View {
+    @ObservedObject var store: CleanupStore
+    var close: () -> Void = {}
+
+    static func why(_ t: CleanupRun.Trigger) -> String {
+        switch t {
+        case .schedule: "On schedule"
+        case .lowSpace: "Free space was low"
+        case .manual: "Clean now"
+        }
+    }
+
+    static func symbol(_ t: CleanupRun.Trigger) -> String {
+        switch t {
+        case .schedule: "calendar"
+        case .lowSpace: "externaldrive.badge.exclamationmark"
+        case .manual: "hand.tap"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                SymbolTile(symbol: "clock.arrow.circlepath", color: cleanTint, size: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Clean-up history").font(.title2.weight(.bold))
+                    Text(store.historyTotalText ?? "Not run yet. Runs show here once clean-up has run, on schedule, when space is low, or from Clean now.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(store.history.reversed())) { e in
+                        row(e)
+                        Divider()
+                    }
+                }
+                .padding(.vertical, 4).padding(.trailing, 8)
+            }
+            HStack {
+                Text("Keeps the last \(CleanupHistory.defaultLimit) runs. Put back items are not counted as cleared.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button { close() } label: { Text("Done").frame(minWidth: 60) }
+                    .buttonStyle(.borderedProminent).tint(cleanTint)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 620, height: 640)
+    }
+
+    @ViewBuilder private func row(_ e: CleanupHistoryEntry) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            SymbolTile(symbol: Self.symbol(e.trigger), color: cleanTint, size: 24)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(e.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year().hour().minute()))
+                    .font(.callout.weight(.semibold))
+                Text("\(Self.why(e.trigger)), \(e.date.formatted(.relative(presentation: .named)))")
+                    .font(.caption).foregroundStyle(.secondary)
+                if e.parts.isEmpty && e.emptiedCount == 0 {
+                    Text("Nothing needed cleaning.").font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(e.parts, id: \.category) { p in
+                    HStack {
+                        Text(p.category.title).font(.caption).frame(width: 190, alignment: .leading)
+                        Text("\(p.count) item\(p.count == 1 ? "" : "s")" + (p.putBackCount > 0 ? ", \(p.putBackCount) put back" : ""))
+                            .font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Text(ReportDocument.bytes(p.clearedBytes)).font(.caption.weight(.semibold)).monospacedDigit()
+                    }
+                }
+                if e.emptiedCount > 0 {
+                    HStack {
+                        Text("Old Trash items deleted").font(.caption).frame(width: 190, alignment: .leading)
+                        Text("\(e.emptiedCount) item\(e.emptiedCount == 1 ? "" : "s")").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Text(ReportDocument.bytes(e.emptiedBytes)).font(.caption.weight(.semibold)).monospacedDigit()
+                    }
+                }
+                if e.failedCount > 0 {
+                    Text("\(e.failedCount) item\(e.failedCount == 1 ? "" : "s") could not be moved and were left.").font(.caption).foregroundStyle(.orange)
+                }
+            }
+            Spacer(minLength: 8)
+            Text(ReportDocument.bytes(e.clearedBytes)).font(.callout.weight(.bold)).monospacedDigit()
+                .frame(minWidth: 64, alignment: .trailing)
+        }
+    }
+}
+
+@MainActor
+enum CleanupHistoryWindow {
+    private static var window: NSWindow?
+
+    static func show(_ store: CleanupStore) {
+        if window == nil {
+            let host = NSHostingController(rootView: CleanupHistoryView(store: store) { window?.close() })
+            host.sizingOptions = []
+            let w = NSWindow(contentViewController: host)
+            w.setContentSize(NSSize(width: 620, height: 640))
+            w.title = "Clean-up history"
+            w.styleMask = [.titled, .closable]
+            w.isReleasedWhenClosed = false
+            w.center()
+            w.dropContentOnClose { window = nil }
+            window = w
+        }
+        NSApp.activate()
+        if let w = window { keepOnScreen(w) }
+        window?.makeKeyAndOrderFront(nil)
+        window?.orderFrontRegardless()
     }
 }
