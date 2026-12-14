@@ -3,7 +3,7 @@
 GET /api/fleet?days=7              one row per Mac, this period and the one before (for "what changed")
 GET /api/heat?days=7&by=office     experience by office (or department) and hour
 GET /api/network?days=7&by=office  Zscaler vs direct, Wi-Fi vs wired, per office
-GET /api/apps?days=7               apps and crashes across the fleet
+GET /api/apps?days=7               apps (overall and per version) and crashes across the fleet
 GET /api/device?serial=X&days=7    one Mac: timeline, apps, crashes, time away
 
 No SQL comes from the browser: every query is built here from checked parameters.
@@ -131,6 +131,12 @@ SELECT name, count(DISTINCT serial) macs, count(*) reports, approx_percentile(cp
   approx_percentile(memorymaxmb, 0.5) mem, max(memorymaxmb) memmax, sum(pageinmb) / count(DISTINCT serial) pagein,
   avg(gpuavg) gpu, count(DISTINCT version) versions, max_by(version, ts) latest, avg(score) score
 FROM a GROUP BY 1 ORDER BY count(*) * approx_percentile(cpuavg, 0.5) DESC LIMIT 40""",
+        "versions": b + """
+, a AS (SELECT s.serial, s.ts, s.score, x.name, coalesce(x.version, '') version, x.cpuavg, x.memorymaxmb, x.gpuavg
+          FROM s CROSS JOIN UNNEST(s.apps) AS t(x))
+SELECT name, version, count(DISTINCT serial) macs, count(*) reports, approx_percentile(cpuavg, 0.5) cpu,
+  approx_percentile(memorymaxmb, 0.5) mem, avg(gpuavg) gpu, avg(score) score, to_iso8601(max(ts)) last
+FROM a GROUP BY 1, 2 ORDER BY count(*) DESC LIMIT 400""",
         "crashes": b + f"""
 SELECT c.name, coalesce(c.version, '') version, count(DISTINCT serial) macs, sum(c.count) n,
   to_iso8601(max(ts)) last, array_join(array_agg(DISTINCT date_format(at_timezone(ts, '{TZ}'), '%Y-%m-%d')), ',') days
