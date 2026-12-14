@@ -252,9 +252,11 @@ function lineChart(el, series, opts = {}) {
   if (compact) {
     const starts = times.filter((t, i) => !i || dayOf(t) !== dayOf(times[i - 1]) || t - times[i - 1] >= gap);
     const every = Math.ceil(starts.length / 8);
+    let lastX = -1e9;
     starts.forEach((t, i) => {
       if (i) svg += `<line class="daysep" x1="${x(t)}" x2="${x(t)}" y1="${T}" y2="${H - B}"/>`;
-      if (i % every === 0) {
+      if (i % every === 0 && x(t) - lastX >= 46 && x(t) <= W - R - 30) {
+        lastX = x(t);
         const label = span > 1.5 * 86400000 ? new Date(t).toLocaleDateString(undefined, { timeZone: zone, weekday: "short", day: "numeric" }) : new Date(t).toLocaleTimeString(undefined, { timeZone: zone, hour: "2-digit", minute: "2-digit" });
         svg += `<text class="axis" x="${x(t) + 3}" y="${H - 6}" text-anchor="start">${label}</text>`;
       }
@@ -1165,17 +1167,25 @@ async function macView(serial) {
         <div><b>Battery ${bat == null ? "–" : f0(bat) + "%"}</b>${i.cycles == null ? "" : f0(num(i.cycles)) + " cycles"}</div>
         <div><b>Last seen ${esc(ago(i.last_seen))}</b>${esc(when(i.last_seen))}</div>
       </div></div>
+    <div class="card timeline">${cardHead("Over time", `Every measurement for ${periodText()}, ${state.days > 2 ? "one point an hour" : "one point every 10 minutes"}. Gaps are when the Mac was asleep or off. Hover any chart for the exact values.`, periodSeg())}
+      <div class="tl-kpis">${[["Experience", avgOf(tl.map(r => num(r.score))), f0, ""], ["Processor", avgOf(tl.map(r => num(r.cpu))), f0, "%"], ["Graphics", avgOf(tl.map(r => num(r.gpu))), f0, "%"], ["Memory used", avgOf(tl.map(r => num(r.mem))), f0, "%"],
+        ["Free disk", num(sto.freegb), f0, " GB"], ["Power draw", avgOf(tl.map(r => num(r.watts))), f1, " W"], ["Internet delay", avgOf(tl.map(r => num(r.lat))), f0, " ms"], ["Wi-Fi signal", avgOf(tl.map(r => num(r.rssi))), f0, " dBm"]]
+        .map(([l, v, f, u]) => `<div><span>${l}</span><b>${v == null || isNaN(v) ? "–" : f(v) + u}</b><small>${l === "Free disk" ? "now" : l === "Experience" ? "average score" : "average"}</small></div>`).join("")}</div>
+      <div class="tl-grid">
+        ${[["c-score", "Experience score", "100 means nothing got in the way. Hover for the main cause at each point."],
+           ["c-cpu", "Processor", "How busy the processor was: average and peak, in percent."],
+           ["c-gpu", "Graphics (GPU)", "How busy the graphics processor was, in percent."],
+           ["c-mem", "Memory used", "How full memory was, in percent. Near 100% all the time means it needs more memory."],
+           ["c-disk", "Storage", "Free disk space in GB. A falling line means the disk is filling up."],
+           ["c-bat", "Battery and power", "Battery charge in percent and power draw in watts. A steep fall on battery means a heavy app."],
+           ["c-net", "Network delay", "Round trip to the router and to the internet, in milliseconds. A gap between them is the internet path or Zscaler."],
+           ["c-wifi", "Wi-Fi signal", "Signal strength in dBm. Closer to 0 is better; under -70 is weak."],
+           ["c-swap", "Memory swapping", "MB a report swapped back in from disk. Spikes are when the Mac stalls for lack of memory."]]
+          .map(([id, h, t]) => `<div class="tl-chart"><h3>${h}</h3><p>${t}</p><div id="${id}"></div></div>`).join("")}
+      </div></div>
     ${diagnosisCard(me, care.ctx, macs, j, tl, serial)}
     <div class="card">${cardHead(`Why it scores ${f0(score)}`, "Average points lost per 2-minute report, by cause.")}${causeBar(parts)}
       <div class="callout">${parts[top] > 1 ? `<b>${CAUSES[top].name}</b>: ${CAUSES[top].what}` : "Nothing is costing this Mac much."} ${change}</div></div>
-    <div class="grid g2">
-      <div class="card">${cardHead("Experience", "Score over time: 100 is nothing in the way. Hover for the main cause at each point.", "", "h3")}<div id="c-score"></div></div>
-      <div class="card">${cardHead("Processor and memory", "How busy the processor was and how full memory was, in percent. Both high together means the Mac is stretched.", "", "h3")}<div id="c-cpu"></div></div>
-      <div class="card">${cardHead("Swapped in from disk", "MB read back from disk because memory ran out. Any steady swapping makes the Mac stall.", "", "h3")}<div id="c-swap"></div></div>
-      <div class="card">${cardHead("Network", "Round trip to the router and to the internet, in milliseconds. A gap between them is the internet path or Zscaler.", "", "h3")}<div id="c-net"></div></div>
-      <div class="card">${cardHead("Wi-Fi signal and download", "Signal in dBm (under -70 is weak) and download speed in Mbps.", "", "h3")}<div id="c-wifi"></div></div>
-      <div class="card">${cardHead("Battery and power", "Battery charge in percent and power draw in watts. A steep fall on battery means a heavy app.", "", "h3")}<div id="c-bat"></div></div>
-    </div>
     ${macSecurityCard(me)}
     ${macProcessCard(j, me)}
     <div class="card">${cardHead("Apps", "Apps doing noticeable work on this Mac.")}<div id="apps"></div></div>
@@ -1188,15 +1198,20 @@ async function macView(serial) {
       <div><h3>Could be cleaned up</h3><ul class="list">${Object.entries(scan.recoverable || {}).filter(([, v]) => v.gb >= 0.05).sort((a, b) => b[1].gb - a[1].gb).map(([k, v]) => `<li><span>${esc(folder(k))}</span><b>${f1(v.gb)} GB</b></li>`).join("") || `<li class="empty">Nothing.</li>`}</ul></div></div></div>` : ""}`;
   wireDiagnosis();
   const C = n => css(n);
-  lineChart($("#c-score"), [{ name: "Score", color: C("--accent"), points: S("score") }], { min: 0, max: 100, fmt: f0,
+  const H = 170;
+  lineChart($("#c-score"), [{ name: "Score", color: C("--accent"), points: S("score") }], { min: 0, max: 100, fmt: f0, height: H,
     extra: t => { const r = tl.find(r => +r.t === t); if (!r) return ""; const c = topCause(r); return c ? `<div>Main cause: ${causeTag(c)}</div>` : ""; } });
-  lineChart($("#c-cpu"), [{ name: "Processor", color: C("--cpu"), unit: "%", points: S("cpu") }, { name: "Memory used", color: C("--mem"), unit: "%", points: S("mem") }], { min: 0, max: 100, fmt: f0 });
-  lineChart($("#c-swap"), [{ name: "Swapped in", color: C("--mem"), unit: " MB", points: S("swapin") }], { min: 0, fmt: f0 });
-  lineChart($("#c-net"), [{ name: "Internet", color: C("--net"), unit: " ms", points: S("lat") }, { name: "Router", color: C("--lan"), unit: " ms", points: S("lan") }], { min: 0, fmt: f0,
+  lineChart($("#c-cpu"), [{ name: "Average", color: C("--cpu"), unit: "%", points: S("cpu") }, { name: "Peak", color: C("--heat"), unit: "%", points: S("cpumax") }], { min: 0, max: 100, fmt: f0, height: H });
+  lineChart($("#c-gpu"), [{ name: "Graphics", color: C("--lan"), unit: "%", points: S("gpu") }], { min: 0, max: 100, fmt: f0, height: H });
+  lineChart($("#c-mem"), [{ name: "Memory used", color: C("--mem"), unit: "%", points: S("mem") }], { min: 0, max: 100, fmt: f0, height: H });
+  lineChart($("#c-swap"), [{ name: "Swapped in", color: C("--bad"), unit: " MB", points: S("swapin") }], { min: 0, fmt: f0, height: H });
+  lineChart($("#c-disk"), [{ name: "Free", color: C("--good"), unit: " GB", points: S("free_gb") }], { min: 0, fmt: f0, height: H });
+  lineChart($("#c-bat"), [{ name: "Battery", color: C("--good"), unit: "%", points: S("battery") }, { name: "Power", color: C("--heat"), unit: " W", points: S("watts") }], { min: 0, fmt: f0, height: H });
+  lineChart($("#c-net"), [{ name: "Internet", color: C("--net"), unit: " ms", points: S("lat") }, { name: "Router", color: C("--lan"), unit: " ms", points: S("lan") }], { min: 0, fmt: f0, height: H,
     extra: t => { const r = tl.find(r => +r.t === t); return r ? `<div>${esc(r.link === "wifi" ? "Wi-Fi" : r.link || "")}${r.vpn ? " via " + esc(r.vpn) : ""}${num(r.loss) ? `, ${f1(num(r.loss))}% loss` : ""}</div>` : ""; } });
-  lineChart($("#c-wifi"), [{ name: "Signal", color: C("--wifi"), unit: " dBm", points: S("rssi") }, { name: "Download", color: C("--good"), unit: " Mbps", points: S("down") }], { fmt: f0 });
+  lineChart($("#c-wifi"), [{ name: "Signal", color: C("--wifi"), unit: " dBm", points: S("rssi") }], { fmt: f0, height: H,
+    extra: t => { const r = tl.find(r => +r.t === t); return r && num(r.down) ? `<div>Download ${f0(num(r.down))} Mbps</div>` : ""; } });
   if ($("#c-starts")) lineChart($("#c-starts"), [{ name: "Started a second", color: C("--heat"), unit: "/s", points: S("starts") }, { name: "Kernel", color: C("--cpu"), unit: "%", points: S("kernel") }], { min: 0, fmt: f0, height: 170 });
-  lineChart($("#c-bat"), [{ name: "Battery", color: C("--good"), unit: "%", points: S("battery") }, { name: "Power", color: C("--heat"), unit: " W", points: S("watts") }], { min: 0, fmt: f0 });
   table($("#apps"), j.apps.map(r => ({ ...r, reports: num(r.reports), cpu: num(r.cpu), cpumax: num(r.cpumax), mem: num(r.mem), pagein: num(r.pagein), score: num(r.score) })), [
     { key: "name", label: "App", fmt: r => `<b>${esc(r.name)}</b><span class="sub">${esc(r.version || "")}</span>` },
     { key: "reports", label: "Time busy", num: true, fmt: r => `${f0(r.reports * 2)} min` },

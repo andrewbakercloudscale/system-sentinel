@@ -359,15 +359,15 @@ function diagnosisCard(me, ctx, macs, j, tl, serial) {
       <div class="now"><span class="dotlive ${online ? "on" : ""}"></span>${online ? "Online now" : `Last seen ${esc(ago(me.last_seen))}`}${last ? ` · latest score ${badge(num(last.score))}` : ""}${last && last.link ? ` · ${esc(last.link === "wifi" ? "Wi-Fi" : last.link)}${last.vpn ? " via " + esc(last.vpn) : ""}` : ""} · up ${f0((me.uptime || 0) / 24)} days</div>
       <button class="btn" id="copynotes">Copy notes for the ticket</button>
     </div>
-    <div class="grid g2 diag-body">
-      <div>${fs.length ? `<ol class="findings">${fs.map(x => `<li class="s${x.sev}"><div class="ft"><span class="cause"><i style="background:var(${CATS[x.cat].color})"></i>${CATS[x.cat].name}</span><span class="sev s${x.sev}">${SEV[x.sev]}</span></div>
-          <b>${x.title}</b><p>${x.why}</p><p class="fix"><b>Try:</b> ${x.action}</p></li>`).join("")}</ol>` : `<p class="good" style="font-weight:600">Nothing wrong found in this period. If they still have a problem, it may be new: check the charts below for the last hour.</p>`}</div>
-      <div>
-        <h3>Ask the caller</h3><ul class="asks">${asks.map(a => `<li>${a}</li>`).join("") || "<li>What is not working, and since when?</li>"}</ul>
-        ${peer ? `<h3>Compared with ${peer.n} Macs like it</h3><p class="muted">${esc(me.chip)}, ${f0(me.memgb)} GB.</p>
+    <div class="diag-body">
+      <div class="diag-find">${fs.length ? `<ol class="findings">${fs.map(x => `<li class="s${x.sev}"><div class="ft"><span class="cause"><i style="background:var(${CATS[x.cat].color})"></i>${CATS[x.cat].name}</span><span class="sev s${x.sev}">${SEV[x.sev]}</span></div>
+          <b>${x.title}</b><p>${x.why}</p><p class="fix"><b>Try:</b> ${x.action}</p></li>`).join("")}</ol>` : `<p class="good" style="font-weight:600">Nothing wrong found in this period. If they still have a problem, it may be new: check the Over time charts above for the last hour.</p>`}</div>
+      <div class="diag-side">
+        <div><h3>Ask the caller</h3><ul class="asks">${asks.map(a => `<li>${a}</li>`).join("") || "<li>What is not working, and since when?</li>"}</ul></div>
+        ${peer ? `<div>` : ""}${peer ? `<h3>Compared with ${peer.n} Macs like it</h3><p class="muted">${esc(me.chip)}, ${f0(me.memgb)} GB.</p>
           ${cmp("Overall", me.score, peer.score)}${cmp("Memory", me.res.mem, peer.mem)}${cmp("Processor", me.res.cpu, peer.cpu)}${cmp("Network", me.res.net, peer.net)}
-          <div class="callout">${verdict}</div>` : ""}
-        <h3>What changed</h3>${changes.length ? `<ul class="changes">${changes.map(c => `<li><b>${esc(c.name)}</b> ${esc(c.from || "?")} → ${esc(c.to)}<span class="sub">${esc(when(c.at))}${c.before != null ? ` · score ${f0(c.before)} → <span class="${c.after < c.before - 3 ? "bad" : c.after > c.before + 3 ? "good" : ""}">${f0(c.after)}</span>` : ""}</span></li>`).join("")}</ul>` : `<p class="muted">No app or macOS updates in this period.</p>`}
+          <div class="callout">${verdict}</div></div>` : ""}
+        <div><h3>What changed</h3>${changes.length ? `<ul class="changes">${changes.map(c => `<li><b>${esc(c.name)}</b> ${esc(c.from || "?")} → ${esc(c.to)}<span class="sub">${esc(when(c.at))}${c.before != null ? ` · score ${f0(c.before)} → <span class="${c.after < c.before - 3 ? "bad" : c.after > c.before + 3 ? "good" : ""}">${f0(c.after)}</span>` : ""}</span></li>`).join("")}</ul>` : `<p class="muted">No app or macOS updates in this period.</p>`}</div>
       </div>
     </div>
     <textarea id="notes" hidden>${esc(notes)}</textarea></div>`;
