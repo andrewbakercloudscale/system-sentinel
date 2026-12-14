@@ -9,6 +9,7 @@ GET /api/impact?app=X&days=7       one app by version and hour: the effect of a 
 GET /api/device?serial=X&days=7    one Mac: timeline, apps, crashes, time away
 GET /api/power?range=30           energy used while in use, by day (hour, week), generation and office, up to a year
 GET /api/hardware?days=7&months=12  Mac types: performance by model, chip and memory over time; fleet make-up over up to 24 months
+GET /api/trends?months=12          versions over up to 24 months: macOS, and each security tool
 GET /api/security?days=7          security tooling: each tool's cost to the Macs running it, per Mac, by hour
 GET /api/urgent?minutes=60         the last 10 minutes, hour, day, week or month, against the 7 days before: what needs attention now
 
@@ -430,16 +431,36 @@ SELECT serial, max(person) person, max(office) office, max(gen) gen, sum(w * aw)
     }
 
 
+def months_bucket(months):
+    """For a look back over months: the SQL for each period (day up to a month, week up to 6, then month),
+    the dt partitions to read and the start time."""
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(days=int(months * 30.5))
+    d0, d1 = (since - timedelta(days=1)).strftime("%Y-%m-%d"), (now + timedelta(days=1)).strftime("%Y-%m-%d")
+    t = ("date_format(at_timezone(from_iso8601_timestamp(start_time), '{0}'), '%Y-%m-%d')" if months <= 1 else
+         "date_format(date_trunc('week', at_timezone(from_iso8601_timestamp(start_time), '{0}')), '%Y-%m-%d')" if months <= 6 else
+         "date_format(date_trunc('month', at_timezone(from_iso8601_timestamp(start_time), '{0}')), '%Y-%m')").format(TZ)
+    return t, d0, d1, since
+
+
+def q_trends(months, custom=()):
+    """Versions over up to 24 months: Macs on each macOS version, and on each version of each security tool."""
+    t, d0, d1, since = months_bucket(months)
+    w = f"dt BETWEEN '{d0}' AND '{d1}' AND from_iso8601_timestamp(start_time) >= from_iso8601_timestamp('{since:%Y-%m-%dT%H:%M:%SZ}')"
+    return {
+        "os": f"""
+SELECT {t} t, device.macos macos, count(DISTINCT serial) macs FROM reports WHERE {w} GROUP BY 1, 2""",
+        "sec": f"""
+SELECT {t} t, x.name name, coalesce(x.version, '') version, count(DISTINCT serial) macs
+FROM reports CROSS JOIN UNNEST(apps) AS a(x) WHERE {w} AND {sec_filter(custom)} GROUP BY 1, 2, 3""",
+    }
+
+
 def q_hardware(days, months):
     """Mac types: how each model, chip and memory performs over the period, and the fleet's make-up
     over up to 24 months (Macs seen each day, week or month, by model, chip and memory)."""
     step = "date_format(at_timezone(ts, '{0}'), '%Y-%m-%d %H')" if days <= 2 else "date_format(at_timezone(ts, '{0}'), '%Y-%m-%d')"
-    now = datetime.now(timezone.utc)
-    since = now - timedelta(days=int(months * 30.5))
-    d0, d1 = (since - timedelta(days=1)).strftime("%Y-%m-%d"), (now + timedelta(days=1)).strftime("%Y-%m-%d")
-    mix = ("date_format(at_timezone(from_iso8601_timestamp(start_time), '{0}'), '%Y-%m-%d')" if months <= 1 else
-           "date_format(date_trunc('week', at_timezone(from_iso8601_timestamp(start_time), '{0}')), '%Y-%m-%d')" if months <= 6 else
-           "date_format(date_trunc('month', at_timezone(from_iso8601_timestamp(start_time), '{0}')), '%Y-%m')").format(TZ)
+    mix, d0, d1, since = months_bucket(months)
     return {
         "perf": base(days) + f"""
 SELECT {step.format(TZ)} t, device.model model, device.chip chip, device.memorygb memgb, count(DISTINCT serial) macs, count(*) reports,
@@ -580,6 +601,12 @@ def handler(event, context):
         except ValueError:
             months = 12
         queries = q_hardware(days, months)
+    elif path == "trends":
+        try:
+            months = min(24, max(1, int(q.get("months", "12"))))
+        except ValueError:
+            months = 12
+        queries = q_trends(months, custom_tools())
     elif path == "security":
         custom = custom_tools()
         queries = q_security(days, custom)

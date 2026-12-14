@@ -328,7 +328,9 @@ function setDays(d) {
 }
 document.addEventListener("click", e => { const b = e.target.closest("[data-days]"); if (b && !b.classList.contains("on")) { b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); setDays(+b.dataset.days); } });
 // Every page can be saved as a PDF of what it shows (report.js).
-const pdfBtn = `<button class="report-btn" data-pdf-page title="Save this page's findings as a PDF">Export to PDF</button>`;
+const pdfBtn = `<details class="pdf-menu"><summary class="report-btn">Export to PDF <span aria-hidden="true">▾</span></summary><div class="menu-body">
+  <button data-pdf="page"><b>This page</b><span>What this page shows, in full</span></button>
+  <button data-pdf="all"><b>All pages</b><span>An executive summary first, then every page</span></button></div></details>`;
 const pageHead = (title, sub, right = periodSeg()) => `<div class="page-head"><div><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ""}</div><div class="head-right">${right}${pdfBtn}</div></div>`;
 const cardHead = (title, sub, right = "", tag = "h2") => `<div class="card-head"><div><${tag}>${title}</${tag}>${sub ? `<p>${sub}</p>` : ""}</div>${right}</div>`;
 const count = n => `<span class="count ${n ? "on" : ""}">${n}</span>`;
@@ -453,8 +455,7 @@ async function overview() {
     { title: "Over-specified Macs", why: "32 GB or more, rarely using half of it: could go to someone short of memory.",
       rows: macs.filter(m => m.memgb >= 32 && m.mem_used < 45).sort((a, b) => b.memgb - a.memgb), val: m => `${f0(m.memgb)} GB · ${f0(m.mem_used)}% used` },
   ];
-  view().innerHTML = pageHead("Overview", `${macs.length} Macs over ${periodText()}. Times in ${esc(tz())}.`,
-    `<div class="head-right">${periodSeg()}<button class="report-btn" id="exportPdf" title="Goes through every tab and puts the main findings in one PDF">Full fleet report</button></div>`) + `
+  view().innerHTML = pageHead("Overview", `${macs.length} Macs over ${periodText()}. Times in ${esc(tz())}.`) + `
     <div class="grid g4">
       <div class="card hero">${ring(score)}<div class="body">
         <div class="head"><span class="l">Fleet experience</span>${deltaChip(prev == null ? null : score - prev, state.days === 1 ? "the day before" : `the ${state.days} days before`)}</div>

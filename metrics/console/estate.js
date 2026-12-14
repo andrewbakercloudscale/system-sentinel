@@ -322,6 +322,7 @@ document.addEventListener("click", e => {
 // One scale for every tool, in share of one core, so rows can be compared.
 const SEC_HEAT = [[0, "#bbf7d0", "Under 2%"], [2, "#fde68a", "2–5%"], [5, "#fbbf24", "5–10%"], [10, "#f97316", "10–20%"], [20, "#dc2626", "20% or more"]];
 const secHeat = v => SEC_HEAT.reduce((c, [lo, col]) => v >= lo ? col : c, SEC_HEAT[0][1]);
+let secMonths = 12, secVerTool = null;
 async function securityView() {
   const [{ macs }, sec, net] = await Promise.all([careData(), api("security"), api("network").catch(() => ({ paths: [] }))]);
   SEC_CUSTOM = sec.custom || [];
@@ -390,10 +391,20 @@ async function securityView() {
     ${verRows.length ? `<div class="card accent" style="--c:var(--lan)">${cardHead("Versions", "Newest first. A newer version that costs clearly more than the one before is marked.")}
       ${explain("Each tool's versions in use, with what they cost.", "Security agents update themselves. A heavy new version shows up here before people call.")}
       <div class="grid g2">${verRows.map(({ t, vs }) => `<div><h3>${esc(t.product)}</h3><ul class="list">${vs.map((v, i) => { const prev = vs[i + 1]; const worse = prev && v.cpu > prev.cpu * 1.3 && v.cpu - prev.cpu >= 2; return `<li><span><b>${esc(v.version || "unknown")}</b> <span class="muted">${v.macs} Mac${v.macs === 1 ? "" : "s"}</span>${worse ? ` <span class="fpill s3">+${f0(v.cpu - prev.cpu)}% processor</span>` : ""}</span><b>${f1(v.cpu)}% · ${badge(v.score)}</b></li>`; }).join("")}</ul></div>`).join("")}</div></div>` : ""}
+    <div class="card accent" style="--c:var(--mem)">${cardHead("Versions over time", "Share of Macs on each version of a tool, each period. Shows how fast updates reach the fleet, and who is left behind.",
+      segBtns([[1, "1 month"], [3, "3 months"], [6, "6 months"], [12, "12 months"], [24, "24 months"]], secMonths, "svm"))}
+      <div class="pickbar">${segBtns(tools.map(t => [t.name, esc(t.product)]), secVerTool && tools.some(t => t.name === secVerTool) ? secVerTool : tools[0].name, "svt")}</div>
+      <div id="sec-vt"><p class="empty">Loading…</p></div></div>
     <div class="card accent" style="--c:var(--accent)" id="secimpact"></div>
     <div class="card">${cardHead("Every tool", "Click a column to sort.")}<div id="t"></div></div>
     ${secToolsCard()}`;
   wireSecTools(redrawTools);
+  if (!secVerTool || !tools.some(t => t.name === secVerTool)) secVerTool = tools[0].name;
+  const drawVT = () => api("trends", { months: secMonths }).then(tr => { const el = $("#sec-vt"); if (el) versionBars(el, (tr.sec || []).filter(r => r.name === secVerTool).map(r => ({ t: r.t, v: r.version || "unknown", macs: num(r.macs) }))); })
+    .catch(e => { const el = $("#sec-vt"); if (el) el.innerHTML = `<p class="empty">Could not load: ${esc(e.message)}</p>`; });
+  view().querySelectorAll("[data-svt]").forEach(b => b.onclick = () => { secVerTool = b.dataset.svt; b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); drawVT(); });
+  view().querySelectorAll("[data-svm]").forEach(b => b.onclick = () => { secMonths = +b.dataset.svm; b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); drawVT(); });
+  await drawVT();
   const multiV = tools.filter(t => t.versions > 1).map(t => t.name);
   if (!secImpactApp || !tools.some(t => t.name === secImpactApp)) secImpactApp = multiV[0] || tools[0].name;
   drawImpact($("#secimpact"), secImpactApp, [...multiV, ...tools.map(t => t.name).filter(n => !multiV.includes(n))], a => { secImpactApp = a; }, "Security tool versions over time");
@@ -536,7 +547,7 @@ function macType(model, chip) {
 let hwMonths = 12, hwMetric = "score", hwLevel = "sub", hwMix = "family";
 const HW_METRICS = { score: ["Experience", "", f0], cpu: ["Processor", "%", f0], mem: ["Memory used", "%", f0], swap_h: ["Swap", " MB/h", f0], watts: ["Power", " W", f1], gpu: ["Graphics", "%", f0], starts: ["Process starts", "/s", f1] };
 async function hardwareView() {
-  const [{ macs }, h] = await Promise.all([careData(), api("hardware", { months: hwMonths })]);
+  const [{ macs }, h, tr] = await Promise.all([careData(), api("hardware", { months: hwMonths }), api("trends", { months: hwMonths }).catch(() => ({}))]);
   const perf = (h.perf || []).map(r => ({ ...r, ...macType(r.model, r.chip), memgb: num(r.memgb), macs: num(r.macs), reports: num(r.reports), score: num(r.score), cpu: num(r.cpu), mem: num(r.mem), swap_h: num(r.swap_h), watts: num(r.watts), gpu: num(r.gpu), starts: num(r.starts) }));
   const mix = (h.mix || []).map(r => ({ ...r, ...macType(r.model, r.chip), memgb: num(r.memgb), macs: num(r.macs) }));
   for (const m of macs) Object.assign(m, { type: macType(m.model, m.chip) });
@@ -576,7 +587,15 @@ async function hardwareView() {
     <div class="card accent" style="--c:var(--mem)">${cardHead("Fleet make-up over time", "Macs seen each period, by type. Watch Intel shrink and newer chips arrive.",
       segBtns([[1, "1 month"], [3, "3 months"], [6, "6 months"], [12, "12 months"], [24, "24 months"]], hwMonths, "hmo"))}
       <div class="pickbar">${segBtns([["family", "Family"], ["sub", "Type + chip"], ["chip", "Chip"], ["mem", "Memory"]], hwMix, "hx")}<label class="pct-toggle"><input type="checkbox" id="hwpct" ${hwPct ? "checked" : ""}> Show as % of the fleet</label></div>
-      <div id="hw-mix"></div></div>`;
+      <div id="hw-mix"></div></div>
+    <div class="card accent" style="--c:var(--lan)">${cardHead("macOS over time", "Macs on each macOS version, each period. Watch a new version arrive and the old ones drain away.",
+      segBtns([[1, "1 month"], [3, "3 months"], [6, "6 months"], [12, "12 months"], [24, "24 months"]], hwMonths, "hmo"))}
+      ${explain("Every Mac that reported in each day, week or month, by the macOS it was on then.", "Macs left behind on an old version miss security fixes. A long tail here is a job for MDM, or Macs too old to take the update.")}
+      <div class="pickbar">${segBtns([["major", "Major version"], ["full", "Exact version"]], osLevel, "osl")}<label class="pct-toggle"><input type="checkbox" id="ospct" ${osPct ? "checked" : ""}> Show as % of the fleet</label></div>
+      <div id="hw-os"></div></div>`;
+  view().querySelectorAll("[data-osl]").forEach(b => b.onclick = () => { osLevel = b.dataset.osl; hardwareView().then(polish); });
+  $("#ospct").onchange = e => { osPct = e.target.checked; hardwareView().then(polish); };
+  versionBars($("#hw-os"), (tr.os || []).map(r => ({ t: r.t, v: osLevel === "major" ? `macOS ${major(r.macos)}` : `macOS ${r.macos}`, macs: num(r.macs) })), { pct: osPct, top: osLevel === "major" ? 8 : 10 });
   view().querySelectorAll("[data-fam]").forEach(b => b.onclick = () => { const on = b.textContent === "▾"; b.textContent = on ? "▸" : "▾"; view().querySelectorAll(`tr.f${b.dataset.fam}`).forEach(tr => { tr.hidden = on; }); });
   view().querySelectorAll("[data-hm]").forEach(b => b.onclick = () => { hwMetric = b.dataset.hm; hardwareView().then(polish); });
   view().querySelectorAll("[data-hl]").forEach(b => b.onclick = () => { hwLevel = b.dataset.hl; hardwareView().then(polish); });
@@ -600,7 +619,20 @@ async function hardwareView() {
   stackBars($("#hw-mix"), tsM.map(t => { const parts = {}; for (const r of mix.filter(r => r.t === t)) parts[mk(r)] = (parts[mk(r)] || 0) + r.macs; return { t, label: t.length === 7 ? t : t.slice(5), parts }; }),
     keysM.map((k, i) => ({ k, name: k, color: /Intel/.test(k) ? css("--bad") : pal(i) })), { pct: hwPct, unit: " Macs" });
 }
-let hwPct = false;
+let hwPct = false, osPct = true, osLevel = "major";
+
+// Versions over time as stacked columns: [{ t, v, macs }] → one column per period, oldest version at the
+// bottom. Past `top` versions, the oldest are put together as "Older".
+function versionBars(el, rows, { pct = true, top = 8 } = {}) {
+  const ts = [...new Set(rows.map(r => r.t))].sort();
+  let vs = [...new Set(rows.map(r => r.v))].sort((a, b) => (vlt(a.replace(/^\D+/, ""), b.replace(/^\D+/, "")) ? -1 : 1));
+  const older = vs.length > top ? new Set(vs.slice(0, vs.length - top + 1)) : new Set();
+  const key = v => (older.has(v) ? "Older" : v);
+  vs = [...(older.size ? ["Older"] : []), ...vs.filter(v => !older.has(v))];
+  const keys = vs.map((v, i) => ({ k: v, name: v, color: v === "Older" ? css("--muted") : pal(vs.length - 1 - i) }));
+  stackBars(el, ts.map(t => { const parts = {}; for (const r of rows) if (r.t === t) parts[key(r.v)] = (parts[key(r.v)] || 0) + r.macs; return { t, label: t.length === 7 ? t : t.slice(5), parts }; }),
+    keys, { pct, unit: " Macs" });
+}
 
 // ---------------- loading: a pulsing mark, rotating messages and placeholder cards ----------------
 const LOAD_MSGS = ["Reading the fleet's reports…", "Adding up every Mac…", "Working out the scores…", "Looking for what changed…", "Nearly there…"];

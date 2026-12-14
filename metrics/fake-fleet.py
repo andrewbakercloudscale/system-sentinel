@@ -26,7 +26,7 @@ console has something to find:
     Microsoft AutoUpdate starting processes on most Macs yesterday 13:00-14:30, and an MDM
     (jamf) policy loop on the Johannesburg office's Macs in the last 45 minutes
 """
-import argparse, csv, gzip, json, math, os, random, shutil, subprocess, sys
+import argparse, csv, gzip, hashlib, json, math, os, random, shutil, subprocess, sys
 from datetime import datetime, timedelta, timezone
 
 PREFIX = "ZZTEST"
@@ -116,6 +116,31 @@ def make_macs(n, rnd):
             "security": [t for t, share in SECURITY.items() if rnd.random() < share], "start": rnd.uniform(7, 9), "end": rnd.uniform(16.5, 18.5), "evening": rnd.random() < .25,
         })
     return macs
+
+
+# The past: macOS and security tools were older then. Each Mac upgrades on its own day.
+SEC_PAST = {"FortiDLP Agent": (6, ["11.2.1", "11.1.0", "11.0.3", "10.4.2", "10.3.0"]),
+            "Jamf Protect": (5, ["6.2.0", "6.1.0", "6.0.1", "5.6.0", "5.5.0"])}
+
+
+def as_of(m, ago):
+    """A copy of Mac m as it was `ago` months before the end."""
+    h = int(hashlib.md5(m["id"].encode()).hexdigest(), 16)
+    lag = (h % 100) / 100 * 1.5               # how far behind this Mac's person is with updates, months
+    up15 = 1 + (h // 100 % 1000) / 1000 * 13  # when it went to macOS 15, months ago
+    a = ago + lag
+    major = m["macos"].split(".")[0]
+    if major == "15" and ago < up15:
+        os_v = "15.2" if a < 1 else "15.1.1" if a < 2 else "15.1" if a < 3.5 else "15.0.1" if a < 5 else "15.0"
+    else:
+        base = 14 if major == "15" else int(major)
+        os_v = f"{base}.{max(0, 7 - int(max(0, a - (0 if major != '15' else up15)) / 2))}"
+        if os_v == f"{base}.7" and major != "15":
+            os_v = m["macos"]
+    ver = {"CrowdStrike Falcon": f"7.{max(1, 20 - int(a / 1.2))}.{max(10000, 18913 - int(a * 310))}"}
+    for name, (step, vs) in SEC_PAST.items():
+        ver[name] = vs[min(len(vs) - 1, int(a / step))]
+    return {**m, "macos": os_v, "ver": ver}
 
 
 def awake(m, t):
@@ -253,7 +278,7 @@ def window(m, t0, rnd, state, outage):
             cpu_avg += rnd.uniform(8, 20)      # Falcon and FortiDLP both inspect every file a build or data job touches
         if name == "FortiDLP Agent" and short:
             cpu_avg += rnd.uniform(3, 8)
-        a = {"name": name, "version": "4.5.0.12" if zs_new and name == "Zscaler" else "129.0.6668.101" if name == "Google Chrome" and m["old_chrome"] else VERSIONS.get(name), "cpuAvg": r(cpu_avg), "cpuMax": r(cpu_avg * rnd.uniform(1.5, 4)),
+        a = {"name": name, "version": m["ver"][name] if name in m.get("ver", {}) else "4.5.0.12" if zs_new and name == "Zscaler" else "129.0.6668.101" if name == "Google Chrome" and m["old_chrome"] else VERSIONS.get(name), "cpuAvg": r(cpu_avg), "cpuMax": r(cpu_avg * rnd.uniform(1.5, 4)),
              "memoryMaxMB": r(rnd.uniform(mem_lo, mem_hi), 0),
              "pageInMB": r(rnd.uniform(10, 120) * reads if short else rnd.uniform(0, 4) * reads), "processes": rnd.randint(1, 30 if name == "Google Chrome" else 6)}
         if gpu_m:
@@ -366,7 +391,7 @@ def main():
                 for m in everyone:
                     if m.get("since", hist_start) > tu or m.get("until", end) < tu or rnd.random() < .08:
                         continue
-                    rep = window(dict(m), tu, rnd, hs[m["id"]], False)
+                    rep = window(as_of(m, (t - tu).days / 30.5), tu, rnd, hs[m["id"]], False)
                     aw = round(rnd.uniform(240, 480), 1)        # this report stands for the day in use
                     rep["awakeMinutes"] = aw
                     rep["starts"]["count"] = int(rep["starts"]["count"] * aw / 2)
