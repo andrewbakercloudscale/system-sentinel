@@ -85,15 +85,10 @@ final class Permissions: ObservableObject {
         list.append(Item(id: "location", title: "Wi-Fi name", why: "macOS shows an app the Wi-Fi network's name only with Location access. System Sentinel uses it to name the network in Network and in its problem log, nothing else.",
                          symbol: "location.fill", state: locationState, optional: true))
         for a in Self.automated where a.id == "com.apple.finder" || NSWorkspace.shared.urlForApplication(withBundleIdentifier: a.id) != nil {
-            let s: State
-            switch Self.automation(a.id, ask: false) {
-            case noErr: s = .granted
-            case OSStatus(errAEEventNotPermitted): s = .denied
-            case OSStatus(errAEEventWouldRequireUserConsent): s = .notAsked
-            default: s = .unknown // the app is not running, so macOS cannot say
-            }
+            let s = automationStates[a.id] ?? .unknown
             list.append(Item(id: a.id, title: "Control \(a.name)", why: a.why, symbol: "applescript.fill", state: s, optional: true))
         }
+        checkAutomation(Self.automated.map(\.id).filter { $0 == "com.apple.finder" || NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil })
         let current = items.first { $0.id == "notifications" }?.state ?? .unknown
         list.insert(Item(id: "notifications", title: "Notifications", why: "Alarms, runaway processes, updates and the weekly report. Without it, you only see them when you open System Sentinel.",
                          symbol: "bell.badge.fill", state: current), at: 0)
@@ -285,6 +280,56 @@ final class Permissions: ObservableObject {
     }
 
     /// Whether this app may send Apple Events to `bundleID`; with `ask`, macOS shows its prompt.
+    /// What macOS said about controlling each app. Asked off the main thread with a time limit:
+    /// macOS waits for the app itself to answer, and one that does not (seen with Terminal)
+    /// froze System Sentinel at launch.
+    private var automationStates: [String: State] = [:]
+    private var automationChecking = false
+
+    private func checkAutomation(_ ids: [String]) {
+        guard !automationChecking else { return }
+        automationChecking = true
+        Task.detached(priority: .utility) {
+            var out: [String: State] = [:]
+            for id in ids {
+                switch Self.automationWithin(id, seconds: 3) {
+                case noErr: out[id] = .granted
+                case OSStatus(errAEEventNotPermitted): out[id] = .denied
+                case OSStatus(errAEEventWouldRequireUserConsent): out[id] = .notAsked
+                default: out[id] = .unknown // not running, or not answering, so macOS cannot say
+                }
+            }
+            let found = out
+            await MainActor.run {
+                self.automationChecking = false
+                if found != self.automationStates { self.automationStates = found; self.refresh() }
+            }
+        }
+    }
+
+    /// Apps whose check has not come back yet. They are not asked again until it does, so a
+    /// stuck app costs one waiting thread, not one more every 20 seconds.
+    nonisolated(unsafe) private static var waiting = Set<String>()
+    nonisolated private static let waitingLock = NSLock()
+
+    /// nil when the app has not answered within the time limit.
+    nonisolated static func automationWithin(_ bundleID: String, seconds: Double, ask: Bool = false) -> OSStatus? {
+        waitingLock.lock()
+        if waiting.contains(bundleID) { waitingLock.unlock(); return nil }
+        waiting.insert(bundleID)
+        waitingLock.unlock()
+        let done = DispatchSemaphore(value: 0)
+        let box = StatusBox()
+        DispatchQueue.global(qos: .utility).async {
+            box.value = automation(bundleID, ask: ask)
+            waitingLock.lock(); waiting.remove(bundleID); waitingLock.unlock()
+            done.signal()
+        }
+        return done.wait(timeout: .now() + seconds) == .timedOut ? nil : box.value
+    }
+
+    private final class StatusBox: @unchecked Sendable { var value: OSStatus = noErr }
+
     nonisolated static func automation(_ bundleID: String, ask: Bool) -> OSStatus {
         var addr = AEAddressDesc()
         let bytes = Array(bundleID.utf8)
