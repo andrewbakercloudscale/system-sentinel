@@ -281,6 +281,7 @@ async function refreshView() {
   view().innerHTML = pageHead("Refresh", `What to replace, upgrade, repair or hand on, from how each Mac copes with its person's work, ${periodText()}.`, `<button class="btn" id="csv">Export CSV</button>`) + `
     <div class="grid g4">${kpi("Replace", replace, "Intel, or 5+ years old")}${kpi("New Mac, more memory", memory, "Swapping and under pressure; memory can't be added")}${kpi("Battery service", battery, "Worn or near end of life")}${kpi("Over-specified", spare, "32 GB+ and barely used: could go to someone else")}</div>
     <div class="callout recon"><b>${replace.length + memory.length + battery.length} Macs need hardware</b> = ${replace.length} to replace + ${memory.length} for a Mac with more memory + ${battery.length} for a battery service. Each Mac is counted once, in its first list: a Mac being replaced is not also counted for memory or battery.</div>
+    ${forecastCard(macs)}
     ${refreshTimeline(macs)}
     <div class="grid g2">
       <div class="card">${cardHead("Experience by Mac generation", "Average score and resource scores for each chip generation.")}${genRows(gens)}
@@ -295,6 +296,7 @@ async function refreshView() {
     <div class="card">${cardHead(`Swap instead of buy ${count(pairs.length)}`, "Over-specified Macs that could go to someone starved of memory, before buying new ones.")}
       ${pairs.length ? `<div class="pairs">${pairs.map(([s, n]) => `<div class="pair"><a href="#mac/${esc(s.serial)}">${avatar(s.person)}<span><b>${esc(s.person)}</b><span class="sub">${f0(s.memgb)} GB, uses ${f0(s.mem_used)}%</span></span></a><span class="arrow">⇄</span><a href="#mac/${esc(n.serial)}">${avatar(n.person)}<span><b>${esc(n.person)}</b><span class="sub">${f0(n.memgb)} GB, memory score ${f0(n.res.mem)}</span></span></a></div>`).join("")}</div>` : `<p class="empty">No over-specced Mac to hand on in this period.</p>`}</div>`;
   view().querySelectorAll("[data-due]").forEach(b => b.onclick = () => { dueOn = +b.dataset.due; refreshView().then(polish); });
+  wireForecast(macs, () => { const y = scrollY; refreshView().then(() => { polish(); scrollTo(0, y); }); });
   $("#csv").onclick = () => csvDownload(`refresh-${new Date().toISOString().slice(0, 10)}.csv`, [
     ["Action", "Person", "Serial", "Office", "Mac", "Chip", "Memory GB", "Score", "Memory score", "Battery %", "Cycles", "Why", "Replace in (months)", "Replacement reason"],
     ...[["Replace", replace], ["More memory", memory], ["Battery service", battery], ["Over-specified", spare]].flatMap(([a, ms]) => ms.map(m =>
