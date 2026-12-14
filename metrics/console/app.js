@@ -17,7 +17,8 @@ const num = v => (v === null || v === undefined || v === "" ? null : Number(v));
 const f0 = v => (v == null || isNaN(v) ? "–" : Math.round(v).toLocaleString());
 const f1 = v => (v == null || isNaN(v) ? "–" : (Math.round(v * 10) / 10).toLocaleString());
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const scoreClass = s => (s == null ? "" : s >= 85 ? "good" : s >= 70 ? "warn" : "bad");
+// Judged on the number shown: an 84.6 shows as 85 and must be green like any other 85.
+const scoreClass = s => (s == null ? "" : Math.round(s) >= 85 ? "good" : Math.round(s) >= 70 ? "warn" : "bad");
 const tz = () => state.meta?.timeZone || "UTC";
 const when = iso => iso ? new Date(iso).toLocaleString(undefined, { timeZone: tz(), weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "–";
 const ago = iso => {
@@ -282,7 +283,9 @@ function setDays(d) {
   $("#days").value = d; route();
 }
 document.addEventListener("click", e => { const b = e.target.closest("[data-days]"); if (b && !b.classList.contains("on")) { b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); setDays(+b.dataset.days); } });
-const pageHead = (title, sub, right = periodSeg()) => `<div class="page-head"><div><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ""}</div>${right}</div>`;
+// Every page can be saved as a PDF of what it shows (report.js).
+const pdfBtn = `<button class="report-btn" data-pdf-page title="Save this page's findings as a PDF">Export to PDF</button>`;
+const pageHead = (title, sub, right = periodSeg()) => `<div class="page-head"><div><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ""}</div><div class="head-right">${right}${pdfBtn}</div></div>`;
 const cardHead = (title, sub, right = "", tag = "h2") => `<div class="card-head"><div><${tag}>${title}</${tag}>${sub ? `<p>${sub}</p>` : ""}</div>${right}</div>`;
 const count = n => `<span class="count ${n ? "on" : ""}">${n}</span>`;
 const mb = v => (v == null ? "–" : v >= 1024 ? `${f1(v / 1024)} GB` : `${f0(v)} MB`);
@@ -407,7 +410,7 @@ async function overview() {
       rows: macs.filter(m => m.memgb >= 32 && m.mem_used < 45).sort((a, b) => b.memgb - a.memgb), val: m => `${f0(m.memgb)} GB · ${f0(m.mem_used)}% used` },
   ];
   view().innerHTML = pageHead("Overview", `${macs.length} Macs over ${periodText()}. Times in ${esc(tz())}.`,
-    `<div class="head-right">${periodSeg()}<button class="report-btn" id="exportPdf" title="Goes through every tab and puts the main findings in one PDF">Export PDF report</button></div>`) + `
+    `<div class="head-right">${periodSeg()}<button class="report-btn" id="exportPdf" title="Goes through every tab and puts the main findings in one PDF">Full fleet report</button></div>`) + `
     <div class="grid g4">
       <div class="card hero">${ring(score)}<div class="body">
         <div class="head"><span class="l">Fleet experience</span>${deltaChip(prev == null ? null : score - prev, state.days === 1 ? "the day before" : `the ${state.days} days before`)}</div>
@@ -737,7 +740,7 @@ async function networkView() {
   const gscore = groups.map(g => { const hs = heat.filter(r => r.grp === g); return { g, s: avgOf(hs.map(r => resScore(rowParts(r), "net")), hs.map(r => num(r.macs))) }; });
   view().innerHTML = pageHead("Network", `Wi-Fi, office network, internet path and name lookups, by ${gw()}.`) + `
     <div class="grid g2">
-      <div class="card">${cardHead(`Network score by ${gw()}`, "100 is no time lost to the network.")}<div class="meters">${gscore.map(x => meterRow(esc(x.g), x.s)).join("")}</div></div>
+      <div class="card">${cardHead(`Network score by ${gw()}`, "100 is no time lost to the network. Green 85 and up, amber 70 to 84, red below 70.")}<div class="meters">${gscore.map(x => meterRow(esc(x.g), x.s)).join("")}</div></div>
       <div class="card">${cardHead(`Internet latency by ${gw()}`, "Median round trip to the internet each hour.")}<div id="latchart"></div></div>
     </div>
     <div class="card accent" style="--c:var(--net)">${cardHead(`Quality by ${gw()}`, "Each step of the way out, the median over the period: Mac to router, router to the internet, and name lookups. Green fine, amber noticeable, red people feel it.")}<div id="quality"></div></div>

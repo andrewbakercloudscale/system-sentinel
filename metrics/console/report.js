@@ -31,7 +31,7 @@ function strip(el) {
   return c;
 }
 // What is worth keeping from one drawn tab.
-function harvest(root) {
+function harvest(root, rowsPer = ROWS_PER_CARD, cardsPer = CARDS_PER_TAB) {
   const out = { sub: clean(root.querySelector(".page-head p")), kpis: [], tiles: [], cards: [] };
   root.querySelectorAll(".kpi").forEach(k => {
     const l = clean(k.querySelector(".l")), v = clean(k.querySelector(".v")), s = clean(k.querySelector(".s"));
@@ -39,7 +39,7 @@ function harvest(root) {
   });
   root.querySelectorAll(".tile").forEach(t => out.tiles.push({ big: clean(t.querySelector(".big")), title: clean(t.querySelector("b")), text: clean(t.querySelector("span:last-child")) }));
   for (const c of root.querySelectorAll(".card:not(.kpi)")) {
-    if (out.cards.length >= CARDS_PER_TAB) break;
+    if (out.cards.length >= cardsPer) break;
     if (c.querySelector(".tiles") || c.closest(".kpi")) continue;
     const h = c.querySelector("h2, h3");
     const title = clean(h);
@@ -49,21 +49,21 @@ function harvest(root) {
     let rows = [];
     // People and item lists: one line each.
     const li = c.querySelectorAll("ul.people > li, ul.urg-people > li, ol.starts > li, ul.flagged > li, ul.incs > li, ul.list > li, .sec-row, .issue-card .person");
-    if (li.length) rows = [...li].slice(0, ROWS_PER_CARD).map(x => clean(x).replace(/\n/g, " · "));
+    if (li.length) rows = [...li].slice(0, rowsPer).map(x => clean(x).replace(/\n/g, " · "));
     else {
       const tr = c.querySelectorAll("table tbody tr");
       const th = [...c.querySelectorAll("table thead th")].map(x => clean(x));
-      if (tr.length) rows = [...tr].slice(0, ROWS_PER_CARD).map(r => [...r.children].slice(0, 6).map((td, i) => (i && th[i] ? `${th[i].toLowerCase()} ` : "") + clean(td).replace(/\n/g, " ")).filter(Boolean).join(" · "));
+      if (tr.length) rows = [...tr].slice(0, rowsPer).map(r => [...r.children].slice(0, 6).map((td, i) => (i && th[i] ? `${th[i].toLowerCase()} ` : "") + clean(td).replace(/\n/g, " ")).filter(Boolean).join(" · "));
     }
     // A Urgent Attention item says what to do.
     const todo = [...c.querySelectorAll("p")].map(p => clean(p)).find(t => /^Do:/.test(t));
     if (!rows.length && !callout && !todo && !sub) continue;
-    out.cards.push({ title, sub, callout, todo, rows, more: Math.max(0, (li.length || c.querySelectorAll("table tbody tr").length) - ROWS_PER_CARD) });
+    out.cards.push({ title, sub, callout, todo, rows, more: Math.max(0, (li.length || c.querySelectorAll("table tbody tr").length) - rowsPer) });
   }
   return out;
 }
 
-function reportHtml(parts) {
+function reportHtml(parts, title = "System Sentinel fleet report") {
   const when = new Date().toLocaleString(undefined, { timeZone: tz(), dateStyle: "long", timeStyle: "short" });
   const sec = parts.map(({ name, d, err }) => `<section><h2>${esc(name)}</h2>${err ? `<p class="err">Could not load: ${esc(err)}</p>` : `
     ${d.sub ? `<p class="lead">${esc(d.sub)}</p>` : ""}
@@ -71,7 +71,7 @@ function reportHtml(parts) {
     ${d.tiles.length ? `<div class="tiles">${d.tiles.map(t => `<div class="tile"><b>${esc(t.big)}</b><h4>${esc(t.title)}</h4><p>${esc(t.text)}</p></div>`).join("")}</div>` : ""}
     ${d.cards.map(c => `<div class="card"><h3>${esc(c.title)}</h3>${c.sub ? `<p class="sub">${esc(c.sub)}</p>` : ""}${c.callout ? `<p class="callout">${esc(c.callout)}</p>` : ""}${c.todo ? `<p class="todo">${esc(c.todo)}</p>` : ""}
       ${c.rows.length ? `<ol>${c.rows.map(r => `<li>${esc(r)}</li>`).join("")}</ol>${c.more ? `<p class="more">and ${c.more} more in the console</p>` : ""}` : ""}</div>`).join("")}`}</section>`).join("");
-  return `<!doctype html><html><head><meta charset="utf-8"><title>System Sentinel fleet report ${esc(new Date().toISOString().slice(0, 10))}</title>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)} ${esc(new Date().toISOString().slice(0, 10))}</title>
 <style>
   @page { size: A4; margin: 14mm 12mm; }
   * { box-sizing: border-box; }
@@ -100,7 +100,7 @@ function reportHtml(parts) {
   @media print { .toolbar { display: none; } body { padding: 0; } header { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
 </style></head><body>
 <div class="toolbar"><button onclick="print()">Save as PDF</button><span>Choose "Save as PDF" as the printer.</span></div>
-<header><h1>System Sentinel fleet report</h1><p>${esc(String(state.meta?.macs ?? ""))}${state.meta?.macs ? " Macs · " : ""}${esc(periodText())}, grouped by ${esc(state.by)} · made ${esc(when)} (${esc(tz())})</p></header>
+<header><h1>${esc(title)}</h1><p>${esc(String(state.meta?.macs ?? ""))}${state.meta?.macs ? " Macs · " : ""}${esc(periodText())}, grouped by ${esc(state.by)} · made ${esc(when)} (${esc(tz())})</p></header>
 ${sec}</body></html>`;
 }
 
@@ -130,4 +130,18 @@ async function exportReport(btn) {
   }
 }
 
-document.addEventListener("click", e => { const b = e.target.closest("#exportPdf"); if (b && !b.disabled) exportReport(b); });
+// One page: what is on screen now, with more rows per card than the fleet report.
+function exportPage() {
+  const root = view();
+  const name = clean(root.querySelector(".page-head h1")) || "Page";
+  const w = window.open("", "_blank");
+  if (!w) { alertBar("Allow pop-ups for this site to export the page."); return; }
+  const d = harvest(root, 15, 40);
+  w.document.open(); w.document.write(reportHtml([{ name, d }], `System Sentinel · ${name}`)); w.document.close();
+  setTimeout(() => { try { w.focus(); w.print(); } catch { } }, 400);
+}
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("#exportPdf"); if (b && !b.disabled) return exportReport(b);
+  if (e.target.closest("[data-pdf-page]")) exportPage();
+});
