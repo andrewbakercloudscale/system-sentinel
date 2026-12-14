@@ -102,10 +102,13 @@ def window(m, t0, rnd, state, outage):
     at_home = local.weekday() in m["home_days"] or local.hour >= 19 or local.weekday() >= 5
     site = None if at_home else m["office"]
     slow = outage and site == "Stellenbosch"
+    zs_new = "zs_up" in m and t0 >= m["zs_up"]   # on the new Zscaler, which costs processor, power and a little latency
 
     cpu = [max(1, min(100, rnd.gauss(p[1] * busy, p[1] * .4))) for _ in range(40)]
     if m["persona"] == "developer" and rnd.random() < .1:
         cpu = [min(100, c + 50) for c in cpu]          # a build
+    if zs_new:
+        cpu = [min(100, c + rnd.uniform(5, 10)) for c in cpu]
     gpu = [max(0, min(100, rnd.gauss(p[2], p[2] * .5))) for _ in range(40)]
     demand = {"office": 9, "developer": 22, "designer": 20, "analyst": 13, "exec": 9}[m["persona"]] * rnd.uniform(.8, 1.2)
     used_pct = min(98, demand / m["mem"] * 100)
@@ -122,7 +125,7 @@ def window(m, t0, rnd, state, outage):
     bat = state.setdefault("battery", rnd.randint(60, 100))
     on_battery = at_home and rnd.random() < .5 or rnd.random() < .15
     start = bat
-    bat = max(5, bat - rnd.uniform(.2, .6)) if on_battery else min(100, bat + rnd.uniform(.4, 1.2))
+    bat = max(5, bat - rnd.uniform(.2, .6) * (1.4 if zs_new else 1)) if on_battery else min(100, bat + rnd.uniform(.4, 1.2))
     state["battery"] = bat
     hot = m["persona"] in ("developer", "designer") and rnd.random() < .08
     power = {"onBatteryMinutes": 2.0 if on_battery else 0.0, "batteryStart": int(start), "batteryEnd": int(bat),
@@ -138,7 +141,7 @@ def window(m, t0, rnd, state, outage):
             rssi = int(rnd.gauss(-58 if site else -64, 6))
             n.update(rssi=rssi, noise=-92, band=rnd.choice([5.0, 5.0, 6.0, 2.4]), linkMbps=float(rnd.choice([433, 866, 1200, 144])))
         router = rnd.gauss(4 if link != "hotspot" else 25, 2)
-        inet = rnd.gauss(18 if site else 28, 5) + (60 if link == "hotspot" else 0)
+        inet = rnd.gauss(18 if site else 28, 5) + (60 if link == "hotspot" else 0) + (rnd.uniform(8, 20) if zs_new else 0)
         loss = 0.0 if rnd.random() > .05 else rnd.uniform(1, 5)
         if slow:
             router, inet, loss = router + rnd.uniform(40, 120), inet + rnd.uniform(150, 400), rnd.uniform(5, 20)
@@ -173,8 +176,8 @@ def window(m, t0, rnd, state, outage):
     apps = []
     for name in APPS[m["persona"]][:8]:
         heavy = name in ("Docker Desktop", "Xcode", "Figma", "Adobe Photoshop", "Tableau", "Microsoft Teams")
-        cpu_avg = max(.5, rnd.gauss(25 if heavy else 6, 6))
-        a = {"name": name, "version": VERSIONS.get(name), "cpuAvg": r(cpu_avg), "cpuMax": r(cpu_avg * rnd.uniform(1.5, 4)),
+        cpu_avg = max(.5, rnd.gauss(25 if heavy else 6, 6)) + (rnd.uniform(6, 12) if zs_new and name == "Zscaler" else 0)
+        a = {"name": name, "version": "4.5.0.12" if zs_new and name == "Zscaler" else VERSIONS.get(name), "cpuAvg": r(cpu_avg), "cpuMax": r(cpu_avg * rnd.uniform(1.5, 4)),
              "memoryMaxMB": r(rnd.uniform(1500, 6000) if heavy else rnd.uniform(150, 1500), 0),
              "pageInMB": r(rnd.uniform(20, 400) if short else rnd.uniform(0, 15)), "processes": rnd.randint(1, 30 if name == "Google Chrome" else 6)}
         if name in ("Figma", "Adobe Photoshop", "Google Chrome"):
@@ -245,6 +248,11 @@ def main():
     end -= timedelta(minutes=end.minute % 2)
     t = end - timedelta(days=args.days)
     outage_day = (end.astimezone(SAST) - timedelta(days=2)).date()
+    # A Zscaler update rolls out over a working day, 1.5 days before the end; a few Macs never take it.
+    rollout = (end.astimezone(SAST) - timedelta(days=1, hours=12)).replace(hour=9, minute=0)
+    for m in macs:
+        if rnd.random() < .9:
+            m["zs_up"] = rollout + timedelta(minutes=rnd.randint(0, 8 * 60))
     states = {m["id"]: {} for m in macs}
     files = size = 0
     while t < end:
@@ -276,7 +284,7 @@ def main():
         for m in macs:
             w.writerow([m["id"], m["person"], m["dept"], m["office"], m["persona"]])
     print(f"== {files} reports from {len(macs)} made-up Macs over {args.days} days, {size / 1e6:.1f} MB gzipped, in {args.out}")
-    print(f"   Stellenbosch slowdown: {outage_day} 10:00-11:30 SAST")
+    print(f"   Stellenbosch slowdown: {outage_day} 10:00-11:30 SAST; Zscaler 4.5.0.12 rollout from {rollout:%Y-%m-%d %H:%M} SAST")
     if args.upload:
         aws(args, ["s3", "sync", os.path.join(args.out, "raw"), f"s3://{args.bucket}/raw/", "--only-show-errors",
                    "--exclude", "*", "--include", f"*/{PREFIX}*.json.gz"])

@@ -304,3 +304,15 @@ body.signed-out #tabs, body.signed-out .controls, body.signed-out .foot { displa
   .vtable th:nth-child(4), .vtable td:nth-child(4), .vtable th:nth-child(5), .vtable td:nth-child(5) { display: none; }
   .meter.mini { width: 44px; }
 }
+
+/* insights */
+.grid.tight { gap: 22px; }
+.chgs { display: grid; gap: 2px; margin-top: 12px; }
+.chg { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line-2); }
+.chg:last-child { border-bottom: 0; }
+.chg > span:first-child { font-weight: 600; }
+.chg b { font-weight: 600; color: var(--muted); }
+.callout.bad-call { margin-top: 0; background: var(--bad-bg); border-color: transparent; color: var(--bad-fg); }
+.callout.bad-call b { color: inherit; }
+.card-head select { max-width: 240px; }
+@media (max-width: 700px) { .chg { grid-template-columns: 1fr auto; } .chg b { grid-column: 1; grid-row: 2; } .chg .delta { grid-row: 1 / span 2; grid-column: 2; } }

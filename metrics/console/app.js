@@ -644,6 +644,102 @@ async function appsView() {
   }
 }
 
+// ---------------- insights: what changed, and where problems cluster ----------------
+const AGENTS = /zscaler|crowdstrike|falcon|sentinelone|defender|jamf protect|netskope|cisco secure|globalprotect|tanium|sophos|carbon black|cortex|forcepoint|umbrella|kandji|intune|santa/i;
+const DIMS = { models: "Mac model", macos: "macOS version", agents: "App version" };
+let insightApp = null, insightDim = "models";
+const numRow = r => { const o = { ...r }; for (const k of Object.keys(o)) if (!["value", "app", "version", "h", "first_seen"].includes(k)) o[k] = num(o[k]); return o; };
+// Weighted by reports, the way the fleet score is.
+const wmean = (rows, k) => avgOf(rows.map(r => r[k]), rows.map(r => r.reports || 0));
+const sumParts = rows => Object.fromEntries(CK.map(k => [k, wmean(rows, "p_" + k)]));
+function summary(rows) {
+  const parts = sumParts(rows);
+  return { reports: rows.reduce((a, r) => a + r.reports, 0), score: wmean(rows, "score"), cpu: wmean(rows, "cpu"), mem: wmean(rows, "mem"), watts: wmean(rows, "watts"),
+    drain: wmean(rows.filter(r => r.drain != null), "drain"), appcpu: wmean(rows, "appcpu"), appmem: wmean(rows, "appmem"), crashes: rows.reduce((a, r) => a + (r.crashes || 0), 0),
+    res: Object.fromEntries(RK.map(k => [k, resScore(parts, k)])) };
+}
+// One change, worded with its direction: "up" is bad for everything but the score.
+function change(label, a, b, unit, fmt = f1, goodUp = false) {
+  if (a == null || b == null) return "";
+  const d = b - a, pct = a ? d / a * 100 : null;
+  const bad = goodUp ? d < 0 : d > 0, big = Math.abs(pct ?? 0) >= 5 || (goodUp && Math.abs(d) >= 2);
+  const cls = !big ? "flat" : bad ? "down" : "up";
+  return `<div class="chg"><span>${label}</span><b>${fmt(a)}${unit} → ${fmt(b)}${unit}</b><span class="delta ${cls}">${d >= 0 ? "+" : "−"}${fmt(Math.abs(d))}${unit}${pct != null && Math.abs(pct) >= 1 && !goodUp ? ` (${d >= 0 ? "+" : "−"}${f0(Math.abs(pct))}%)` : ""}</span></div>`;
+}
+async function insightsView() {
+  const dims = await api("dims");
+  const agents = dims.agents.map(numRow);
+  const apps = [...new Set(agents.map(r => r.app))];
+  const verCount = a => agents.filter(r => r.app === a).length;
+  if (!insightApp || !apps.includes(insightApp))
+    insightApp = apps.filter(a => AGENTS.test(a)).sort((a, b) => verCount(b) - verCount(a))[0] || apps.sort((a, b) => verCount(b) - verCount(a))[0];
+  const imp = insightApp ? await api("impact", { app: insightApp }) : { hours: [], first: [] };
+  const hours = imp.hours.map(numRow);
+  const first = Object.fromEntries(imp.first.map(r => [r.version, r.first_seen]));
+  const versions = [...new Set(hours.map(r => r.version))].sort(vcmp);
+  const newest = versions[0], prev = versions[1];
+  // Fair comparison: only hours when both versions were running, so time of day and workload match.
+  const hset = v => new Set(hours.filter(r => r.version === v).map(r => r.h));
+  const both = prev ? [...hset(newest)].filter(h => hset(prev).has(h)) : [];
+  const same = both.length >= 3;
+  const pick = v => hours.filter(r => r.version === v && (!same || both.includes(r.h)));
+  const A = prev ? summary(pick(prev)) : null, B = newest ? summary(pick(newest)) : null;
+  const all = Object.fromEntries(versions.map(v => [v, summary(hours.filter(r => r.version === v))]));
+  const macsOn = Object.fromEntries(imp.first.map(r => [r.version, num(r.macs)]));
+  const verdict = A && B ? (() => {
+    const bad = [B.cpu - A.cpu > 2 && "processor", B.watts - A.watts > 1 && "power", B.drain != null && A.drain != null && B.drain - A.drain > A.drain * 0.1 && "battery life", A.score - B.score > 2 && "experience", B.appcpu - A.appcpu > 2 && `${insightApp}'s own processor use`].filter(Boolean);
+    return bad.length ? `<div class="callout bad-call"><b>${esc(insightApp)} ${esc(newest)} costs more than ${esc(prev)}:</b> ${bad.join(", ")}. ${same ? `Measured over the ${both.length} hours both versions were running, so time of day and workload match.` : "Measured over each version's whole period."}</div>`
+      : `<div class="callout"><b>No measurable cost</b> from ${esc(insightApp)} ${esc(newest)} against ${esc(prev)}. ${same ? `Compared over the ${both.length} hours both were running.` : ""}</div>`;
+  })() : "";
+  view().innerHTML = pageHead("Insights", `What a change did to the fleet, and where problems cluster. ${periodText().replace(/^t/, "T")}.`) + `
+    <div class="card">${cardHead("Change impact", "Pick an app, such as a security agent. Its newest version is compared with the one before, on the Macs running each.",
+      `<select id="iapp" aria-label="App">${apps.sort((a, b) => (AGENTS.test(b) - AGENTS.test(a)) || a.localeCompare(b)).map(a => `<option ${a === insightApp ? "selected" : ""}>${esc(a)}</option>`).join("")}</select>`)}
+      ${versions.length < 2 ? `<p class="empty">${esc(insightApp || "This app")} ran one version (${esc(newest || "–")}) all period. When a new version arrives, this compares the two within hours.</p>` : `
+      <div class="grid g2 tight">
+        <div>${verdict}
+          <div class="chgs">
+            ${change("Experience", A.score, B.score, "", f0, true)}
+            ${RK.map(k => change(`${RES[k].name} score`, A.res[k], B.res[k], "", f0, true)).join("")}
+            ${change("Mac processor", A.cpu, B.cpu, "%")}
+            ${change(`${esc(insightApp)} processor`, A.appcpu, B.appcpu, "%")}
+            ${change(`${esc(insightApp)} memory`, A.appmem, B.appmem, " MB", f0)}
+            ${change("Power", A.watts, B.watts, " W")}
+            ${change("Battery used per hour", A.drain, B.drain, "%")}
+          </div></div>
+        <div><h3>Rollout</h3><p class="muted">Share of Macs running ${esc(insightApp)} on ${esc(newest)}, by hour.</p><div id="adopt"></div>
+          <h3 style="margin-top:14px">Mac processor by version</h3><div id="vcpu"></div></div>
+      </div>`}
+      ${versions.length ? `<div class="scroll" style="margin-top:16px"><table class="keep"><thead><tr><th>Version</th><th>First seen</th><th class="num">Macs</th><th class="num">Score</th><th class="num">Mac CPU</th><th class="num">App CPU</th><th class="num">Power</th><th class="num">Battery/h</th><th class="num">Crashes</th></tr></thead><tbody>
+        ${versions.map(v => { const s = all[v]; return `<tr><td><b>${esc(v || "unknown")}</b>${v === newest ? ` <span class="pill">newest</span>` : ""}</td><td>${esc(when(first[v]))}</td><td class="num">${macsOn[v] ?? "–"}</td><td class="num">${badge(s.score)}</td><td class="num">${f1(s.cpu)}%</td><td class="num">${f1(s.appcpu)}%</td><td class="num">${f1(s.watts)} W</td><td class="num">${f1(s.drain)}%</td><td class="num">${f0(s.crashes)}</td></tr>`; }).join("")}
+      </tbody></table></div>` : ""}</div>
+    <div class="card">${cardHead("Where problems cluster", "The fleet cut by hardware, macOS and app version. Red marks a group doing clearly worse than the fleet.",
+      `<div class="seg">${Object.entries(DIMS).map(([k, v]) => `<button data-d="${k}" class="${k === insightDim ? "on" : ""}">${v}</button>`).join("")}</div>`)}<div id="dims"></div></div>`;
+  $("#iapp").onchange = e => { insightApp = e.target.value; insightsView(); };
+  view().querySelectorAll("[data-d]").forEach(b => b.onclick = () => { insightDim = b.dataset.d; insightsView(); });
+  if (versions.length >= 2) {
+    const hs = [...new Set(hours.map(r => r.h))].sort(), T = h => new Date(h.replace(" ", "T") + ":00Z");
+    lineChart($("#adopt"), [{ name: newest, color: css("--accent"), unit: "%", points: hs.map(h => { const rs = hours.filter(r => r.h === h); const n = rs.reduce((a, r) => a + r.macs, 0); return [T(h), n ? rs.filter(r => r.version === newest).reduce((a, r) => a + r.macs, 0) / n * 100 : null]; }) }],
+      { utc: true, height: 150, min: 0, max: 100, fmt: f0, gap: 3 * 3600000 });
+    const pal = ["--bad", "--cpu", "--mem", "--lan"].map(css);
+    lineChart($("#vcpu"), versions.slice(0, 4).map((v, i) => ({ name: v, color: pal[i], unit: "%", points: hours.filter(r => r.version === v).sort((a, b) => a.h.localeCompare(b.h)).map(r => [T(r.h), r.cpu]) })),
+      { utc: true, height: 170, min: 0, fmt: f0, gap: 3 * 3600000 });
+  }
+  const rows = (insightDim === "agents" ? agents.filter(r => verCount(r.app) > 1 || AGENTS.test(r.app)) : dims[insightDim].map(numRow)).map(r => { const p = sumParts([r]); return { ...r, res: Object.fromEntries(RK.map(k => [k, resScore(p, k)])) }; });
+  const fleetS = wmean(dims.models.map(numRow), "score");
+  table($("#dims"), rows, [
+    { key: "value", label: DIMS[insightDim], fmt: r => `<b>${esc(insightDim === "agents" ? `${r.app} ${r.value}` : r.value || "unknown")}</b>` },
+    { key: "macs", label: "Macs", num: true },
+    { key: "score", label: "Score", num: true, fmt: r => `${badge(r.score)}${r.score < fleetS - 3 ? ` <span class="down">▼${f0(fleetS - r.score)}</span>` : ""}` },
+    ...RK.map(k => ({ key: "r" + k, label: RES[k].name, num: true, sort: r => r.res[k], fmt: r => badge(r.res[k]) })),
+    { key: "cpu", label: "CPU", num: true, fmt: r => `${f0(r.cpu)}%` },
+    { key: "mem", label: "Memory used", num: true, fmt: r => `${f0(r.mem)}%` },
+    { key: "watts", label: "Power", num: true, fmt: r => `${f1(r.watts)} W` },
+    { key: "drain", label: "Battery/h", num: true, fmt: r => r.drain == null ? "–" : `${f1(r.drain)}%` },
+    { key: "cpm", label: "Crashes per Mac", num: true, sort: r => r.crashes / Math.max(1, r.macs), fmt: r => f1(r.crashes / Math.max(1, r.macs)) },
+    { key: "health", label: "Battery health", num: true, fmt: r => r.health == null ? "–" : `${f0(r.health)}%` },
+  ], { sort: "score", dir: 1 });
+}
+
 // ---------------- Macs ----------------
 async function macsView(filter = "") {
   const macs = await fleet();
@@ -770,6 +866,7 @@ async function route() {
   try {
     if (h === "overview") await overview();
     else if (h === "issues") await issuesView();
+    else if (h === "insights") await insightsView();
     else if (h === "heat") await heatView();
     else if (h === "network") await networkView();
     else if (h === "apps" || h.startsWith("apps/")) { const t = h.split("/")[1]; if (["usage", "resources", "versions", "crashes"].includes(t)) appsTab = t; await appsView(); }

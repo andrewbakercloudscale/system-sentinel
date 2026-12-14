@@ -4,6 +4,8 @@ GET /api/fleet?days=7              one row per Mac, this period and the one befo
 GET /api/heat?days=7&by=office     experience by office (or department) and hour
 GET /api/network?days=7&by=office  Zscaler vs direct, Wi-Fi vs wired, per office
 GET /api/apps?days=7               apps (overall and per version) and crashes across the fleet
+GET /api/dims?days=7               the fleet by Mac model, macOS version and app version
+GET /api/impact?app=X&days=7       one app by version and hour: the effect of a rollout
 GET /api/device?serial=X&days=7    one Mac: timeline, apps, crashes, time away
 
 No SQL comes from the browser: every query is built here from checked parameters.
@@ -144,6 +146,45 @@ FROM s CROSS JOIN UNNEST(s.crashes) AS t(c) GROUP BY 1, 2 ORDER BY n DESC LIMIT 
     }
 
 
+# Per report: battery used per hour on battery (percentage points), when the Mac ran on battery for a while.
+DRAIN = ("IF(power.onbatteryminutes >= 1 AND power.batterystart IS NOT NULL AND power.batteryend IS NOT NULL,"
+         " (power.batterystart - power.batteryend) * 60.0 / power.onbatteryminutes)")
+FLEETCOLS = f"""count(DISTINCT serial) macs, count(*) reports, avg(score) score, {PARTS},
+  avg(cpu.avg) cpu, avg(memory.usedpercent.avg) mem, avg(power.watts.avg) watts, avg({DRAIN}) drain,
+  sum(reduce(crashes, 0, (a, c) -> a + c.count, a -> a)) crashes, approx_percentile(power.batteryhealth, 0.5) health"""
+
+
+def q_dims(days):
+    """The fleet cut by hardware and macOS: where do recurring problems cluster?"""
+    b = base(days)
+    return {
+        "models": b + f"""
+SELECT concat(device.chip, ' · ', CAST(CAST(device.memorygb AS integer) AS varchar), ' GB') value, {FLEETCOLS}
+FROM s GROUP BY 1 ORDER BY 2 DESC""",
+        "macos": b + f"""
+SELECT device.macos value, {FLEETCOLS} FROM s GROUP BY 1 ORDER BY 2 DESC""",
+        "agents": b + f"""
+, a AS (SELECT s.*, x.name app, coalesce(x.version, '') version FROM s CROSS JOIN UNNEST(s.apps) AS t(x))
+SELECT app, version value, {FLEETCOLS} FROM a GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 400""",
+    }
+
+
+def q_impact(app, days):
+    """One app (a security agent, say) by version and hour: what did a new version do to the Macs running it?"""
+    b = base(days)
+    return {
+        "hours": b + f"""
+, a AS (SELECT s.*, coalesce(x.version, '') version, x.cpuavg appcpu, x.memorymaxmb appmem
+          FROM s CROSS JOIN UNNEST(s.apps) AS t(x) WHERE x.name = '{app}')
+SELECT version, date_format(at_timezone(ts, '{TZ}'), '%Y-%m-%d %H') h, {FLEETCOLS},
+  avg(appcpu) appcpu, approx_percentile(appmem, 0.5) appmem
+FROM a GROUP BY 1, 2""",
+        "first": b + f"""
+, a AS (SELECT s.serial, s.ts, coalesce(x.version, '') version FROM s CROSS JOIN UNNEST(s.apps) AS t(x) WHERE x.name = '{app}')
+SELECT version, to_iso8601(min(ts)) first_seen, count(DISTINCT serial) macs FROM a GROUP BY 1""",
+    }
+
+
 def q_device(serial, days):
     b = base(days, serial=serial)
     step = 3600 if days > 2 else 600
@@ -251,6 +292,13 @@ def handler(event, context):
         queries = q_network(days, by)
     elif path == "apps":
         queries = q_apps(days)
+    elif path == "dims":
+        queries = q_dims(days)
+    elif path == "impact":
+        app = q.get("app", "")
+        if not re.fullmatch(r"[A-Za-z0-9 ._+()&-]{1,80}", app):
+            return reply(400, {"error": "app must be 1-80 letters, digits, spaces or . _ + ( ) & -"})
+        queries = q_impact(app, days)
     elif path == "device":
         serial = q.get("serial", "")
         if not re.fullmatch(r"[A-Z0-9]{6,20}", serial):
