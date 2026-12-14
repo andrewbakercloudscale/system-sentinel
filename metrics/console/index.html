@@ -12,17 +12,22 @@
   <a class="brand" href="#overview"><span class="dot"></span>System Sentinel <span class="muted">Fleet</span></a>
   <nav id="tabs">
     <a href="#overview">Overview</a>
+    <a href="#urgent" class="urgent-tab">Urgent Attention</a>
     <a href="#calls">Call list</a>
     <a href="#refresh">Refresh</a>
     <a href="#issues">Issues</a>
     <a href="#heat">Heat map</a>
     <a href="#network">Network</a>
     <a href="#apps">Apps</a>
+    <a href="#processes">Processes</a>
+    <a href="#security">Security</a>
+    <a href="#power">Power</a>
+    <a href="#hardware">Mac types</a>
     <a href="#insights">Insights</a>
     <a href="#macs">People</a>
   </nav>
   <div class="controls">
-    <input id="search" type="search" placeholder="Find a person, serial or support code" autocomplete="off" list="people">
+    <input id="search" type="search" placeholder="Search people or serials" title="A name, a serial number or a support code" autocomplete="off" list="people">
     <datalist id="people"></datalist>
     <select id="days" aria-label="Period">
       <option value="1">Last 24 hours</option>
@@ -31,12 +36,13 @@
       <option value="30">Last 30 days</option>
     </select>
     <select id="by" aria-label="Group by">
-      <option value="office">By office</option>
-      <option value="department">By department</option>
+      <option value="office">Group by office</option>
+      <option value="department">Group by department</option>
     </select>
     <details class="menu">
       <summary id="who">Account</summary>
       <div class="menu-body">
+        <div class="menu-who" id="whofull"></div>
         <a id="passkey" href="#">Add a passkey</a>
         <a id="signout" href="#">Sign out</a>
       </div>
@@ -46,6 +52,7 @@
 <main id="view"><p class="loading">Signing in…</p></main>
 <footer class="foot">Scores and causes are explained in <a href="#about">How the score works</a>. Made-up test Macs have serials starting ZZTEST.</footer>
 <script src="care.js"></script>
+<script src="estate.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

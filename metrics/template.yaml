@@ -10,7 +10,7 @@ Parameters:
     Description: Days to keep the Macs' uploads once merged
   KeepDays:
     Type: Number
-    Default: 400
+    Default: 760
     Description: Days to keep merged reports the console reads
   MailFrom:
     Type: String
@@ -194,6 +194,7 @@ Resources:
             - {Name: storage, Type: "struct<totalgb:double,freegb:double,growthgbperday:double,daysuntilfull:double,scan:struct<at:string,fulldiskaccess:boolean,folders:map<string,double>,recoverable:map<string,struct<count:int,gb:double>>,localsnapshots:int>>"}
             - {Name: apps, Type: "array<struct<name:string,version:string,cpuavg:double,cpumax:double,memorymaxmb:double,pageinmb:double,gpuavg:double,processes:int,netdownmb:double,netupmb:double>>"}
             - {Name: crashes, Type: "array<struct<name:string,version:string,count:int>>"}
+            - {Name: starts, Type: "struct<count:int,kernelavg:double,top:array<struct<name:string,share:double>>>"}
             - {Name: away, Type: "struct<since:string,reason:string>"}
   DirectoryTable:
     Type: AWS::Glue::Table

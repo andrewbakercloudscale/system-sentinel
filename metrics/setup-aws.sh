@@ -22,7 +22,7 @@
 #                    SES starts in "sandbox": codes then reach only addresses on that domain,
 #                    which is usually everyone you would invite. Ask AWS for production access if not.
 #   --time-zone TZ   hours on the console (default Africa/Johannesburg)
-#   --keep-days N    days the merged reports the console reads are kept (default 400)
+#   --keep-days N    days the merged reports the console reads are kept (default 760: two years for the Mac types and Power views)
 #   --raw-days N     days each Mac's own uploads are kept once merged (default 7). These hold
 #                    the serial number in their names, even from Macs set to MetricsAnonymous.
 #                    Left out on a later run, both keep the value they had.

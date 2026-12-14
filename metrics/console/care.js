@@ -24,9 +24,39 @@ function attachExtras(macs, j) {
   for (const r of j.appver || []) { const m = by.get(r.serial); if (m) m.versions = Object.fromEntries(String(r.apps || "").split("|").filter(Boolean).map(x => { const i = x.lastIndexOf("="); return [x.slice(0, i), x.slice(i + 1)]; })); }
   for (const m of macs) { m.crashBy = {}; m.fda = m.fda == null ? null : String(m.fda) === "true"; }
   for (const r of j.crashapps || []) { const m = by.get(r.serial); if (m) m.crashBy[r.name] = num(r.n); }
+  for (const m of macs) m.starters = [];
+  for (const r of j.starters || []) { const m = by.get(r.serial); if (m) m.starters.push({ name: r.name, rate: num(r.rate), reports: num(r.reports) }); }
+  for (const m of macs) m.starters.sort((a, b) => b.rate - a.rate);
+}
+
+// Short-lived processes. A Mac starts 1-5 processes a second doing nothing special; 10+ is busy,
+// 30+ a storm that costs the kernel (processor time no app shows) and makes the Mac stall.
+// Starters the team fixes remotely (updaters, agents, MDM, indexing) versus ones a person runs.
+const STARTER_REMOTE = /update|agent|jamf|intune|kandji|mosyle|zscaler|crowdstrike|falcon|sentinelone|defender|netskope|indexing|spotlight|mdm|munki|backup/i;
+const stormy = m => (m.storm_pct || 0) >= 5 || (m.start_rate || 0) >= 10;
+
+// Replacement timeline: when each Mac should be replaced, in months from now. Five years is the
+// working life; a Mac that already holds its person back is due now, one starting to strain soon.
+const LIFE_MONTHS = 60;
+const DUE = [{ k: 0, name: "Now", color: "--bad" }, { k: 1, name: "1 month", color: "--due1" }, { k: 3, name: "3 months", color: "--warn" },
+  { k: 6, name: "6 months", color: "--due6" }, { k: 12, name: "12 months", color: "--due12" }, { k: 18, name: "18 months", color: "--good" }];
+function replaceIn(m) {
+  const y = chipYear(m.chip), why = [];
+  let due = y == null ? 99 : LIFE_MONTHS - ((new Date().getFullYear() - y) * 12 + new Date().getMonth() - 5);   // out mid-year
+  if (due <= 0) why.push(`${chipGen(m.chip)}, past 5 years`);
+  else if (due <= 18) why.push(`${chipGen(m.chip)}, 5 years in ${f0(due)} months`);
+  if (chipGen(m.chip) === "Intel") { due = 0; why.unshift("Intel"); }
+  if (m.score < 70) { due = 0; why.push(`struggling (score ${f0(m.score)})`); }
+  else if (m.memgb <= 8 && m.res.mem < 70) { due = 0; why.push(`${f0(m.memgb)} GB, memory score ${f0(m.res.mem)}`); }
+  else if (m.score < 80 || m.res.mem < 80) { due = Math.min(due, 3); why.push(`starting to strain (score ${f0(m.score)}, memory ${f0(m.res.mem)})`); }
+  else if (m.memgb <= 8 && m.res.mem < 90) { due = Math.min(due, 6); why.push(`${f0(m.memgb)} GB, memory filling up`); }
+  if (m.total_gb && m.total_gb <= 256 && m.free_gb / m.total_gb < 0.15) { due = Math.min(due, 12); why.push("disk too small"); }
+  const b = DUE.find(d => due <= d.k);
+  return { due, bucket: b ? b.k : null, why: why.join("; ") };
 }
 
 // The fleet's yardsticks: the newest macOS and app versions most Macs could be on.
+const OOM = /Out of memory|Jetsam/i;
 function careContext(macs) {
   const share = (vals, minShare) => {   // newest value held by at least minShare of those with one
     const c = new Map(); for (const v of vals) if (v) c.set(v, (c.get(v) || 0) + 1);
@@ -37,7 +67,15 @@ function careContext(macs) {
   for (const m of macs) for (const [a, v] of Object.entries(m.versions || {})) (apps[a] = apps[a] || []).push(v);
   const current = Object.fromEntries(Object.entries(apps).filter(([, vs]) => vs.length >= 5).map(([a, vs]) => [a, share(vs, 0.25)]));
   const macosNew = share(macs.map(m => m.macos), 0.2);
-  return { current, macosNew, macosMajor: major(macosNew), appNew: share(macs.map(m => m.app), 0.3), score: fleetScore(macs), macs };
+  // An app crashing on many Macs is a fleet problem: fix it once (update, roll back), don't call each person.
+  const crashMacs = {};
+  for (const m of macs) for (const [a, n] of Object.entries(m.crashBy || {})) if (n >= 3 && !OOM.test(a)) crashMacs[a] = (crashMacs[a] || 0) + 1;
+  const crashWide = new Set(Object.entries(crashMacs).filter(([, k]) => k >= Math.max(3, macs.length * 0.1)).map(([a]) => a));
+  // The same starter storming on many Macs is one fix (a policy, an updater), not many calls.
+  const stormMacs = {};
+  for (const m of macs) for (const x of m.starters || []) if (x.rate >= 5) stormMacs[x.name] = (stormMacs[x.name] || 0) + 1;
+  const stormWide = new Set(Object.entries(stormMacs).filter(([, k]) => k >= Math.max(3, macs.length * 0.1)).map(([a]) => a));
+  return { current, macosNew, macosMajor: major(macosNew), crashWide, stormWide, appNew: share(macs.map(m => m.app), 0.3), score: fleetScore(macs), macs };
 }
 
 // ---------------- findings: one list of what is wrong with a Mac, with what to do ----------------
@@ -51,8 +89,11 @@ const CATS = {
 const SEV = { 3: "High", 2: "Medium", 1: "Low" };
 // f(cat, sev, title, evidence, action, ask): ask is what to check with the person on a call.
 function findings(m, ctx) {
-  const out = [], f = (cat, sev, title, why, action, ask) => out.push({ cat, sev, title, why, action, ask });
+  const out = [], f = (cat, sev, title, why, action, ask, remote) => out.push({ cat, sev, title, why, action, ask, remote });
   const age = macAge(m), gen = chipGen(m.chip), swapH = perHour(m.swapin_mb || 0, m);
+  const workDays = Math.max(1, Math.min(state.days, (m.awake_min || 0) / 60 / 8));   // 8-hour days in use
+  const oom = Object.entries(m.crashBy || {}).filter(([a]) => OOM.test(a)).reduce((t, [, n]) => t + n, 0);
+  const oomTxt = oom >= 2 * workDays ? ` macOS closed apps for lack of memory ${f0(oom)} times.` : "";
   // Experience
   if (m.score < 70) f("experience", 3, "Struggling", `Average score ${f0(m.score)}; slow ${f0(m.slow_pct)}% of the time in use.`, "Call: the causes below say where to start.", "Ask what feels slow and when it started.");
   else if (m.slow_pct >= 10) f("experience", 2, "Often slow", `Slow (score under 70) ${f0(m.slow_pct)}% of the time in use.`, "Call: check the causes below.", "Ask when it is slowest: mornings, calls, builds?");
@@ -60,9 +101,9 @@ function findings(m, ctx) {
   // Hardware
   if (gen === "Intel") f("hardware", m.res.cpu < 80 || m.score < 80 ? 3 : 2, "Intel Mac: replace", `${esc(m.model)} with ${esc(m.chip)}, ${age}+ years old. Apple silicon does the same work at a fraction of the power.`, "Replace with an Apple silicon Mac.", null);
   else if (age != null && age >= 5) f("hardware", 2, "Due for refresh", `${gen} generation, about ${age} years old.`, "Add to the next refresh round.", null);
-  if (m.memgb <= 8 && (m.res.mem < 80 || swapH > 60)) f("hardware", m.res.mem < 70 ? 3 : 2, `${f0(m.memgb)} GB is not enough`, `Memory score ${f0(m.res.mem)}; swaps ${mb(swapH)} an hour back from disk.`, "Upgrade to 16 GB or more, or hand them a Mac with memory to spare.", "Ask which apps they keep open together.");
-  else if (m.res.mem < 70) f("hardware", 2, "Short of memory", `${f0(m.memgb)} GB; memory score ${f0(m.res.mem)}; swaps ${mb(swapH)} an hour.`, m.mem_app ? `See if ${esc(m.mem_app)} can be tamed first; otherwise more memory.` : "More memory, or fewer heavy apps at once.", "Ask which apps they keep open together.");
-  if (m.memgb >= 32 && m.mem_used < 40 && m.res.mem >= 95) f("hardware", 1, "More Mac than needed", `${f0(m.memgb)} GB, using ${f0(m.mem_used)}% on average.`, "Candidate to swap with someone short of memory (see Refresh).", null);
+  if (m.memgb <= 8 && (m.res.mem < 80 || swapH > 60 || oomTxt)) f("hardware", m.res.mem < 70 ? 3 : 2, `${f0(m.memgb)} GB is not enough`, `Memory score ${f0(m.res.mem)}; swaps ${mb(swapH)} an hour back from disk.${oomTxt}`, "Upgrade to 16 GB or more, or hand them a Mac with memory to spare.", "Ask which apps they keep open together.");
+  else if (m.res.mem < 70 || oomTxt) f("hardware", 2, "Short of memory", `${f0(m.memgb)} GB; memory score ${f0(m.res.mem)}; swaps ${mb(swapH)} an hour.${oomTxt}`, m.mem_app ? `See if ${esc(m.mem_app)} can be tamed first; otherwise more memory.` : "More memory, or fewer heavy apps at once.", "Ask which apps they keep open together.");
+  if (m.memgb >= 32 && m.mem_used < 40 && m.res.mem >= 95) f("hardware", 1, "Over-specified", `${f0(m.memgb)} GB, using ${f0(m.mem_used)}% on average.`, "Candidate to swap with someone short of memory (see Refresh).", null);
   if (m.battery != null && m.battery < 80) f("hardware", m.battery < 70 ? 3 : 2, "Battery worn", `Health ${f0(m.battery)}%${m.cycles ? `, ${f0(m.cycles)} cycles` : ""}.`, "Book a battery service.", "Ask how long it lasts off the charger.");
   else if (m.cycles >= 1000) f("hardware", 1, "Battery near end of life", `${f0(m.cycles)} cycles.`, "Plan a battery service.", null);
   if (m.total_gb && m.total_gb <= 256 && m.free_gb / m.total_gb < 0.15) f("hardware", 2, "Disk too small", `${f0(m.total_gb)} GB disk, ${f0(m.free_gb)} GB free.`, "Bigger disk at refresh; clean up now.", null);
@@ -86,13 +127,37 @@ function findings(m, ctx) {
   if (m.dnsfail >= 5) f("network", 2, "Name lookups failing", `${f0(m.dnsfail)} failed DNS lookups.`, "Check the DNS servers on that network or the VPN's DNS settings.", null);
   if (m.res.net < 70 && !out.some(x => x.cat === "network")) f("network", 2, "Network trouble", `Network score ${f0(m.res.net)}.`, "Open their page: the network chart shows when.", "Ask where they were when it was slow.");
   // Apps
-  const crashes = Object.entries(m.crashBy || {}).sort((a, b) => b[1] - a[1]);
-  const daysIn = Math.max(1, Math.min(state.days, (m.awake_min || 0) / 60 / 6));   // working days, roughly
-  if (m.crashes >= Math.max(3, daysIn)) f("apps", m.crashes >= 3 * daysIn ? 3 : 2, "Apps crashing", crashes.slice(0, 3).map(([a, n]) => `${esc(a)} ${n}×`).join(", ") || `${f0(m.crashes)} crashes.`, crashes[0] && /Out of memory|Jetsam/i.test(crashes[0][0]) ? "Out of memory: more memory, or fewer apps at once." : "Update or reinstall the app that crashes; check the version is current.", "Ask what they were doing when it crashed.");
+  // Real app crashes only (out-of-memory closures count as memory, above), per 8-hour day in use.
+  // Medium: 2+ a day and 5+ in all. High: 5+ a day, or one app 3+ a day. Fleet-wide crashers are fixed once, remotely.
+  const crashes = Object.entries(m.crashBy || {}).filter(([a]) => !OOM.test(a)).sort((a, b) => b[1] - a[1]);
+  const mine = crashes.filter(([a]) => !ctx.crashWide.has(a)), wide = crashes.filter(([a, n]) => ctx.crashWide.has(a) && n >= 3);
+  const nMine = mine.reduce((t, [, n]) => t + n, 0);
+  if (nMine >= 5 && nMine >= 2 * workDays)
+    f("apps", nMine >= 5 * workDays || (mine[0] && mine[0][1] >= 3 * workDays) ? 3 : 2, mine.length === 1 || mine[0][1] >= nMine * 0.6 ? `${esc(mine[0][0])} keeps crashing` : "Apps crashing",
+      `${mine.slice(0, 3).map(([a, n]) => `${esc(a)} ${n}×`).join(", ")} over ${f0(workDays)} working day${workDays >= 1.5 ? "s" : ""}.`,
+      `Update or reinstall ${esc(mine[0][0])}; check its version is current and reset its settings.`, "Ask what they were doing when it crashed.");
+  if (wide.length) f("apps", 2, `${esc(wide[0][0])} crashing fleet-wide`, `${wide.map(([a, n]) => `${esc(a)} ${n}×`).join(", ")}; the same app crashes on many Macs.`,
+    `Fix once for everyone: update or roll back ${esc(wide[0][0])} through MDM.`, null, true);
+  if (stormy(m)) {
+    const top = (m.starters || [])[0], who = top ? top.name : "Something";
+    const sev = (m.storm_pct || 0) >= 20 || (m.storm_score != null && m.storm_score < 70) ? 3 : 2;
+    const wideS = !!(top && ctx.stormWide && ctx.stormWide.has(who)), remote = wideS || STARTER_REMOTE.test(who);
+    const cost = m.storm_score != null && m.calm_score != null && m.calm_score - m.storm_score >= 3 ? ` Score ${f0(m.storm_score)} during storms against ${f0(m.calm_score)} otherwise.` : "";
+    f("apps", sev, `Process storm: ${esc(who)}`,
+      `${f1(m.start_rate)} new processes a second on average, 30+ a second ${f0(m.storm_pct)}% of the time; the kernel spends ${f0(m.kernel)}% of the processor starting them.${cost} ${(m.starters || []).slice(0, 3).map(x => `${esc(x.name)} ${f1(x.rate)}/s`).join(", ")}.`,
+      wideS ? `Fix once for everyone: ${esc(who)} storms on many Macs. Check its MDM policy, schedule or version.`
+        : remote ? `Check ${esc(who)}'s configuration or version through MDM; it should not keep starting processes.`
+        : /home folder|Shell command/i.test(who) ? "A script or tool of theirs loops: find it with them and fix or schedule it." : `Find out why ${esc(who)} keeps starting processes; update or restart it.`,
+      remote ? null : "Ask what scripts, builds or tools they leave running.", remote);
+  }
+  // Security tooling that costs this Mac clearly more than it costs the rest of the fleet.
+  for (const t of m.security || []) if (t.cpu >= 10 || (t.peer != null && t.cpu >= t.peer * 2 && t.cpu >= 5))
+    f("apps", t.cpu >= 20 ? 3 : 2, `${esc(t.name)} heavy here`, `${f0(t.cpu)}% of a core while running${t.peer != null ? `; ${f0(t.peer)}% on a typical Mac` : ""}.${t.double ? " Two virus scanners on one Mac check each other's files." : ""}`,
+      t.double ? "Remove the second scanner (keep one endpoint protection product)." : `Check ${esc(t.name)}'s policy and version for this Mac; exclude build and cache folders if allowed.`, null, true);
   if (m.app_cpu >= 50) f("apps", m.app_cpu >= 80 ? 2 : 1, `${esc(m.cpu_app)} hogs the processor`, `${f0(m.app_cpu)}% of a core on average while it runs.`, `Check ${esc(m.cpu_app)}'s settings, version or what it is doing; restart it.`, `Ask if ${esc(m.cpu_app)} needs to stay open.`);
   if (m.app_mem >= 4096 && m.memgb <= 16) f("apps", 2, `${esc(m.mem_app)} uses ${mb(m.app_mem)}`, `On a ${f0(m.memgb)} GB Mac.`, `Trim ${esc(m.mem_app)} (tabs, projects, containers) or add memory.`, null);
   // Who acts: a call to the person, a fix the team can push remotely, or a hardware plan.
-  for (const x of out) x.how = x.cat === "hardware" ? "plan" : x.cat === "config" && !/Disk nearly full|Running hot/.test(x.title) ? "remote" : "call";
+  for (const x of out) x.how = x.remote ? "remote" : x.cat === "hardware" ? "plan" : x.cat === "config" && !/Disk nearly full|Running hot/.test(x.title) ? "remote" : "call";
   return out.sort((a, b) => b.sev - a.sev);
 }
 const HOW = { call: "Call", remote: "Fix remotely", plan: "Plan hardware" };
@@ -104,8 +169,13 @@ const needsCall = (m, fs) => m.score < 80 || (m.slow_pct || 0) >= 8 || fs.some(x
   || (m.score < 90 && fs.filter(x => x.how === "call" && x.sev >= 2).length >= 2);
 const sevPill = x => `<span class="fpill s${x.sev} ${x.how}" title="${esc(x.why.replace(/<[^>]+>/g, ""))}"><i style="background:var(${CATS[x.cat].color})"></i>${x.title}</span>`;
 
+// Real app crashes on a Mac (out-of-memory closures left out): how many, and the app crashing most.
+const appCrashes = m => { const c = Object.entries(m.crashBy || {}).filter(([a]) => !OOM.test(a)).sort((a, b) => b[1] - a[1]);
+  return { n: c.reduce((t, [, n]) => t + n, 0), top: c[0] ? c[0][0] : "", topN: c[0] ? c[0][1] : 0 }; };
+
 async function careData() {
-  const macs = await fleet();
+  const [macs, sec] = await Promise.all([fleet(), api("security").catch(() => null)]);
+  if (sec) attachSecurity(macs, sec);
   const ctx = careContext(macs);
   for (const m of macs) { m.fs = findings(m, ctx); m.prio = priority(m, m.fs); }
   return { macs, ctx };
@@ -140,7 +210,7 @@ async function callsView() {
     <div class="grid g2 calltop">
       <div class="card">${cardHead("Who to call", "Share of their time in use that was slow, against their average score. Top right first.")}<div id="wtc"></div></div>
       <div class="card">${cardHead("Start with these", "Who suffers most, then what a call could fix.")}
-        <ol class="starts">${toCall.slice(0, 6).map(m => `<li><a href="#mac/${esc(m.serial)}">${avatar(m.person)}<span class="who"><b>${esc(m.person)}</b><span>${m.fs.filter(x => x.how === "call").slice(0, 2).map(x => x.title).join(" · ") || m.fs.slice(0, 2).map(x => x.title).join(" · ")}</span></span>${badge(m.score)}</a></li>`).join("") || `<li class="empty">Nobody needs a call in this period.</li>`}</ol></div>
+        <ol class="starts" data-n="6">${toCall.map(m => `<li><a href="#mac/${esc(m.serial)}">${avatar(m.person)}<span class="who"><b>${esc(m.person)}</b><span>${m.fs.filter(x => x.how === "call").slice(0, 2).map(x => x.title).join(" · ") || m.fs.slice(0, 2).map(x => x.title).join(" · ")}</span></span>${badge(m.score)}</a></li>`).join("") || `<li class="empty">Nobody needs a call in this period.</li>`}</ol></div>
     </div>
     <div class="card">${cardHead(`${HOW[callHow]} ${count(rows.length)}`, callHow === "call" ? "Hover a finding for the evidence. Remote fixes and hardware for the same people are listed too." : callHow === "remote" ? "No call needed: push these through MDM. Export the list for the change." : "Hardware to budget for. Refresh has the plan by generation and memory.")}
       <div class="seg" style="margin:4px 0 12px"><button data-c="all" class="${callCat === "all" ? "on" : ""}">All</button>${Object.entries(CATS).map(([k, c]) => catN(k) ? `<button data-c="${k}" class="${callCat === k ? "on" : ""}">${c.name} ${catN(k)}</button>` : "").join("")}</div><div id="t"></div></div>`;
@@ -168,7 +238,7 @@ async function refreshView() {
   const replace = pick(/Intel|refresh/);
   const memory = pick(/not enough|Short of memory/);
   const battery = pick(/Battery/, 1);
-  const spare = macs.filter(m => m.fs.some(x => /More Mac than needed/.test(x.title))).sort((a, b) => b.memgb - a.memgb);
+  const spare = macs.filter(m => m.fs.some(x => /Over-specified/.test(x.title))).sort((a, b) => b.memgb - a.memgb);
   // Pair the most over-specced with the most memory-starved.
   const starved = [...memory].sort((a, b) => a.res.mem - b.res.mem);
   const pairs = spare.slice(0, starved.length).map((s, i) => [s, starved[i]]);
@@ -184,10 +254,11 @@ async function refreshView() {
   const genRows = rows => `<div class="gens">${rows.map(g => `<div class="gen"><b>${esc(g.k)}</b><span class="muted">${g.n} Mac${g.n > 1 ? "s" : ""}</span>
     <div class="meter"><i style="width:${f0(g.score)}%;background:var(--${g.score >= 85 ? "good" : g.score >= 70 ? "warn" : "bad"})"></i></div>${badge(g.score)}
     <span class="sub">processor ${f0(g.cpu)} · memory ${f0(g.mem)} · slow ${f0(g.slow)}% of the time</span></div>`).join("")}</div>`;
-  const kpi = (label, n, sub) => `<div class="card kpi"><div class="l">${label}</div><div class="v ${n ? "" : "good"}">${n}</div><div class="s">${sub}</div></div>`;
-  const list = (ms, val) => ms.length ? `<ul class="people">${ms.slice(0, 8).map(m => personRow(m, val(m))).join("")}</ul>${ms.length > 8 ? `<p class="muted">and ${ms.length - 8} more in the export</p>` : ""}` : `<p class="empty">None.</p>`;
+  const kpi = (label, ms, sub) => `<div class="card kpi pick" ${drill(label, ms, m => m.fs.filter(x => x.cat === "hardware").map(sevPill).join(" ") || badge(m.score), sub)}><div class="l">${label}</div><div class="v ${ms.length ? "" : "good"}">${ms.length}</div><div class="s">${sub}. <u>Show who</u></div></div>`;
+  const list = (ms, val) => ms.length ? `<ul class="people">${ms.map(m => personRow(m, val(m))).join("")}</ul>` : `<p class="empty">None.</p>`;
   view().innerHTML = pageHead("Refresh", `What to replace, upgrade, repair or hand on, from how each Mac copes with its person's work, ${periodText()}.`, `<button class="btn" id="csv">Export CSV</button>`) + `
-    <div class="grid g4">${kpi("Replace", replace.length, "Intel, or 5+ years old")}${kpi("Needs more memory", memory.length, "Swapping and under pressure")}${kpi("Battery service", battery.length, "Worn or near end of life")}${kpi("Could hand on", spare.length, "32 GB+ and barely used")}</div>
+    <div class="grid g4">${kpi("Replace", replace, "Intel, or 5+ years old")}${kpi("Needs more memory", memory, "Swapping and under pressure")}${kpi("Battery service", battery, "Worn or near end of life")}${kpi("Over-specified", spare, "32 GB+ and barely used: could go to someone else")}</div>
+    ${refreshTimeline(macs)}
     <div class="grid g2">
       <div class="card">${cardHead("Experience by Mac generation", "Average score and resource scores for each chip generation.")}${genRows(gens)}
         ${gens.length > 1 && best - worst.score >= 3 ? `<div class="callout"><b>${esc(worst.k)}</b> Macs score ${f0(worst.score)}, ${f0(best - worst.score)} points under the best generation. That gap is the case for the refresh.</div>` : ""}</div>
@@ -198,13 +269,14 @@ async function refreshView() {
       <div class="card">${cardHead(`More memory ${count(memory.length)}`, "Recommend at least double what they have.", "", "h3")}${list(memory.sort((a, b) => a.res.mem - b.res.mem), m => `${f0(m.memgb)} GB → ${f0(Math.max(16, m.memgb * 2))} GB ${badge(m.res.mem)}`)}</div>
       <div class="card">${cardHead(`Battery service ${count(battery.length)}`, "Health under 80%, or 1,000+ cycles.", "", "h3")}${list(battery.sort((a, b) => (a.battery ?? 100) - (b.battery ?? 100)), m => `${m.battery == null ? "–" : f0(m.battery) + "%"} · ${f0(m.cycles)} cycles`)}</div>
     </div>
-    <div class="card">${cardHead(`Swap instead of buy ${count(pairs.length)}`, "Over-specced Macs that could go to someone starved of memory, before buying new ones.")}
+    <div class="card">${cardHead(`Swap instead of buy ${count(pairs.length)}`, "Over-specified Macs that could go to someone starved of memory, before buying new ones.")}
       ${pairs.length ? `<div class="pairs">${pairs.map(([s, n]) => `<div class="pair"><a href="#mac/${esc(s.serial)}">${avatar(s.person)}<span><b>${esc(s.person)}</b><span class="sub">${f0(s.memgb)} GB, uses ${f0(s.mem_used)}%</span></span></a><span class="arrow">⇄</span><a href="#mac/${esc(n.serial)}">${avatar(n.person)}<span><b>${esc(n.person)}</b><span class="sub">${f0(n.memgb)} GB, memory score ${f0(n.res.mem)}</span></span></a></div>`).join("")}</div>` : `<p class="empty">No over-specced Mac to hand on in this period.</p>`}</div>`;
+  view().querySelectorAll("[data-due]").forEach(b => b.onclick = () => { dueOn = +b.dataset.due; refreshView().then(polish); });
   $("#csv").onclick = () => csvDownload(`refresh-${new Date().toISOString().slice(0, 10)}.csv`, [
-    ["Action", "Person", "Serial", "Office", "Mac", "Chip", "Memory GB", "Score", "Memory score", "Battery %", "Cycles", "Why"],
-    ...[["Replace", replace], ["More memory", memory], ["Battery service", battery], ["Could hand on", spare]].flatMap(([a, ms]) => ms.map(m =>
+    ["Action", "Person", "Serial", "Office", "Mac", "Chip", "Memory GB", "Score", "Memory score", "Battery %", "Cycles", "Why", "Replace in (months)", "Replacement reason"],
+    ...[["Replace", replace], ["More memory", memory], ["Battery service", battery], ["Over-specified", spare]].flatMap(([a, ms]) => ms.map(m =>
       [a, m.person, m.serial, m.office, m.model, m.chip, m.memgb, f0(m.score), f0(m.res.mem), m.battery ?? "", m.cycles ?? "",
-        m.fs.filter(x => x.cat === "hardware").map(x => x.title).join("; ")]))]);
+        m.fs.filter(x => x.cat === "hardware").map(x => x.title).join("; "), (r => r.bucket ?? "later")(replaceIn(m)), replaceIn(m).why]))]);
 }
 
 // ---------------- Help a caller: the diagnosis at the top of a person's page ----------------

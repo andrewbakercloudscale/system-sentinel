@@ -20,6 +20,11 @@ console has something to find:
   - people on phone hotspots and Zscaler
   - an ageing tail: Intel MacBook Pros and 8 GB M1 Airs, some stuck on older macOS
   - Macs never restarted, weak home Wi-Fi, old Chrome and System Sentinel versions
+  - security tooling: CrowdStrike Falcon, Jamf Protect, FortiDLP, some on Microsoft Defender too
+    (two scanners, so those Macs pay twice) and a Netskope pilot
+  - short-lived processes: developers' build scripts, a few Macs with a runaway helper,
+    Microsoft AutoUpdate starting processes on most Macs yesterday 13:00-14:30, and an MDM
+    (jamf) policy loop on the Johannesburg office's Macs in the last 45 minutes
 """
 import argparse, csv, gzip, json, math, os, random, shutil, subprocess, sys
 from datetime import datetime, timedelta, timezone
@@ -58,10 +63,17 @@ APP_PROFILE = {
     "Google Chrome": (12, 1500, 4500, 4, 6, 20, 2), "Microsoft Outlook": (4, 400, 1100, 1, None, 3, 1),
     "Microsoft Excel": (6, 300, 1500, 1, None, .5, .2), "Microsoft PowerPoint": (4, 300, 1200, 1, 2, .5, .2),
     "Slack": (3, 300, 900, 1, None, 2, .5), "Safari": (6, 400, 1800, 1, 3, 12, 1), "Zscaler": (4, 150, 400, .2, None, .3, .3),
+    # Security tooling: endpoint protection, DLP, secure web gateways.
+    "CrowdStrike Falcon": (3, 200, 450, 2, None, .2, .3), "Microsoft Defender": (9, 400, 900, 6, None, .3, .2),
+    "FortiDLP Agent": (5, 250, 600, 3, None, .1, .4), "Netskope Client": (3, 120, 300, .3, None, .2, .2),
+    "Jamf Protect": (2, 90, 200, 1, None, .1, .1),
 }
+# Which Macs run which security tools (share of Macs), on top of Zscaler.
+SECURITY = {"CrowdStrike Falcon": .95, "FortiDLP Agent": .6, "Microsoft Defender": .25, "Netskope Client": .2, "Jamf Protect": .9}
 VERSIONS = {"Google Chrome": "131.0.6778.86", "Microsoft Teams": "24295.606.3238", "Microsoft Outlook": "16.92",
             "Microsoft Excel": "16.92", "Slack": "4.41.105", "Docker Desktop": "4.36.0", "Xcode": "16.2",
-            "Figma": "124.6.5", "Zscaler": "4.4.0.45", "IntelliJ IDEA": "2024.3", "Tableau": "2024.3"}
+            "Figma": "124.6.5", "Zscaler": "4.4.0.45", "CrowdStrike Falcon": "7.20.18913", "Microsoft Defender": "101.24112.0002",
+            "FortiDLP Agent": "11.2.1", "Netskope Client": "123.0.0", "Jamf Protect": "6.2.0", "IntelliJ IDEA": "2024.3", "Tableau": "2024.3"}
 
 
 def r(x, n=1):
@@ -100,8 +112,8 @@ def make_macs(n, rnd):
             "macos": rnd.choice(["13.7.2", "14.7.2"]) if "Intel" in chip and rnd.random() < .6 else rnd.choice(["15.2", "15.2", "15.2", "15.1.1", "14.7.2"]),
             "never_restart": rnd.random() < .15, "weak_home_wifi": rnd.random() < .15,
             "old_chrome": rnd.random() < .12, "app": "1.0.12" if rnd.random() < .1 else "1.0.14",
-            "zscaler": rnd.random() < .8, "hotspot": rnd.random() < .15, "chrome_crashy": rnd.random() < .18,
-            "start": rnd.uniform(7, 9), "end": rnd.uniform(16.5, 18.5), "evening": rnd.random() < .25,
+            "zscaler": rnd.random() < .8, "hotspot": rnd.random() < .15, "chrome_crashy": rnd.random() < .18, "runaway": rnd.random() < .06,
+            "security": [t for t, share in SECURITY.items() if rnd.random() < share], "start": rnd.uniform(7, 9), "end": rnd.uniform(16.5, 18.5), "evening": rnd.random() < .25,
         })
     return macs
 
@@ -125,6 +137,10 @@ def uptime(m, t0, rnd, state):
     return (t0 - state["boot"]).total_seconds() / 3600
 
 
+AU = (datetime.max.replace(tzinfo=timezone.utc),) * 2   # Microsoft AutoUpdate storm, set in main
+LOOP = datetime.max.replace(tzinfo=timezone.utc)          # jamf policy loop from here
+
+
 def window(m, t0, rnd, state, outage):
     local = t0.astimezone(SAST)
     p = PERSONAS[m["persona"]]
@@ -135,6 +151,29 @@ def window(m, t0, rnd, state, outage):
     zs_new = "zs_up" in m and t0 >= m["zs_up"]   # on the new Zscaler, which costs processor, power and a little latency
 
     cpu = [max(1, min(100, rnd.gauss(p[1] * busy, p[1] * .4))) for _ in range(40)]
+    # Processes started a second, by whom. Every Mac starts a few (launchd jobs, XPC helpers).
+    who = {"launchd jobs": rnd.uniform(.5, 2.5)}
+    if rnd.random() < .05:
+        who["Spotlight, Photos and Siri indexing"] = rnd.uniform(5, 25)
+    if m["persona"] == "developer" and rnd.random() < .15:
+        who.update({"Program in home folder": rnd.uniform(10, 60), "node": rnd.uniform(3, 20), "git": rnd.uniform(1, 8)})
+    if m["runaway"]:
+        who["Shell command"] = rnd.uniform(30, 110)
+    if AU[0] <= t0 < AU[1] and int(m["id"][-4:]) % 10 < 7:
+        who["Microsoft AutoUpdate"] = rnd.uniform(25, 60)
+    if t0 >= LOOP and site == "Johannesburg":
+        who["jamf"] = rnd.uniform(60, 150)
+    rate = sum(who.values())
+    total = sum(who.values())
+    starts = {"count": int(rate * 120), "kernelAvg": r(min(60, 2 + rate * .25 * rnd.uniform(.8, 1.2))),
+              "top": [{"name": k, "share": r(v / total)} for k, v in sorted(who.items(), key=lambda x: -x[1])[:5]]}
+    # Security tools cost the whole Mac a little: every file opened and process started is checked.
+    sec_cost = {"Microsoft Defender": 6 if "CrowdStrike Falcon" in m["security"] else 2, "FortiDLP Agent": 2, "Netskope Client": 1}
+    extra = sum(v for k, v in sec_cost.items() if k in m["security"])
+    if extra:
+        cpu = [min(100, c + extra * rnd.uniform(.5, 1.5)) for c in cpu]
+    if rate > 10:   # starting processes costs the kernel: the Mac is busier and stalls
+        cpu = [min(100, c + rate * .5) for c in cpu]
     if m["persona"] == "developer" and rnd.random() < .1:
         cpu = [min(100, c + 50) for c in cpu]          # a build
     if "Intel" in m["chip"]:
@@ -206,10 +245,14 @@ def window(m, t0, rnd, state, outage):
     storage = {k: v for k, v in storage.items() if v is not None}
 
     apps = []
-    for name in APPS[m["persona"]][:8]:
+    for name in APPS[m["persona"]][:8] + m["security"]:
         # name: (CPU % of a core, memory MB low-high, disk reads when short of memory, graphics %, MB down, MB up)
         cpu_m, mem_lo, mem_hi, reads, gpu_m, down, up = APP_PROFILE.get(name, (5, 150, 900, 1, None, 0.5, 0.1))
         cpu_avg = max(.5, rnd.gauss(cpu_m, cpu_m / 4)) + (rnd.uniform(6, 12) if zs_new and name == "Zscaler" else 0)
+        if name == "Microsoft Defender" and "CrowdStrike Falcon" in m["security"]:
+            cpu_avg += rnd.uniform(8, 20)      # two virus scanners scan each other's files
+        if name == "FortiDLP Agent" and short:
+            cpu_avg += rnd.uniform(3, 8)
         a = {"name": name, "version": "4.5.0.12" if zs_new and name == "Zscaler" else "129.0.6668.101" if name == "Google Chrome" and m["old_chrome"] else VERSIONS.get(name), "cpuAvg": r(cpu_avg), "cpuMax": r(cpu_avg * rnd.uniform(1.5, 4)),
              "memoryMaxMB": r(rnd.uniform(mem_lo, mem_hi), 0),
              "pageInMB": r(rnd.uniform(10, 120) * reads if short else rnd.uniform(0, 4) * reads), "processes": rnd.randint(1, 30 if name == "Google Chrome" else 6)}
@@ -224,7 +267,7 @@ def window(m, t0, rnd, state, outage):
     apps.sort(key=lambda a: -a["cpuAvg"])
 
     crashes = []
-    if m["chrome_crashy"] and rnd.random() < .06:
+    if m["chrome_crashy"] and rnd.random() < .012:
         crashes.append({"name": "Google Chrome", "version": VERSIONS["Google Chrome"], "count": rnd.randint(1, 2)})
     if rnd.random() < .004:
         crashes.append({"name": rnd.choice(APPS[m["persona"]]), "count": 1})
@@ -236,7 +279,7 @@ def window(m, t0, rnd, state, outage):
                                     "uptimeHours": r(uptime(m, t0, rnd, state))},
             "from": t0.strftime("%Y-%m-%dT%H:%M:%SZ"), "to": (t0 + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "awakeMinutes": 2.0, "cpu": stat(cpu), "memory": memory, "gpu": stat(gpu), "power": power,
-            "network": net, "storage": storage, "apps": apps, "crashes": crashes}
+            "network": net, "storage": storage, "apps": apps, "crashes": crashes, "starts": starts}
 
 
 def aws(args, a):
@@ -256,6 +299,10 @@ def main():
     ap.add_argument("--out", default="dist/fake-fleet")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--upload", action="store_true")
+    ap.add_argument("--history", type=int, default=0, metavar="MONTHS",
+                    help="also one report a working day per Mac for this many months before --days, standing for that day "
+                         "(for the Power and Mac types views): Macs arrive by chip generation and old Intel Macs retire")
+    ap.add_argument("--history-only", action="store_true", help="write (and upload) only the --history reports")
     ap.add_argument("--delete", action="store_true")
     ap.add_argument("--stack"); ap.add_argument("--aws-profile"); ap.add_argument("--region")
     args = ap.parse_args()
@@ -286,6 +333,10 @@ def main():
     end -= timedelta(minutes=end.minute % 2)
     t = end - timedelta(days=args.days)
     outage_day = (end.astimezone(SAST) - timedelta(days=2)).date()
+    global AU, LOOP
+    y = (end.astimezone(SAST) - timedelta(days=1)).replace(hour=13, minute=0, second=0)
+    AU = (y, y + timedelta(minutes=90))
+    LOOP = end - timedelta(minutes=45)
     # A Zscaler update rolls out over a working day, 1.5 days before the end; a few Macs never take it.
     rollout = (end.astimezone(SAST) - timedelta(days=1, hours=12)).replace(hour=9, minute=0)
     for m in macs:
@@ -293,6 +344,44 @@ def main():
             m["zs_up"] = rollout + timedelta(minutes=rnd.randint(0, 8 * 60))
     states = {m["id"]: {} for m in macs}
     files = size = 0
+    everyone = list(macs)
+    if args.history:
+        # The fleet's past: newer chips arrive over time, and Intel Macs since retired were still here.
+        hist_start = t - timedelta(days=int(args.history * 30.5))
+        retired = make_macs(max(4, args.macs // 6), random.Random(args.seed + 1))
+        for i, m in enumerate(retired):
+            m["id"] = f"{PREFIX}9{i:03d}"; m["person"] = f"Test Leaver {i:02d}"
+            m["model"], m["chip"], m["mem"] = OLD[i % 2]
+            m["until"] = t - timedelta(days=rnd.randint(20, int(args.history * 30.5 * .7)))
+        for m in macs:
+            back = {"Intel": 30, "M1": 30, "M2": rnd.randint(12, 26), "M3": rnd.randint(1, 13)}
+            gen = "Intel" if "Intel" in m["chip"] else next((g for g in ("M1", "M2", "M3") if g in m["chip"]), "M3")
+            m["since"] = t - timedelta(days=int(back[gen] * 30.5))
+        everyone = macs + retired
+        hs = {m["id"]: {} for m in everyone}
+        d = hist_start.astimezone(SAST).replace(hour=12, minute=0, second=0, microsecond=0)
+        while d.astimezone(timezone.utc) < t:
+            if d.weekday() < 5:
+                tu = d.astimezone(timezone.utc)
+                for m in everyone:
+                    if m.get("since", hist_start) > tu or m.get("until", end) < tu or rnd.random() < .08:
+                        continue
+                    rep = window(dict(m), tu, rnd, hs[m["id"]], False)
+                    aw = round(rnd.uniform(240, 480), 1)        # this report stands for the day in use
+                    rep["awakeMinutes"] = aw
+                    rep["starts"]["count"] = int(rep["starts"]["count"] * aw / 2)
+                    rep["power"]["onBatteryMinutes"] = round(rep["power"]["onBatteryMinutes"] * aw / 2, 1)
+                    rep["crashes"] = [c for c in rep["crashes"] if rnd.random() < .5]
+                    key = f"raw/{tu:%Y-%m-%d}/{tu:%H%M}/{m['id']}.json.gz"
+                    path = os.path.join(args.out, key)
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    data = gzip.compress((json.dumps(rep, sort_keys=True, separators=(",", ":")) + "\n").encode(), mtime=0)
+                    with open(path, "wb") as f:
+                        f.write(data)
+                    files += 1; size += len(data)
+            d += timedelta(days=1)
+    if args.history_only:
+        t = end
     while t < end:
         local = t.astimezone(SAST)
         outage = local.date() == outage_day and (10 <= local.hour + local.minute / 60 < 11.5)
@@ -319,7 +408,7 @@ def main():
     with open(os.path.join(args.out, "devices.csv"), "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["serial", "person", "department", "office", "persona"])
-        for m in macs:
+        for m in everyone:
             w.writerow([m["id"], m["person"], m["dept"], m["office"], m["persona"]])
     print(f"== {files} reports from {len(macs)} made-up Macs over {args.days} days, {size / 1e6:.1f} MB gzipped, in {args.out}")
     print(f"   Stellenbosch slowdown: {outage_day} 10:00-11:30 SAST; Zscaler 4.5.0.12 rollout from {rollout:%Y-%m-%d %H:%M} SAST")
@@ -328,8 +417,9 @@ def main():
                    "--exclude", "*", "--include", f"*/{PREFIX}*.json.gz"])
         aws(args, ["s3", "cp", os.path.join(args.out, "devices.csv"), f"s3://{args.bucket}/directory/zztest-people.csv", "--only-show-errors"])
         print(f"== uploaded to s3://{args.bucket}/raw/ (delete with --delete); merging")
-        frm = (end - timedelta(days=args.days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        to = end.strftime("%Y-%m-%dT%H:%M:%SZ")
+        first = end - timedelta(days=args.days) - timedelta(days=int(args.history * 30.5) + 1 if args.history else 0)
+        frm = first.strftime("%Y-%m-%dT%H:%M:%SZ")
+        to = (end - timedelta(days=args.days) if args.history_only else end).strftime("%Y-%m-%dT%H:%M:%SZ")
         while frm:
             pay = os.path.join(args.out, "merge-event.json")
             with open(pay, "w") as f:

@@ -33,7 +33,7 @@ MAX_FILE = 2_000_000
 SERIAL = re.compile(r"^[A-Z0-9]{6,20}$")
 ANON = re.compile(r"^ANON[0-9A-F]{16}$")
 FIELDS = {"schema", "device", "from", "to", "awakeMinutes", "cpu", "memory", "gpu", "power",
-          "network", "storage", "apps", "crashes", "away"}
+          "network", "storage", "apps", "crashes", "starts", "away"}
 WINDOW = timedelta(minutes=10)
 
 

@@ -7,6 +7,10 @@ GET /api/apps?days=7               apps (overall and per version) and crashes ac
 GET /api/dims?days=7               the fleet by Mac model, macOS version and app version
 GET /api/impact?app=X&days=7       one app by version and hour: the effect of a rollout
 GET /api/device?serial=X&days=7    one Mac: timeline, apps, crashes, time away
+GET /api/power?range=30           energy used while in use, by day (hour, week), generation and office, up to a year
+GET /api/hardware?days=7&months=12  Mac types: performance by model, chip and memory over time; fleet make-up over up to 24 months
+GET /api/security?days=7          security tooling: each tool's cost to the Macs running it, per Mac, by hour
+GET /api/urgent?minutes=60         the last 10 minutes, hour or day, against the 7 days before: what needs attention now
 
 No SQL comes from the browser: every query is built here from checked parameters.
 
@@ -41,10 +45,10 @@ if not re.fullmatch(r"[A-Za-z_]+(/[A-Za-z_+-]+)*", TZ):
 CAUSES = ["mem", "cpu", "heat", "wifi", "lan", "net", "dns"]
 
 
-def base(days, serial=None, both=False):
+def base(days, serial=None, both=False, minutes=None):
     """CTEs b (reports + directory) and s (b + network per report + the score's parts)."""
     now = datetime.now(timezone.utc)
-    since = now - timedelta(days=days * (2 if both else 1))
+    since = now - (timedelta(minutes=minutes) if minutes else timedelta(days=days * (2 if both else 1)))
     d0 = (since - timedelta(days=1)).strftime("%Y-%m-%d")
     d1 = (now + timedelta(days=1)).strftime("%Y-%m-%d")
     where = f"AND r.serial = '{serial}'" if serial else ""
@@ -53,7 +57,8 @@ WITH dir AS (
   SELECT serial, max(person) person, max(department) department, max(office) office FROM directory GROUP BY serial
 ), b AS (
   SELECT r.serial, r.device, r.awakeminutes aw, r.cpu, r.memory, r.gpu, r.power, r.network, r.storage, r.apps,
-         r.crashes, r.away, from_iso8601_timestamp(r.start_time) ts,
+         r.crashes, r.away, r.starts, from_iso8601_timestamp(r.start_time) ts,
+         coalesce(r.starts.count, 0) / (greatest(r.awakeminutes, 0.5) * 60) rate,
          coalesce(nullif(d.person, ''), r.serial) person,
          coalesce(nullif(d.department, ''), 'Unassigned') department,
          coalesce(nullif(d.office, ''), 'Unassigned') office
@@ -102,8 +107,15 @@ SELECT serial, IF(ts >= from_iso8601_timestamp('{since}'), 'now', 'before') peri
   approx_percentile(lat, 0.5) lat, avg(loss) loss, approx_percentile(down, 0.5) down, avg(rssi) rssi,
   count_if(link = 'hotspot') * 100.0 / count(*) hotspot_pct, count_if(vpn IS NOT NULL) * 100.0 / count(*) vpn_pct,
   count_if(rssi < -70) * 100.0 / greatest(count(rssi), 1) weak_pct, sum(dnsfail) dnsfail, approx_percentile(lan, 0.5) lan,
-  sum(memory.warningminutes) warn_min, max_by(storage.scan.fulldiskaccess, IF(storage.scan IS NULL, NULL, ts)) fda
+  sum(memory.warningminutes) warn_min, max_by(storage.scan.fulldiskaccess, IF(storage.scan IS NULL, NULL, ts)) fda,
+  avg(rate) start_rate, approx_percentile(rate, 0.95) start_p95, count_if(rate >= 30) * 100.0 / count(*) storm_pct,
+  avg(starts.kernelavg) kernel, avg(IF(rate >= 30, score)) storm_score, avg(IF(rate < 30, score)) calm_score
 FROM s GROUP BY 1, 2""",
+        # Per Mac, this period: what started its processes, as an estimated rate (share of the caught
+        # starts times the report's rate), over the reports it was seen in.
+        "starters": base(days) + """
+SELECT serial, x.name, avg(x.share * rate) rate, count(*) reports FROM s CROSS JOIN UNNEST(s.starts.top) AS t(x)
+GROUP BY 1, 2 HAVING avg(x.share * rate) >= 1""",
         # Per Mac, this period: the app that kept the processor busiest and the one that held the
         # most memory (seen in 10 reports or more), each app's newest version, and crashes by app.
         "hogs": base(days) + """
@@ -182,6 +194,19 @@ SELECT count(*) reports, avg(score) score, avg(memory.swapinmb) * 30 swap_h, avg
 SELECT name, version, count(DISTINCT serial) macs, count(*) reports, approx_percentile(cpuavg, 0.5) cpu,
   approx_percentile(memorymaxmb, 0.5) mem, avg(gpuavg) gpu, avg(score) score, to_iso8601(max(ts)) last
 FROM a GROUP BY 1, 2 ORDER BY count(*) DESC LIMIT 400""",
+        # Short-lived processes across the estate: who starts them, on how many Macs, and what a Mac
+        # is like while it happens. rate = new processes a second in that report.
+        "starters": b + """
+, x AS (SELECT s.serial, s.ts, s.score, s.rate, s.starts.kernelavg kernel, s.cpu.p95 p95, t.x.name, t.x.share * s.rate est
+          FROM s CROSS JOIN UNNEST(s.starts.top) AS t(x))
+SELECT name, count(DISTINCT serial) macs, count(*) reports, avg(est) rate, max(est) peak, avg(kernel) kernel,
+  avg(p95) maccpu, avg(score) score, count_if(est >= 10) storm_reports
+FROM x GROUP BY 1 HAVING avg(est) >= 0.5 ORDER BY count(DISTINCT serial) * avg(est) DESC LIMIT 40""",
+        # Every report by how many processes a second started: does the score fall as the rate climbs?
+        "startbands": b + """
+SELECT CASE WHEN rate < 3 THEN 0 WHEN rate < 10 THEN 1 WHEN rate < 30 THEN 2 WHEN rate < 100 THEN 3 ELSE 4 END band,
+  count(*) reports, count(DISTINCT serial) macs, avg(score) score, avg(starts.kernelavg) kernel, avg(cpu.p95) maccpu
+FROM s WHERE starts IS NOT NULL GROUP BY 1""",
         "crashes": b + f"""
 SELECT c.name, coalesce(c.version, '') version, count(DISTINCT serial) macs, sum(c.count) n,
   to_iso8601(max(ts)) last, array_join(array_agg(DISTINCT date_format(at_timezone(ts, '{TZ}'), '%Y-%m-%d')), ',') days
@@ -217,10 +242,13 @@ def q_impact(app, days):
     b = base(days)
     return {
         "hours": b + f"""
-, a AS (SELECT s.*, coalesce(x.version, '') version, x.cpuavg appcpu, x.memorymaxmb appmem
+, a AS (SELECT s.*, coalesce(x.version, '') version, x.cpuavg appcpu, x.memorymaxmb appmem, x.gpuavg appgpu,
+               x.pageinmb apppagein, coalesce(x.netdownmb, 0) + coalesce(x.netupmb, 0) appnet
           FROM s CROSS JOIN UNNEST(s.apps) AS t(x) WHERE x.name = '{app}')
 SELECT version, date_format(at_timezone(ts, '{TZ}'), '%Y-%m-%d %H') h, {FLEETCOLS},
-  avg(appcpu) appcpu, approx_percentile(appmem, 0.5) appmem
+  avg(appcpu) appcpu, approx_percentile(appmem, 0.5) appmem, avg(coalesce(appgpu, 0)) appgpu,
+  avg(coalesce(apppagein, 0)) * 30 apppagein_h, avg(appnet) * 30 appnet_h, avg(gpu.avg) gpu,
+  avg(memory.swapinmb) * 30 swap_h, approx_percentile(lat, 0.5) lat, avg(rate) starts
 FROM a GROUP BY 1, 2""",
         "first": b + f"""
 , a AS (SELECT s.serial, s.ts, coalesce(x.version, '') version FROM s CROSS JOIN UNNEST(s.apps) AS t(x) WHERE x.name = '{app}')
@@ -244,8 +272,12 @@ SELECT to_iso8601(from_unixtime(floor(to_unixtime(ts) / {step}) * {step})) t, co
   avg(score) score, {PARTS}, avg(cpu.avg) cpu, max(cpu.max) cpumax, avg(memory.usedpercent.avg) mem,
   sum(memory.swapinmb) swapin, avg(gpu.avg) gpu, avg(power.watts.avg) watts, min(power.batteryend) battery,
   approx_percentile(lat, 0.5) lat, avg(lan) lan, avg(loss) loss, avg(down) down, avg(rssi) rssi,
-  max_by(link, ts) link, max_by(vpn, ts) vpn, max_by(storage.freegb, ts) free_gb
+  max_by(link, ts) link, max_by(vpn, ts) vpn, max_by(storage.freegb, ts) free_gb,
+  avg(rate) starts, avg(starts.kernelavg) kernel
 FROM s GROUP BY 1 ORDER BY 1""",
+        "starters": b + """
+SELECT x.name, avg(x.share * rate) rate, max(x.share * rate) peak, count(*) reports
+FROM s CROSS JOIN UNNEST(s.starts.top) AS t(x) GROUP BY 1 ORDER BY avg(x.share * rate) * count(*) DESC LIMIT 10""",
         "apps": b + """
 SELECT x.name, max_by(x.version, ts) version, count(*) reports, avg(x.cpuavg) cpu, max(x.cpumax) cpumax,
   max(x.memorymaxmb) mem, sum(x.pageinmb) pagein, avg(x.gpuavg) gpu, avg(score) score
@@ -261,6 +293,123 @@ UNION ALL SELECT 'os', 'macOS', device.macos, to_iso8601(min(ts)), to_iso8601(ma
 UNION ALL SELECT 'app', 'System Sentinel', device.app, to_iso8601(min(ts)), to_iso8601(max(ts)) FROM s GROUP BY 1, 2, 3""",
         "away": b + """
 SELECT away.since since, away.reason reason, to_iso8601(ts) back FROM s WHERE away IS NOT NULL ORDER BY ts DESC LIMIT 200""",
+    }
+
+
+# Known security tooling, matched on the app or process name: endpoint protection and antivirus,
+# data loss prevention, secure web gateways and VPNs, and management and compliance agents.
+# Kept in step with SECURITY in console/app.js, which names the product and its kind.
+SECURITY_RE = ("crowdstrike|falcon|sentinel ?one|sentineld|defender|wdav|sophos|trend ?micro|carbon ?black|cbagent|cortex xdr"
+               "|palo alto|traps|jamf ?protect|malwarebytes|bitdefender|symantec|norton|mcafee|trellix|cylance|kaspersky|webroot"
+               "|\\beset\\b|fortidlp|forticlient|fortinet|forcepoint|digital ?guardian|code42|incydr|proofpoint|observeit|teramind"
+               "|nightfall|varonis|zscaler|netskope|umbrella|anyconnect|cisco secure|globalprotect|pangps|cloudflare warp|menlo"
+               "|tanium|qualys|rapid7|ir_agent|tenable|nessus|wazuh|osquery|elastic (agent|endpoint)|splunk|absolute|beyondtrust"
+               "|cyberark|nexthink|santa|little snitch|lulu")
+SEC = f"regexp_like(lower(x.name), '{SECURITY_RE}')"
+
+
+def q_security(days):
+    """Security tooling across the estate: what each tool costs the Macs running it, per Mac, and by hour."""
+    b = base(days)
+    a = f"""
+, a AS (SELECT s.serial, s.ts, s.score, s.cpu.p95 maccpu, s.memory.swapinmb swapin, x.name, coalesce(x.version, '') version,
+               x.cpuavg, x.cpumax, x.memorymaxmb, x.pageinmb, coalesce(x.netdownmb, 0) + coalesce(x.netupmb, 0) netmb
+          FROM s CROSS JOIN UNNEST(s.apps) AS t(x) WHERE {SEC})"""
+    return {
+        "tools": b + a + """
+SELECT name, count(DISTINCT serial) macs, count(*) reports, count(DISTINCT version) versions, max_by(version, ts) latest,
+  avg(cpuavg) cpu, approx_percentile(cpuavg, 0.95) cpu95, max(cpumax) cpumax, approx_percentile(memorymaxmb, 0.5) mem,
+  avg(pageinmb) * 30 pagein_h, avg(netmb) * 30 net_h, avg(score) score, avg(maccpu) maccpu
+FROM a GROUP BY 1 ORDER BY count(DISTINCT serial) * avg(cpuavg) DESC""",
+        "macs": b + a + """
+SELECT serial, name, max_by(version, ts) version, avg(cpuavg) cpu, max(cpumax) cpumax, approx_percentile(memorymaxmb, 0.5) mem,
+  count(*) reports, avg(score) score FROM a GROUP BY 1, 2""",
+        "hours": b + a + f"""
+SELECT hour(at_timezone(ts, '{TZ}')) h, name, avg(cpuavg) cpu, count(DISTINCT serial) macs FROM a GROUP BY 1, 2""",
+        "versions": b + a + """
+SELECT name, version, count(DISTINCT serial) macs, avg(cpuavg) cpu, approx_percentile(memorymaxmb, 0.5) mem, avg(score) score,
+  to_iso8601(min(ts)) first FROM a GROUP BY 1, 2""",
+    }
+
+
+def q_power(days):
+    """Energy the fleet used while in use: watts times minutes awake, by day (by hour for a day,
+    by week past 90 days), by Mac generation and by office, and the Macs that used the most.
+    Lean on purpose (no network unnest): it reads up to a year of reports."""
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(days=days)
+    d0, d1 = (since - timedelta(days=1)).strftime("%Y-%m-%d"), (now + timedelta(days=1)).strftime("%Y-%m-%d")
+    bucket = ("date_format(at_timezone(ts, '{0}'), '%Y-%m-%d %H')" if days <= 2 else
+              "date_format(date_trunc('week', at_timezone(ts, '{0}')), '%Y-%m-%d')" if days > 90 else
+              "date_format(at_timezone(ts, '{0}'), '%Y-%m-%d')").format(TZ)
+    r = f"""
+WITH dir AS (SELECT serial, max(office) office, max(department) department, max(person) person FROM directory GROUP BY serial),
+r AS (
+  SELECT r.serial, from_iso8601_timestamp(r.start_time) ts, r.awakeminutes aw, r.power.watts.avg w, r.power.onbatteryminutes bat,
+    IF(regexp_like(r.device.chip, 'Intel'), 'Intel', coalesce(regexp_extract(r.device.chip, 'M[0-9]+'), 'Other')) gen,
+    coalesce(nullif(d.office, ''), 'Unassigned') office, coalesce(nullif(d.department, ''), 'Unassigned') department,
+    coalesce(nullif(d.person, ''), r.serial) person
+  FROM reports r LEFT JOIN dir d ON d.serial = r.serial
+  WHERE r.dt BETWEEN '{d0}' AND '{d1}' AND from_iso8601_timestamp(r.start_time) >= from_iso8601_timestamp('{since:%Y-%m-%dT%H:%M:%SZ}')
+    AND r.power.watts.avg IS NOT NULL)"""
+    return {
+        "series": r + f"""
+SELECT {bucket} t, count(DISTINCT serial) macs, sum(w * aw) / 60 wh, avg(w) watts, sum(aw) aw, sum(bat) bat
+FROM r GROUP BY 1 ORDER BY 1""",
+        "gens": r + f"""
+SELECT {bucket} t, gen, count(DISTINCT serial) macs, sum(w * aw) / 60 wh, avg(w) watts FROM r GROUP BY 1, 2""",
+        "groups": r + """
+SELECT office, department, gen, count(DISTINCT serial) macs, sum(w * aw) / 60 wh, avg(w) watts, sum(aw) aw FROM r GROUP BY 1, 2, 3""",
+        "macs": r + """
+SELECT serial, max(person) person, max(office) office, max(gen) gen, sum(w * aw) / 60 wh, avg(w) watts, sum(aw) aw,
+  count(DISTINCT date(ts)) days FROM r GROUP BY 1 ORDER BY 5 DESC""",
+    }
+
+
+def q_hardware(days, months):
+    """Mac types: how each model, chip and memory performs over the period, and the fleet's make-up
+    over up to 24 months (Macs seen each day, week or month, by model, chip and memory)."""
+    step = "date_format(at_timezone(ts, '{0}'), '%Y-%m-%d %H')" if days <= 2 else "date_format(at_timezone(ts, '{0}'), '%Y-%m-%d')"
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(days=int(months * 30.5))
+    d0, d1 = (since - timedelta(days=1)).strftime("%Y-%m-%d"), (now + timedelta(days=1)).strftime("%Y-%m-%d")
+    mix = ("date_format(at_timezone(from_iso8601_timestamp(start_time), '{0}'), '%Y-%m-%d')" if months <= 1 else
+           "date_format(date_trunc('week', at_timezone(from_iso8601_timestamp(start_time), '{0}')), '%Y-%m-%d')" if months <= 6 else
+           "date_format(date_trunc('month', at_timezone(from_iso8601_timestamp(start_time), '{0}')), '%Y-%m')").format(TZ)
+    return {
+        "perf": base(days) + f"""
+SELECT {step.format(TZ)} t, device.model model, device.chip chip, device.memorygb memgb, count(DISTINCT serial) macs, count(*) reports,
+  avg(score) score, {PARTS}, avg(cpu.avg) cpu, avg(memory.usedpercent.avg) mem, avg(memory.swapinmb) * 30 swap_h,
+  avg(power.watts.avg) watts, avg(gpu.avg) gpu, avg(rate) starts
+FROM s GROUP BY 1, 2, 3, 4""",
+        "mix": f"""
+SELECT {mix} t, device.model model, device.chip chip, device.memorygb memgb, count(DISTINCT serial) macs
+FROM reports WHERE dt BETWEEN '{d0}' AND '{d1}' AND from_iso8601_timestamp(start_time) >= from_iso8601_timestamp('{since:%Y-%m-%dT%H:%M:%SZ}')
+GROUP BY 1, 2, 3, 4""",
+    }
+
+
+def q_urgent(minutes):
+    """What needs attention now: each Mac and each office over the last `minutes`, the crashes in
+    that time, and each Mac's usual score over the 7 days before, to tell a bad hour from a bad Mac."""
+    now = base(1, minutes=minutes)
+    return {
+        "macs": now + f"""
+SELECT serial, max_by(person, ts) person, max_by(office, ts) office, max_by(department, ts) department,
+  max_by(device.chip, ts) chip, max_by(device.memorygb, ts) memgb, to_iso8601(max(ts)) last_seen, count(*) reports,
+  avg(score) score, min(score) worst, count_if(score < 70) * 100.0 / count(*) slow_pct, {PARTS},
+  sum(memory.criticalminutes) crit_min, sum(memory.swapinmb) swapin_mb, max(cpu.p95) cpu_p95, sum(power.hotminutes) hot_min,
+  max_by(storage.freegb, ts) free_gb, max_by(storage.totalgb, ts) total_gb, max_by(power.batteryend, ts) battery_pct,
+  avg(rate) start_rate, max(rate) start_peak, max_by(starts.top[1].name, rate) starter,
+  approx_percentile(lat, 0.5) lat, avg(loss) loss, sum(dnsfail) dnsfail, avg(rssi) rssi, max_by(vpn, ts) vpn, max_by(link, ts) link,
+  sum(reduce(crashes, 0, (a, c) -> a + c.count, a -> a)) crashes
+FROM s GROUP BY 1""",
+        "crashes": now + """
+SELECT c.name, coalesce(c.version, '') version, count(DISTINCT serial) macs, sum(c.count) n, to_iso8601(max(ts)) last
+FROM s CROSS JOIN UNNEST(s.crashes) AS t(c) GROUP BY 1, 2 ORDER BY n DESC LIMIT 20""",
+        "usual": base(7) + """
+SELECT serial, avg(score) score, count_if(score < 70) * 100.0 / count(*) slow_pct, avg(lat) lat, avg(rate) start_rate
+FROM s GROUP BY 1""",
     }
 
 
@@ -350,6 +499,26 @@ def handler(event, context):
         if not re.fullmatch(r"[A-Za-z0-9 ._+()&-]{1,80}", app):
             return reply(400, {"error": "app must be 1-80 letters, digits, spaces or . _ + ( ) & -"})
         queries = q_impact(app, days)
+    elif path == "power":
+        try:
+            pdays = min(366, max(1, int(q.get("range", "30"))))
+        except ValueError:
+            pdays = 30
+        queries = q_power(pdays)
+    elif path == "hardware":
+        try:
+            months = min(24, max(1, int(q.get("months", "12"))))
+        except ValueError:
+            months = 12
+        queries = q_hardware(days, months)
+    elif path == "security":
+        queries = q_security(days)
+    elif path == "urgent":
+        try:
+            minutes = int(q.get("minutes", "60"))
+        except ValueError:
+            minutes = 60
+        queries = q_urgent(min(1440, max(10, minutes)))
     elif path == "device":
         serial = q.get("serial", "")
         if not re.fullmatch(r"[A-Z0-9]{6,20}", serial):
