@@ -1167,6 +1167,7 @@ async function macView(serial) {
         <div><b>Battery ${bat == null ? "–" : f0(bat) + "%"}</b>${i.cycles == null ? "" : f0(num(i.cycles)) + " cycles"}</div>
         <div><b>Last seen ${esc(ago(i.last_seen))}</b>${esc(when(i.last_seen))}</div>
       </div></div>
+    ${slowdownCard(j, me, tl)}
     <div class="card timeline">${cardHead("Over time", `Every measurement for ${periodText()}, ${state.days > 2 ? "one point an hour" : "one point every 10 minutes"}. Gaps are when the Mac was asleep or off. Hover any chart for the exact values.`, periodSeg())}
       <div class="tl-kpis">${[["Experience", avgOf(tl.map(r => num(r.score))), f0, ""], ["Processor", avgOf(tl.map(r => num(r.cpu))), f0, "%"], ["Graphics", avgOf(tl.map(r => num(r.gpu))), f0, "%"], ["Memory used", avgOf(tl.map(r => num(r.mem))), f0, "%"],
         ["Free disk", num(sto.freegb), f0, " GB"], ["Power draw", avgOf(tl.map(r => num(r.watts))), f1, " W"], ["Internet delay", avgOf(tl.map(r => num(r.lat))), f0, " ms"], ["Wi-Fi signal", avgOf(tl.map(r => num(r.rssi))), f0, " dBm"]]
@@ -1196,7 +1197,7 @@ async function macView(serial) {
     ${scan ? `<div class="card">${cardHead("Storage scan", `From ${esc(when(scan.at))}${scan.fulldiskaccess ? "" : ", without Full Disk Access, so some folders are missing"}. ${scan.localsnapshots ? `${scan.localsnapshots} local Time Machine snapshots.` : ""}`)}
       <div class="grid g2"><div><h3>Biggest folders</h3><ul class="list">${Object.entries(scan.folders || {}).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, v]) => `<li><span>${esc(folder(k))}</span><b>${f1(v)} GB</b></li>`).join("")}</ul></div>
       <div><h3>Could be cleaned up</h3><ul class="list">${Object.entries(scan.recoverable || {}).filter(([, v]) => v.gb >= 0.05).sort((a, b) => b[1].gb - a[1].gb).map(([k, v]) => `<li><span>${esc(folder(k))}</span><b>${f1(v.gb)} GB</b></li>`).join("") || `<li class="empty">Nothing.</li>`}</ul></div></div></div>` : ""}`;
-  wireDiagnosis();
+  wireDiagnosis(); wireSlowdown();
   const C = n => css(n);
   const H = 170;
   lineChart($("#c-score"), [{ name: "Score", color: C("--accent"), points: S("score") }], { min: 0, max: 100, fmt: f0, height: H,

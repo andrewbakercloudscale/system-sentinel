@@ -797,3 +797,46 @@ select:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 40%, 
 @media (max-width: 900px) { .fc-donuts.order { grid-template-columns: 1fr; } }
 .fc-donut li span { white-space: normal; overflow: visible; line-height: 1.3; }
 .fc-heat tbody tr:nth-child(n) td { background: color-mix(in srgb, var(--accent) calc(var(--a) * 100%), var(--line-2)); }
+
+/* Investigate a person: when did it get slow, and what changed. */
+.slow .slow-verdict { display: grid; grid-template-columns: auto 1fr; gap: 22px; align-items: center; padding: 16px 18px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--bad) 40%, var(--line)); background: color-mix(in srgb, var(--bad) 8%, var(--panel-2)); }
+.slow .slow-verdict.ok { display: block; border-color: color-mix(in srgb, var(--good) 40%, var(--line)); background: color-mix(in srgb, var(--good) 8%, var(--panel-2)); font-size: 15px; line-height: 1.55; }
+.slow .slow-verdict h3 { margin: 0 0 4px; font-size: 19px; }
+.slow .slow-verdict p { margin: 4px 0; line-height: 1.55; font-size: 15px; }
+.slow .slow-big { display: grid; grid-template-columns: auto auto auto; align-items: baseline; gap: 8px; }
+.slow .slow-big span { font-size: 38px; font-weight: 800; }
+.slow .slow-big i { font-style: normal; font-size: 26px; color: var(--muted); }
+.slow .slow-big small { grid-column: 1 / -1; color: var(--muted); font-size: 14px; }
+.slow .slow-likely { margin-top: 8px !important; }
+.slow .pill { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 9px; border-radius: 999px; background: var(--chip); color: var(--text); margin-right: 6px; }
+.slow .pill.upd { background: color-mix(in srgb, var(--cpu) 25%, var(--chip)); }
+.slow .pill.pol { background: color-mix(in srgb, var(--bad) 30%, var(--chip)); }
+.sd-days { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin-top: 18px; }
+.sd-col { display: grid; justify-items: center; gap: 3px; padding: 8px 2px 6px; border-radius: 10px; border: 1px solid transparent; cursor: default; }
+.sd-col.after { background: color-mix(in srgb, var(--bad) 7%, transparent); }
+.sd-col.onset { border-color: var(--bad); }
+.sd-col .sd-v { font-weight: 700; font-size: 14px; }
+.sd-col .sd-bar { height: 110px; width: 60%; max-width: 34px; display: flex; align-items: flex-end; background: var(--line-2); border-radius: 6px; overflow: hidden; }
+.sd-col .sd-bar i { width: 100%; display: block; border-radius: 6px 6px 0 0; }
+.sd-col .sd-bar i.good { background: var(--good); } .sd-col .sd-bar i.warn { background: var(--warn); } .sd-col .sd-bar i.bad { background: var(--bad); }
+.sd-col .sd-sus { margin-top: 6px; height: 46px; width: 60%; max-width: 34px; display: flex; align-items: flex-end; background: var(--line-2); border-radius: 6px; overflow: hidden; }
+.sd-col .sd-sus i { width: 100%; display: block; background: var(--heat); }
+.sd-col b { font-size: 13px; } .sd-col small { color: var(--muted); font-size: 13px; }
+.sd-sus-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; margin-top: 8px; }
+.sd-sus-card { border: 1px solid var(--line-2); border-radius: 12px; padding: 12px 14px; background: var(--panel-2); }
+.sd-sus-card.sec { border-color: color-mix(in srgb, var(--heat) 45%, var(--line)); }
+.sd-sus-card .ft { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.sd-sus-card .ft b { font-size: 16px; margin-right: 4px; }
+.sd-pair { display: grid; grid-template-columns: 80px 1fr 1fr auto; gap: 8px; align-items: center; margin: 5px 0; font-size: 14px; }
+.sd-pair > span:first-child { color: var(--muted); }
+.sd-tr { height: 10px; border-radius: 5px; background: var(--line-2); overflow: hidden; }
+.sd-tr i { display: block; height: 100%; border-radius: 5px; }
+.sd-tr i.b { background: var(--dns); } .sd-tr i.a { background: var(--heat); }
+.sd-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 10px; margin-top: 8px; }
+.sd-check { display: grid; grid-template-columns: 12px 1fr; gap: 10px; border: 1px solid var(--line-2); border-radius: 12px; padding: 10px 12px; background: var(--panel-2); }
+.sd-check .dot { width: 12px; height: 12px; border-radius: 50%; margin-top: 4px; background: var(--good); }
+.sd-check.bad { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
+.sd-check.bad .dot { background: var(--bad); }
+.sd-check b { display: block; font-size: 15px; }
+.sd-check span { font-size: 14px; }
+.sd-check p { margin: 3px 0 0; color: var(--muted); font-size: 14px; line-height: 1.45; }

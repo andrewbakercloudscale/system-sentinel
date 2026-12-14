@@ -276,8 +276,12 @@ SELECT version, to_iso8601(min(ts)) first_seen, count(DISTINCT serial) macs FROM
     }
 
 
+DAY = f"date_format(at_timezone(ts, '{TZ}'), '%Y-%m-%d')"
+
+
 def q_device(serial, days):
     b = base(days, serial=serial)
+    b14 = base(max(days, 14), serial=serial)
     step = 3600 if days > 2 else 600
     return {
         "info": b + """
@@ -313,6 +317,26 @@ UNION ALL SELECT 'os', 'macOS', device.macos, to_iso8601(min(ts)), to_iso8601(ma
 UNION ALL SELECT 'app', 'System Sentinel', device.app, to_iso8601(min(ts)), to_iso8601(max(ts)) FROM s GROUP BY 1, 2, 3""",
         "away": b + """
 SELECT away.since since, away.reason reason, to_iso8601(ts) back FROM s WHERE away IS NOT NULL ORDER BY ts DESC LIMIT 200""",
+        # Slowdown check: the last 14 days (or the period, if longer) day by day, for the Mac, for
+        # each app and for each process starter, so the console can find when it got slow and
+        # what changed then.
+        "days": b14 + f"""
+SELECT {DAY} d, count(*) reports, sum(aw) awake, avg(score) score, {PARTS}, avg(cpu.avg) cpu, avg(gpu.avg) gpu,
+  avg(memory.usedpercent.avg) mem, sum(memory.swapinmb) swapin, sum(memory.warningminutes) + sum(memory.criticalminutes) pressure_min,
+  avg(memory.compressedmb) compressed, avg(starts.kernelavg) kernel, avg(rate) starts, sum(power.hotminutes) hot_min,
+  max(power.chipmaxc) chip_c, count_if(power.lowpowermode) * 100.0 / count(*) lowpower_pct, min(storage.freegb) free_gb,
+  max(storage.totalgb) total_gb, max(device.uptimehours) uptime, max_by(device.macos, ts) macos,
+  approx_percentile(lat, 0.5) lat, max_by(vpn, ts) vpn, avg(power.watts.avg) watts
+FROM s GROUP BY 1 ORDER BY 1""",
+        "appdays": b14 + f"""
+SELECT {DAY} d, x.name, max_by(x.version, ts) version, min_by(x.version, ts) version0, count(*) n,
+  sum(x.cpuavg) cpu_sum, approx_percentile(x.memorymaxmb, 0.5) mem, max(x.memorymaxmb) mem_max,
+  sum(coalesce(x.pageinmb, 0)) pagein, avg(coalesce(x.processes, 0)) procs,
+  sum(coalesce(x.netdownmb, 0) + coalesce(x.netupmb, 0)) net, to_iso8601(min(ts)) first
+FROM s CROSS JOIN UNNEST(s.apps) AS t(x) GROUP BY 1, 2""",
+        "starterdays": b14 + f"""
+SELECT {DAY} d, x.name, sum(x.share * rate) rate_sum, count(*) n
+FROM s CROSS JOIN UNNEST(s.starts.top) AS t(x) GROUP BY 1, 2 HAVING sum(x.share * rate) > 0""",
     }
 
 

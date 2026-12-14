@@ -8,9 +8,9 @@
 
 // ---------------- context: what "current" and "normal" mean in this fleet ----------------
 // Chip generation to the year it came out: a Mac is at least that old.
-const CHIP_YEAR = [[/Intel/i, 2019], [/\bM1\b/, 2020], [/\bM2\b/, 2022], [/\bM3\b/, 2023], [/\bM4\b/, 2024], [/\bM5\b/, 2025]];
+const CHIP_YEAR = [[/Intel/i, 2019], [/\bM1\b/, 2020], [/\bM2\b/, 2022], [/\bM3\b/, 2023], [/\bM4\b/, 2024], [/\bM5\b/, 2025], [/\bA18\b/, 2026]];
 const chipYear = chip => (CHIP_YEAR.find(([re]) => re.test(chip || "")) || [null, null])[1];
-const chipGen = chip => (/Intel/i.test(chip || "") ? "Intel" : ((chip || "").match(/\bM\d\b/) || ["Other"])[0]);
+const chipGen = chip => (/Intel/i.test(chip || "") ? "Intel" : /\bA\d+/.test(chip || "") ? "A18 Pro (Neo)" : ((chip || "").match(/\bM\d\b/) || ["Other"])[0]);
 const macAge = m => { const y = chipYear(m.chip); return y == null ? null : Math.max(0, new Date().getFullYear() - y); };
 const vparts = v => String(v || "").split(/[^0-9]+/).filter(Boolean).map(Number);
 const vlt = (a, b) => { const x = vparts(a), y = vparts(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0; } return false; };

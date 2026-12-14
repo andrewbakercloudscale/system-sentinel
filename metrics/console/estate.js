@@ -539,7 +539,7 @@ const MODEL_NAMES = {
 // "MacBook Pro 16\" · Intel Core i7" instead of "MacBookPro16,2".
 function macName(model, chip) { const t = macType(model, chip); return t.chip ? `${t.name} · ${t.chip}` : t.name; }
 function macType(model, chip) {
-  const name = MODEL_NAMES[model] || (/MacBookAir/.test(model) ? "MacBook Air" : /MacBookPro/.test(model) ? "MacBook Pro" : /iMac/.test(model) ? "iMac" : /Macmini/.test(model) ? "Mac mini" : /MacPro/.test(model) ? "Mac Pro" : model || "Unknown");
+  const name = /^(Apple )?A\d+/.test(chip || "") ? "MacBook Neo" : MODEL_NAMES[model] || (/MacBookAir/.test(model) ? "MacBook Air" : /MacBookPro/.test(model) ? "MacBook Pro" : /iMac/.test(model) ? "iMac" : /Macmini/.test(model) ? "Mac mini" : /MacPro/.test(model) ? "Mac Pro" : model || "Unknown");
   const family = name.replace(/ \d+"$/, "");
   const c = String(chip || "").replace(/^Apple /, "");
   return { family, name, chip: c, sub: `${family} ${c}` };
