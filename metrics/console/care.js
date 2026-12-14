@@ -173,12 +173,26 @@ const sevPill = x => `<span class="fpill s${x.sev} ${x.how}" title="${esc(x.why.
 const appCrashes = m => { const c = Object.entries(m.crashBy || {}).filter(([a]) => !OOM.test(a)).sort((a, b) => b[1] - a[1]);
   return { n: c.reduce((t, [, n]) => t + n, 0), top: c[0] ? c[0][0] : "", topN: c[0] ? c[0][1] : 0 }; };
 
+// The hardware plan, one action per Mac so the lists add up: replace first; otherwise a Mac with
+// more memory (Apple silicon memory cannot be upgraded, so this is also a new Mac); otherwise a
+// battery service. "all" is every Mac in one of the three: the Overview's "Needs new hardware".
+function hardwarePlan(macs) {
+  const has = (m, re, min = 2) => m.fs.some(x => x.cat === "hardware" && x.sev >= min && re.test(x.title));
+  const replace = macs.filter(m => has(m, /Intel|refresh/));
+  const memory = macs.filter(m => !replace.includes(m) && has(m, /not enough|Short of memory/));
+  const battery = macs.filter(m => !replace.includes(m) && !memory.includes(m) && has(m, /Battery/, 1));
+  return { replace, memory, battery, all: [...replace, ...memory, ...battery] };
+}
+
 async function careData() {
   const [macs, sec] = await Promise.all([fleet(), api("security").catch(() => null)]);
+  // Findings are worked out once per answer from the server, not on every page.
+  if (macs._care && macs._careSec === sec) return macs._care;
   if (sec) attachSecurity(macs, sec);
   const ctx = careContext(macs);
   for (const m of macs) { m.fs = findings(m, ctx); m.prio = priority(m, m.fs); }
-  return { macs, ctx };
+  macs._careSec = sec; macs._care = { macs, ctx };
+  return macs._care;
 }
 
 function csvDownload(name, rows) {
@@ -234,30 +248,28 @@ async function callsView() {
 // ---------------- Refresh: replace, upgrade, repair, reallocate ----------------
 async function refreshView() {
   const { macs } = await careData();
-  const pick = (re, min = 2) => macs.filter(m => m.fs.some(x => x.cat === "hardware" && x.sev >= min && re.test(x.title)));
-  const replace = pick(/Intel|refresh/);
-  const memory = pick(/not enough|Short of memory/);
-  const battery = pick(/Battery/, 1);
+  const { replace, memory, battery } = hardwarePlan(macs);
   const spare = macs.filter(m => m.fs.some(x => /Over-specified/.test(x.title))).sort((a, b) => b.memgb - a.memgb);
   // Pair the most over-specced with the most memory-starved.
   const starved = [...memory].sort((a, b) => a.res.mem - b.res.mem);
   const pairs = spare.slice(0, starved.length).map((s, i) => [s, starved[i]]);
   const groupBy = (key, order) => {
     const g = new Map(); for (const m of macs) { const k = key(m); if (!g.has(k)) g.set(k, []); g.get(k).push(m); }
-    return [...g.entries()].map(([k, ms]) => ({ k, n: ms.length, score: fleetScore(ms), cpu: avgOf(ms.map(m => m.res.cpu)), mem: avgOf(ms.map(m => m.res.mem)), slow: avgOf(ms.map(m => m.slow_pct)) }))
+    return [...g.entries()].map(([k, ms]) => ({ k, ms, n: ms.length, score: fleetScore(ms), cpu: avgOf(ms.map(m => m.res.cpu)), mem: avgOf(ms.map(m => m.res.mem)), slow: avgOf(ms.map(m => m.slow_pct)) }))
       .sort((a, b) => order.indexOf(a.k) - order.indexOf(b.k));
   };
   const gens = groupBy(m => chipGen(m.chip), ["Intel", "M1", "M2", "M3", "M4", "M5", "Other"]);
   const mems = groupBy(m => `${f0(m.memgb)} GB`, ["8 GB", "16 GB", "18 GB", "24 GB", "32 GB", "36 GB", "48 GB", "64 GB", "96 GB", "128 GB"]);
   const best = Math.max(...gens.map(g => g.score));
   const worst = gens.reduce((a, g) => (g.score < a.score ? g : a), gens[0] || { score: 0 });
-  const genRows = rows => `<div class="gens">${rows.map(g => `<div class="gen"><b>${esc(g.k)}</b><span class="muted">${g.n} Mac${g.n > 1 ? "s" : ""}</span>
+  const genRows = rows => `<div class="gens">${rows.map(g => `<div class="gen pickrow" ${drill(`${g.k} Macs`, g.ms, m => `${causeTag(m.cause)} ${badge(m.score)}`, `Every ${g.k} Mac, worst first.`)}><b>${esc(g.k)}</b><span class="muted">${g.n} Mac${g.n > 1 ? "s" : ""}</span>
     <div class="meter"><i style="width:${f0(g.score)}%;background:var(--${g.score >= 85 ? "good" : g.score >= 70 ? "warn" : "bad"})"></i></div>${badge(g.score)}
     <span class="sub">processor ${f0(g.cpu)} · memory ${f0(g.mem)} · slow ${f0(g.slow)}% of the time</span></div>`).join("")}</div>`;
   const kpi = (label, ms, sub) => `<div class="card kpi pick" ${drill(label, ms, m => m.fs.filter(x => x.cat === "hardware").map(sevPill).join(" ") || badge(m.score), sub)}><div class="l">${label}</div><div class="v ${ms.length ? "" : "good"}">${ms.length}</div><div class="s">${sub}. <u>Show who</u></div></div>`;
   const list = (ms, val) => ms.length ? `<ul class="people">${ms.map(m => personRow(m, val(m))).join("")}</ul>` : `<p class="empty">None.</p>`;
   view().innerHTML = pageHead("Refresh", `What to replace, upgrade, repair or hand on, from how each Mac copes with its person's work, ${periodText()}.`, `<button class="btn" id="csv">Export CSV</button>`) + `
-    <div class="grid g4">${kpi("Replace", replace, "Intel, or 5+ years old")}${kpi("Needs more memory", memory, "Swapping and under pressure")}${kpi("Battery service", battery, "Worn or near end of life")}${kpi("Over-specified", spare, "32 GB+ and barely used: could go to someone else")}</div>
+    <div class="grid g4">${kpi("Replace", replace, "Intel, or 5+ years old")}${kpi("New Mac, more memory", memory, "Swapping and under pressure; memory can't be added")}${kpi("Battery service", battery, "Worn or near end of life")}${kpi("Over-specified", spare, "32 GB+ and barely used: could go to someone else")}</div>
+    <div class="callout recon"><b>${replace.length + memory.length + battery.length} Macs need hardware</b> = ${replace.length} to replace + ${memory.length} for a Mac with more memory + ${battery.length} for a battery service. Each Mac is counted once, in its first list: a Mac being replaced is not also counted for memory or battery.</div>
     ${refreshTimeline(macs)}
     <div class="grid g2">
       <div class="card">${cardHead("Experience by Mac generation", "Average score and resource scores for each chip generation.")}${genRows(gens)}
@@ -266,7 +278,7 @@ async function refreshView() {
     </div>
     <div class="grid g3">
       <div class="card">${cardHead(`Replace ${count(replace.length)}`, "Oldest and worst first.", "", "h3")}${list(replace.sort((a, b) => a.score - b.score), m => `${esc(chipGen(m.chip))} ${badge(m.score)}`)}</div>
-      <div class="card">${cardHead(`More memory ${count(memory.length)}`, "Recommend at least double what they have.", "", "h3")}${list(memory.sort((a, b) => a.res.mem - b.res.mem), m => `${f0(m.memgb)} GB → ${f0(Math.max(16, m.memgb * 2))} GB ${badge(m.res.mem)}`)}</div>
+      <div class="card">${cardHead(`New Mac with more memory ${count(memory.length)}`, "Memory in Apple silicon Macs cannot be upgraded: replace with at least double.", "", "h3")}${list(memory.sort((a, b) => a.res.mem - b.res.mem), m => `${f0(m.memgb)} GB → ${f0(Math.max(16, m.memgb * 2))} GB ${badge(m.res.mem)}`)}</div>
       <div class="card">${cardHead(`Battery service ${count(battery.length)}`, "Health under 80%, or 1,000+ cycles.", "", "h3")}${list(battery.sort((a, b) => (a.battery ?? 100) - (b.battery ?? 100)), m => `${m.battery == null ? "–" : f0(m.battery) + "%"} · ${f0(m.cycles)} cycles`)}</div>
     </div>
     <div class="card">${cardHead(`Swap instead of buy ${count(pairs.length)}`, "Over-specified Macs that could go to someone starved of memory, before buying new ones.")}

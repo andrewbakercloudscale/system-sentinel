@@ -500,7 +500,7 @@ a.card:hover, button.card:hover { transform: translateY(-2px); }
 
 /* Mac types */
 .hwtable tr.fam td { background: var(--panel-2); border-top: 2px solid var(--line); }
-.hwtable tr.sub td:first-child { padding-left: 34px; }
+.hwtable tr.hwsub td:first-child { padding-left: 34px; }
 .hwtable .fold { font: inherit; border: 0; background: none; color: var(--muted); cursor: pointer; width: 22px; }
 .subtype { font-weight: 600; }
 
@@ -585,7 +585,7 @@ td.dbar { background-image: linear-gradient(90deg, transparent calc(100% - var(-
 .watch .card:nth-child(6n+4) { --c: var(--bad); } .watch .card:nth-child(6n+5) { --c: var(--good); } .watch .card:nth-child(6n+6) { --c: var(--cpu); }
 /* Drill-down drawer */
 [data-drill] { cursor: pointer; }
-[data-drill]:hover { transform: translateY(-2px); box-shadow: var(--shadow-lift); }
+.card[data-drill]:hover { transform: translateY(-2px); box-shadow: var(--shadow-lift); }
 [data-drill] u { text-decoration: none; font-weight: 650; color: var(--c, var(--accent)); }
 [data-drill]:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 #drawer .dr-back { position: fixed; inset: 0; background: rgba(15, 23, 42, 0); transition: background .25s; z-index: 20; }
@@ -599,3 +599,21 @@ td.dbar { background-image: linear-gradient(90deg, transparent calc(100% - var(-
 .dr-head p { color: var(--muted); margin-top: 4px; }
 .dr-x { font: inherit; font-size: 26px; line-height: 1; border: 0; background: var(--chip); color: var(--text); width: 36px; height: 36px; border-radius: 50%; cursor: pointer; flex: none; }
 .dr-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0 8px; }
+
+.pickrow { cursor: pointer; transition: background .15s; border-radius: 8px; }
+.pickrow:hover { background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
+tr.pickrow:hover td { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
+tr.click:hover td:first-child b, .pickrow:hover b { color: var(--accent); }
+.issue-card h4 { margin: 6px 0 0; font-size: 14px; text-transform: uppercase; letter-spacing: .05em; color: color-mix(in srgb, var(--c) 65%, var(--text)); }
+.issue-n { display: flex; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 10px; }
+.issue-n[data-drill]:hover { background: color-mix(in srgb, var(--c) 8%, var(--panel)); }
+.issue-n .big { font-size: 40px; font-weight: 800; color: var(--c); line-height: 1; }
+.issue-n span:last-child { color: var(--muted); line-height: 1.3; }
+.meter.fat { height: 10px; }
+.issue-card .people .person .who b { white-space: normal; }
+
+[data-empty] u { display: none; }
+.crashv { white-space: nowrap; }
+.people .person .val { flex: none; }
+[data-empty] { cursor: default; } [data-empty]:hover { transform: none; }
+.hwtable td:first-child { white-space: nowrap; }

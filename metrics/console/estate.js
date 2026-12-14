@@ -232,7 +232,7 @@ async function processesView() {
     { key: "kernel", label: "Kernel", num: true, fmt: s => `${f0(s.kernel)}%` }, { key: "maccpu", label: "Mac processor", num: true, fmt: s => `${f0(s.maccpu)}%` },
     { key: "score", label: "Score meanwhile", num: true, fmt: s => badge(s.score) },
     { key: "storm", label: "Storm reports", num: true, fmt: s => f0(s.storm) },
-  ], { sort: "macs", dir: -1 });
+  ], { sort: "macs", dir: -1, click: s => showMacs(`Started by ${s.name}`, macs.filter(m => (m.starters || []).some(x => x.name === s.name)), m => { const x = m.starters.find(x => x.name === s.name); return `${f1(x.rate)}/s`; }, "Macs where it starts processes, fastest first.") });
   polish();
 }
 
@@ -275,7 +275,7 @@ async function securityView() {
     </div>
     <div class="card accent" style="--c:var(--bad)">${cardHead("What each tool costs", "Processor (share of one core, average while running) and memory per Mac, against the fleet without it.")}
       ${explain("Every known security product seen on the Macs, grouped by kind. 'Score with / without' compares the Macs running the tool with those that don't.", "Security tools run on every Mac all day: a few percent each adds up across the estate, and a misconfigured policy (scanning build folders, two scanners) can cost people real time.")}
-      ${kinds.map(k => `<h3 class="kind-h" style="--c:var(${SEC_KINDS[k.k].color})">${SEC_KINDS[k.k].name}</h3><div class="sec-rows">${k.tools.map(t => `<div class="sec-row">
+      ${kinds.map(k => `<h3 class="kind-h" style="--c:var(${SEC_KINDS[k.k].color})">${SEC_KINDS[k.k].name}</h3><div class="sec-rows">${k.tools.map(t => `<div class="sec-row pickrow" ${drill(`${t.product}`, macs.filter(m => (m.security || []).some(x => x.name === t.name)), m => { const x = m.security.find(x => x.name === t.name); return `${esc(x.version || "")} · <b>${f1(x.cpu)}%</b> ${mb(x.mem)}`; }, `Every Mac running ${esc(t.product)}, with its version and what it uses there.`)}>
         <span><b>${esc(t.product)}</b><span class="sub">${t.product !== t.name ? esc(t.name) + " · " : ""}${t.macs} Macs (${f0(pctOf(t.macs, total))}%) · ${t.versions} version${t.versions === 1 ? "" : "s"}, newest ${esc(t.latest)}</span></span>
         <span class="sec-meter" title="Processor"><span class="meter"><i style="width:${Math.min(100, t.cpu * 4).toFixed(0)}%;background:var(${t.cpu >= 10 ? "--bad" : t.cpu >= 5 ? "--warn" : "--good"})"></i></span><b>${f1(t.cpu)}%</b><span class="sub">peak ${f0(t.cpu95)}%</span></span>
         <span><b>${mb(t.mem)}</b><span class="sub">memory</span></span>
@@ -289,7 +289,7 @@ async function securityView() {
       <div class="card accent" style="--c:var(--net)">${cardHead("Through the web gateway", "Internet round trip and download by path, hotspots left out.")}
         ${explain("Time on each path (direct, or through a gateway such as Zscaler or Netskope) and how fast the internet is on it.", "Every web request goes through the gateway. Extra milliseconds per request add up to slower calls, pages and syncs.")}
         <div class="sec-rows">${pathRows.map(r => `<div class="sec-row paths"><span><b>${esc(r.p)}</b><span class="sub">${f0(pctOf(r.share, allMin))}% of the fleet's time</span></span>
-          <span><b>${f0(r.lat)} ms</b><span class="sub">${direct && r.p !== "Direct" ? `${r.lat - direct.lat >= 0 ? "+" : ""}${f0(r.lat - direct.lat)} ms on direct` : "round trip"}</span></span><span><b>${f1(r.down)} Mbps</b><span class="sub">download</span></span></div>`).join("")}</div></div>
+          <span><b>${f0(r.lat)} ms</b><span class="sub">${direct && r.p !== "Direct" ? (Math.round(r.lat - direct.lat) === 0 ? "same as direct" : `${r.lat > direct.lat ? "+" : "−"}${f0(Math.abs(r.lat - direct.lat))} ms on direct`) : "round trip"}</span></span><span><b>${f1(r.down)} Mbps</b><span class="sub">download</span></span></div>`).join("")}</div></div>
     </div>
     <div class="grid g2">
       <div class="card accent" style="--c:var(--bad)">${cardHead(`Two scanners on one Mac ${count(doubles.length)}`, "Two antivirus or EDR products check each other's every file.")}
@@ -314,7 +314,7 @@ async function securityView() {
     { key: "mem", label: "Memory", num: true, fmt: t => mb(t.mem) }, { key: "pagein_h", label: "Disk reads", num: true, fmt: t => perH(t.pagein_h) },
     { key: "net_h", label: "Network", num: true, fmt: t => perH(t.net_h) }, { key: "with", label: "Score with", num: true, fmt: t => badge(t.with) },
     { key: "without", label: "Without", num: true, fmt: t => t.without == null ? "–" : badge(t.without) },
-  ], { sort: "macs", dir: -1 });
+  ], { sort: "macs", dir: -1, click: t => showMacs(t.product, macs.filter(m => (m.security || []).some(x => x.name === t.name)), m => { const x = m.security.find(x => x.name === t.name); return `${esc(x.version || "")} · <b>${f1(x.cpu)}%</b>`; }, `Every Mac running ${esc(t.product)}.`) });
   polish();
 }
 
@@ -450,9 +450,9 @@ async function hardwareView() {
   const stat = ms => ({ n: ms.length, score: fleetScore(ms), mem: avgOf(ms.map(m => m.res.mem)), cpu: avgOf(ms.map(m => m.res.cpu)), net: avgOf(ms.map(m => m.res.net)),
     cpuUse: avgOf(ms.map(m => m.cpu_avg)), memUse: avgOf(ms.map(m => m.mem_used)), slow: avgOf(ms.map(m => m.slow_pct)), crashes: avgOf(ms.map(m => appCrashes(m).n)),
     battery: avgOf(ms.map(m => m.battery)), age: avgOf(ms.map(m => macAge(m))), due: ms.filter(m => (replaceIn(m).bucket ?? 99) <= 3).length });
-  const famRows = [...fams.entries()].map(([f, g]) => ({ f, s: stat([...g.values()].flat()), subs: [...g.entries()].map(([k, ms]) => ({ k, s: stat(ms) })).sort((a, b) => b.s.n - a.s.n) })).sort((a, b) => b.s.n - a.s.n);
+  const famRows = [...fams.entries()].map(([f, g]) => ({ f, ms: [...g.values()].flat(), s: stat([...g.values()].flat()), subs: [...g.entries()].map(([k, ms]) => ({ k, ms, s: stat(ms) })).sort((a, b) => b.s.n - a.s.n) })).sort((a, b) => b.s.n - a.s.n);
   const best = Math.max(...famRows.flatMap(f => f.subs.map(x => x.s.score)));
-  const row = (label, s, cls) => `<tr class="${cls}"><td>${label}</td><td class="num">${s.n} <span class="muted">${f0(s.n / Math.max(1, macs.length) * 100)}%</span></td>
+  const row = (label, s, cls, ms, title) => `<tr class="${cls} pickrow" ${drill(title, ms, m => `${causeTag(m.cause)} ${badge(m.score)}`, "Every Mac of this type, worst first.")}><td>${label}</td><td class="num">${s.n} <span class="muted">${f0(s.n / Math.max(1, macs.length) * 100)}%</span></td>
     <td class="num">${badge(s.score)}${s.score < best - 4 ? ` <span class="down">▼${f0(best - s.score)}</span>` : ""}</td><td class="num">${badge(s.mem)}</td><td class="num">${badge(s.cpu)}</td><td class="num">${badge(s.net)}</td>
     <td class="num">${f0(s.cpuUse)}%</td><td class="num">${f0(s.memUse)}%</td><td class="num">${f0(s.slow)}%</td><td class="num">${f1(s.crashes)}</td><td class="num">${s.battery == null ? "–" : f0(s.battery) + "%"}</td><td class="num">${s.age == null ? "–" : f1(s.age) + " y"}</td><td class="num">${s.due ? `<span class="fpill s3">${s.due}</span>` : "0"}</td></tr>`;
   view().innerHTML = pageHead("Mac types", `Every kind of Mac in the fleet: how each model, chip and memory copes, ${periodText()}, and how the fleet's make-up changes over time.`) + `
@@ -460,7 +460,7 @@ async function hardwareView() {
     <div class="card accent" style="--c:var(--cpu)">${cardHead("By type and chip", "Each family, then each chip and memory within it. ▼ marks a type clearly behind the best. Click a family to fold it.")}
       ${explain("Score and resource scores per kind of Mac, with what they use, how often they are slow, crashes per Mac, battery health, age and how many are due for replacement within 3 months.", "Compare like with like: an MacBook Air M3 against an M2 tells you whether the newer chip is worth it for that work, and which types to stop buying.")}
       <div class="scroll"><table class="keep hwtable"><thead><tr><th>Type</th><th class="num">Macs</th><th class="num">Score</th><th class="num">Memory</th><th class="num">Processor</th><th class="num">Network</th><th class="num">CPU used</th><th class="num">Memory used</th><th class="num">Slow</th><th class="num">Crashes/Mac</th><th class="num">Battery</th><th class="num">Age</th><th class="num">Due ≤3 mo</th></tr></thead>
-      <tbody>${famRows.map((f, i) => row(`<button class="fold" data-fam="${i}">▾</button><b>${esc(f.f)}</b>`, f.s, "fam") + f.subs.map(x => row(`<span class="subtype">${esc(x.k.replace(f.f + " ", ""))}</span>`, x.s, `sub f${i}`)).join("")).join("")}</tbody></table></div></div>
+      <tbody>${famRows.map((f, i) => row(`<button class="fold" data-fam="${i}">▾</button><b>${esc(f.f)}</b>`, f.s, "fam", f.ms, f.f) + f.subs.map(x => row(`<span class="subtype">${esc(x.k.replace(f.f + " ", ""))}</span>`, x.s, `hwsub f${i}`, x.ms, x.k)).join("")).join("")}</tbody></table></div></div>
     <div class="card accent" style="--c:var(--heat)">${cardHead("Performance over time", `Each type's daily average, ${periodText()}. Choose the measure, and whether to compare families or chips within them.`)}
       <div class="pickbar">${segBtns(Object.entries(HW_METRICS).map(([k, v]) => [k, v[0]]), hwMetric, "hm")}${segBtns([["family", "Families"], ["sub", "Type + chip"]], hwLevel, "hl")}</div>
       <div id="hw-perf"></div></div>
@@ -534,6 +534,7 @@ const DRILL = new Map();
 let drillN = 0;
 // Returns attributes for a clickable KPI: data-drill plus a role, so the number opens its list.
 function drill(title, ms, val, why, page) {
+  if (!ms || !ms.length) return `data-empty="1"`;      // nothing behind it: no click, no "Show who"
   const id = "d" + (++drillN);
   DRILL.set(id, { title, ms, val, why, page });
   return `data-drill="${id}" role="button" tabindex="0" title="Show the ${ms.length} Mac${ms.length === 1 ? "" : "s"}"`;
@@ -560,3 +561,5 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape") { const dr = document.getElementById("drawer"); if (dr && dr.classList.contains("open")) dr.querySelector(".dr-x").click(); }
   if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("[data-drill]")) { e.preventDefault(); openDrill(e.target.dataset.drill); }
 });
+
+function showMacs(title, ms, val, why, page) { const a = drill(title, ms, val, why, page); openDrill(a.match(/data-drill="(\w+)"/)[1]); }

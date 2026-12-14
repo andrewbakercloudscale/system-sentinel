@@ -151,6 +151,7 @@ async function api(path, params = {}) {
 // One row per Mac for this period, with the previous period alongside.
 async function fleet() {
   const j = await api("fleet");
+  if (state.fleetSrc === j && state.fleet) return state.fleet;   // same answer: reuse the Macs already built
   const now = new Map(), before = new Map();
   for (const r of j.macs) (r.period === "now" ? now : before).set(r.serial, r);
   const macs = [...now.values()].map(r => {
@@ -166,7 +167,7 @@ async function fleet() {
   attachExtras(macs, j);
   const dl = $("#people");
   dl.innerHTML = macs.map(m => `<option value="${esc(m.person)} · ${esc(m.serial)}">`).join("");
-  state.fleet = macs;
+  state.fleet = macs; state.fleetSrc = j;
   return macs;
 }
 
@@ -348,8 +349,7 @@ const fleetParts = macs => { const w = macs.reduce((a, m) => a + (m.reports || 0
 const fleetRes = macs => { const w = macs.map(m => m.reports || 0); return { ...Object.fromEntries(RK.map(k => [k, avgOf(macs.map(m => m.res[k]), w)])), disk: avgOf(macs.map(m => m.res.disk)) }; };
 
 async function overview() {
-  const [macs, heat, sec] = await Promise.all([fleet(), api("heat").then(j => j.heat), api("security").catch(() => null)]);
-  if (sec) attachSecurity(macs, sec);
+  const [{ macs, ctx }, heat] = await Promise.all([careData(), api("heat").then(j => j.heat)]);
   const score = fleetScore(macs);
   const prevMacs = macs.filter(m => m.before != null);
   const prev = prevMacs.length ? prevMacs.reduce((a, m) => a + m.before, 0) / prevMacs.length : null;
@@ -359,12 +359,10 @@ async function overview() {
   const res = fleetRes(macs);
   const inc = incidents(heat);
   const top = CK.reduce((a, k) => (parts[k] > parts[a] ? k : a), CK[0]);
-  const ctx = careContext(macs);
-  for (const m of macs) { m.fs = findings(m, ctx); m.prio = priority(m, m.fs); }
   const desk = [
     { l: "To call", ms: macs.filter(m => needsCall(m, m.fs)), s: "Struggling, or a problem a call can fix", h: ["#calls", "Open the call list"], val: m => m.fs.filter(x => x.how === "call").slice(0, 2).map(sevPill).join(" ") || badge(m.score) },
     { l: "Fix remotely", ms: macs.filter(m => m.fs.some(x => x.how === "remote")), s: "Updates and settings to push through MDM", h: ["#calls", "Open the call list"], val: m => m.fs.filter(x => x.how === "remote").slice(0, 2).map(sevPill).join(" ") },
-    { l: "Needs new hardware", ms: macs.filter(m => m.fs.some(x => x.how === "plan" && x.sev >= 2)), s: "Replace, more memory or battery", h: ["#refresh", "Open the refresh plan"], val: m => m.fs.filter(x => x.how === "plan").slice(0, 2).map(sevPill).join(" ") },
+    { l: "Needs new hardware", ms: hardwarePlan(macs).all, s: "Replace, a Mac with more memory, or a battery", h: ["#refresh", "Open the refresh plan"], val: m => m.fs.filter(x => x.how === "plan").slice(0, 2).map(sevPill).join(" ") },
     { l: "Got worse", ms: macs.filter(m => m.delta <= -8), s: "Down 8+ points on the period before", h: ["#macs", "Open People"], val: m => `<span class="delta down">▼ ${f0(-m.delta)}</span>` },
   ];
   const lists = [
@@ -376,7 +374,7 @@ async function overview() {
       rows: macs.filter(m => (m.free_gb / m.total_gb < 0.1) || (m.days_full != null && m.days_full < 30)).sort((a, b) => a.free_gb - b.free_gb), val: m => `${f0(m.free_gb)} GB free` },
     { title: "Apps crashing", why: "Which app crashed most on each Mac. Out-of-memory closures are counted under memory, not here.",
       rows: macs.filter(m => appCrashes(m).n > 0).sort((a, b) => appCrashes(b).n - appCrashes(a).n),
-      val: m => { const c = appCrashes(m); return `<b>${esc(c.top)}</b> ${f0(c.topN)}×${c.n > c.topN ? ` <span class="muted">· ${f0(c.n)} in all</span>` : ""}`; } },
+      val: m => { const c = appCrashes(m); return `<span class="crashv"><b>${esc(c.top.replace(/^Google |^Microsoft /, ""))}</b> ${f0(c.topN)}×</span>`; } },
     { title: "Battery worn", why: "Battery health under 80%.",
       rows: macs.filter(m => m.battery != null && m.battery < 80).sort((a, b) => a.battery - b.battery), val: m => `${f0(m.battery)}%` },
     { title: "Over-specified Macs", why: "32 GB or more, rarely using half of it: could go to someone short of memory.",
@@ -462,15 +460,15 @@ async function issuesView() {
     const verdict = fleetWide ? ["fleet", "Fleet-wide"] : wide.length ? ["group", `${GW()}-wide`] : hit.length ? ["people", "Individuals"] : hours.length ? ["group", "Slow hours"] : ["none", "All clear"];
     return { ...is, hit, per, wide, fleetWide, shared, alone, hours, verdict };
   });
-  const card = o => `<div class="card issue-card">
+  // One card per resource: the verdict, a bar of how many Macs, then the people (all of them, paged) and the offices.
+  const card = o => `<div class="card issue-card accent" style="--c:var(${o.color})">
     <div class="top-line"><h3><span class="cause"><i style="background:var(${o.color})"></i>${o.name}</span></h3><span class="verdict ${o.verdict[0]}">${o.verdict[1]}</span></div>
-    <p class="muted">${o.hit.length} of ${macs.length} Macs (${f0(o.hit.length / Math.max(1, macs.length) * 100)}%)${o.hours.length ? `. ${o.hours.length} ${gw()}-hours when a whole ${gw()} was slow` : ""}.</p>
-    ${o.hit.length ? `<div class="split">
-      <div><div class="k">Shared by ${state.by === "office" ? "an office" : "a department"}</div><div class="n">${o.shared.length}</div>
-        <ul>${o.wide.map(g => `<li><span>${esc(g)}</span><b>${o.per[g]} of ${totals[g]}</b></li>`).join("") || `<li><span class="muted">No ${gw()} stands out</span></li>`}</ul></div>
-      <div><div class="k">Individuals</div><div class="n">${o.alone.length}</div>
-        <ul>${o.alone.slice(0, 4).map(m => `<li><a href="#mac/${esc(m.serial)}">${esc(m.person)}</a><span>${o.val(m)}</span></li>`).join("") || `<li><span class="muted">None on their own</span></li>`}${o.alone.length > 4 ? `<li><span class="muted">and ${o.alone.length - 4} more</span></li>` : ""}</ul></div>
-    </div><div class="callout">${o.fleetWide ? o.fleet : o.wide.length ? o.group : o.people}</div>` : ""}</div>`;
+    <div class="issue-n" ${o.hit.length ? drill(`${o.name}: weak`, o.hit, o.val, `Every Mac with a weak ${o.name.toLowerCase()} score, worst first.`) : ""}><span class="big">${o.hit.length}</span><span>of ${macs.length} Macs<br><b>${f0(o.hit.length / Math.max(1, macs.length) * 100)}%</b> of the fleet</span></div>
+    <div class="meter fat"><i style="width:${(o.hit.length / Math.max(1, macs.length) * 100).toFixed(1)}%;background:var(${o.color})"></i></div>
+    ${o.hours.length ? `<p class="muted">${o.hours.length} ${gw()}-hours when a whole ${gw()} was slow.</p>` : ""}
+    ${o.hit.length ? `<div class="callout">${o.fleetWide ? o.fleet : o.wide.length ? o.group : o.people}</div>
+      ${o.wide.length ? `<h4>Shared by ${state.by === "office" ? "an office" : "a department"} ${count(o.shared.length)}</h4><ul class="list">${o.wide.map(g => `<li class="pickrow" ${drill(`${o.name} in ${g}`, o.shared.filter(m => (m[state.by] || "Unassigned") === g), o.val, `${g}: Macs with a weak ${o.name.toLowerCase()} score.`)}><span><b>${esc(g)}</b></span><b>${o.per[g]} of ${totals[g]}</b></li>`).join("")}</ul>` : ""}
+      ${o.alone.length ? `<h4>On their own ${count(o.alone.length)}</h4><ul class="people" data-n="5">${o.alone.sort((a, b) => a.score - b.score).map(m => personRow(m, o.val(m))).join("")}</ul>` : ""}` : `<p class="good" style="font-weight:650">No Mac is weak here.</p>`}</div>`;
   const share = (n, t, wide) => { const p = t ? n / t : 0; const s = !n ? 0 : wide ? 3 : p >= 0.15 ? 2 : 1; return `<span class="share s${s}">${n ? `${n} of ${t}` : "–"}</span>`; };
   view().innerHTML = pageHead("Issues", `Is a problem everyone's, one ${gw()}'s, or a few people's? ${periodText().replace(/^t/, "T")}.`) + `
     <div class="grid g3">${out.map(card).join("")}</div>
@@ -756,7 +754,7 @@ async function appsView() {
       { key: "daysUsed", label: "Days used", num: true, fmt: r => (r.daysUsed == null ? "–" : `${f1(r.daysUsed)} of ${state.days}`) },
       { key: "versions", label: "Versions", num: true },
       { key: "score", label: "Score while running", num: true, fmt: r => badge(r.score) },
-    ], { sort: "macs", dir: -1 });
+    ], { sort: "macs", dir: -1, click: r => showMacs(r.name, macs.filter(m => m.versions && m.versions[r.name] != null), m => `version ${esc(m.versions[r.name])} ${badge(m.score)}`, `Macs running ${esc(r.name)}, worst first.`) });
   } else if (appsTab === "resources") {
     appImpact(el, apps, fl, base);
   } else if (appsTab === "versions") {
@@ -807,7 +805,7 @@ function change(label, a, b, unit, fmt = f1, goodUp = false) {
   return `<div class="chg"><span>${label}</span><b>${fmt(a)}${unit} → ${fmt(b)}${unit}</b><span class="delta ${cls}">${d >= 0 ? "+" : "−"}${fmt(Math.abs(d))}${unit}${pct != null && Math.abs(pct) >= 1 && !goodUp ? ` (${d >= 0 ? "+" : "−"}${f0(Math.abs(pct))}%)` : ""}</span></div>`;
 }
 async function insightsView() {
-  const dims = await api("dims");
+  const [dims] = await Promise.all([api("dims"), fleet()]);
   const agents = dims.agents.map(numRow);
   const apps = [...new Set(agents.map(r => r.app))];
   const verCount = a => agents.filter(r => r.app === a).length;
@@ -833,7 +831,12 @@ async function insightsView() {
     { key: "drain", label: "Battery/h", num: true, fmt: r => r.drain == null ? "–" : `${f1(r.drain)}%` },
     { key: "cpm", label: "Crashes per Mac", num: true, sort: r => r.crashes / Math.max(1, r.macs), fmt: r => f1(r.crashes / Math.max(1, r.macs)) },
     { key: "health", label: "Battery health", num: true, fmt: r => r.health == null ? "–" : `${f0(r.health)}%` },
-  ], { sort: "score", dir: 1 });
+  ], { sort: "score", dir: 1, click: r => {
+    const macs = state.fleet || [];
+    const ms = insightDim === "models" ? macs.filter(m => `${m.chip} · ${f0(m.memgb)} GB` === r.value || m.chip === r.value || m.model === r.value)
+      : insightDim === "macos" ? macs.filter(m => m.macos === r.value) : macs.filter(m => m.versions && m.versions[r.app] === r.value);
+    showMacs(insightDim === "agents" ? `${r.app} ${r.value}` : r.value, ms, m => `${causeTag(m.cause)} ${badge(m.score)}`, "The Macs in this group, worst first.");
+  } });
 }
 
 // ---------------- change impact: one app's versions over time ----------------
