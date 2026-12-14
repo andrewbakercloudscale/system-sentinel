@@ -10,7 +10,7 @@ GET /api/device?serial=X&days=7    one Mac: timeline, apps, crashes, time away
 GET /api/power?range=30           energy used while in use, by day (hour, week), generation and office, up to a year
 GET /api/hardware?days=7&months=12  Mac types: performance by model, chip and memory over time; fleet make-up over up to 24 months
 GET /api/security?days=7          security tooling: each tool's cost to the Macs running it, per Mac, by hour
-GET /api/urgent?minutes=60         the last 10 minutes, hour or day, against the 7 days before: what needs attention now
+GET /api/urgent?minutes=60         the last 10 minutes, hour, day, week or month, against the 7 days before: what needs attention now
 
 No SQL comes from the browser: every query is built here from checked parameters.
 
@@ -277,7 +277,7 @@ SELECT to_iso8601(from_unixtime(floor(to_unixtime(ts) / {step}) * {step})) t, co
 FROM s GROUP BY 1 ORDER BY 1""",
         "starters": b + """
 SELECT x.name, avg(x.share * rate) rate, max(x.share * rate) peak, count(*) reports
-FROM s CROSS JOIN UNNEST(s.starts.top) AS t(x) GROUP BY 1 ORDER BY avg(x.share * rate) * count(*) DESC LIMIT 10""",
+FROM s CROSS JOIN UNNEST(s.starts.top) AS t(x) GROUP BY 1 ORDER BY rate * reports DESC LIMIT 10""",
         "apps": b + """
 SELECT x.name, max_by(x.version, ts) version, count(*) reports, avg(x.cpuavg) cpu, max(x.cpumax) cpumax,
   max(x.memorymaxmb) mem, sum(x.pageinmb) pagein, avg(x.gpuavg) gpu, avg(score) score
@@ -407,7 +407,7 @@ FROM s GROUP BY 1""",
         "crashes": now + """
 SELECT c.name, coalesce(c.version, '') version, count(DISTINCT serial) macs, sum(c.count) n, to_iso8601(max(ts)) last
 FROM s CROSS JOIN UNNEST(s.crashes) AS t(c) GROUP BY 1, 2 ORDER BY n DESC LIMIT 20""",
-        "usual": base(7) + """
+        "usual": base(max(7, -(-minutes // 1440) * 2)) + """
 SELECT serial, avg(score) score, count_if(score < 70) * 100.0 / count(*) slow_pct, avg(lat) lat, avg(rate) start_rate
 FROM s GROUP BY 1""",
     }
@@ -518,7 +518,7 @@ def handler(event, context):
             minutes = int(q.get("minutes", "60"))
         except ValueError:
             minutes = 60
-        queries = q_urgent(min(1440, max(10, minutes)))
+        queries = q_urgent(min(44640, max(10, minutes)))
     elif path == "device":
         serial = q.get("serial", "")
         if not re.fullmatch(r"[A-Z0-9]{6,20}", serial):

@@ -132,7 +132,7 @@ async function urgentView() {
   const usual = new Map((j.usual || []).map(u => [u.serial, { score: num(u.score), slow: num(u.slow_pct), lat: num(u.lat), rate: num(u.start_rate) }]));
   const macs = (j.macs || []).map(x => { const m = { ...x }; for (const k of Object.keys(m)) if (!["serial", "person", "office", "department", "chip", "last_seen", "worst_cause", "starter", "vpn", "link"].includes(k)) m[k] = num(m[k]); m.usual = usual.get(m.serial); m.cause = topCause(m); return m; });
   const items = [], add = (sev, kind, title, what, action, ms, color) => items.push({ sev, kind, title, what, action, ms: ms || [], color });
-  const win = urgentMin === 10 ? "the last 10 minutes" : urgentMin === 60 ? "the last hour" : "the last day";
+  const win = { 10: "the last 10 minutes", 60: "the last hour", 1440: "the last day", 10080: "the last week", 43200: "the last month" }[urgentMin] || "the last hour";
   const grp = m => m[state.by] || m.office;
   // A whole office or department slow at once: one cause, so one fix.
   const groups = new Map(); for (const m of macs) { const g = grp(m); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(m); }
@@ -175,7 +175,7 @@ async function urgentView() {
   const hi = items.filter(x => x.sev === 3).length, med = items.filter(x => x.sev === 2).length;
   const affected = new Set(items.flatMap(x => x.ms.map(m => m.serial))).size;
   view().innerHTML = pageHead("Urgent Attention", `What needs someone now, across the estate, in ${win}. Updated ${new Date().toLocaleTimeString(undefined, { timeZone: tz(), hour: "2-digit", minute: "2-digit" })}; refreshes every minute.`,
-    segBtns([[10, "10 minutes"], [60, "1 hour"], [1440, "1 day"]], urgentMin, "min")) + `
+    segBtns([[10, "10 minutes"], [60, "1 hour"], [1440, "1 day"], [10080, "1 week"], [43200, "1 month"]], urgentMin, "min")) + `
     <div class="grid g4">
       <div class="card kpi tone-bad"><div class="l">High</div><div class="v">${hi}</div><div class="s">Act now: many people, or one badly</div></div>
       <div class="card kpi tone-warn"><div class="l">Medium</div><div class="v">${med}</div><div class="s">Look at today</div></div>
@@ -187,7 +187,16 @@ async function urgentView() {
       <p>${x.what}</p><p class="fix"><b>Do:</b> ${x.action}</p>
       ${x.ms.length ? `<ul class="urg-people" data-n="6">${x.ms.sort((a, b) => a.score - b.score).map(m => `<li><a href="#mac/${esc(m.serial)}">${avatar(m.person)}<span><b>${esc(m.person)}</b><span class="sub">${esc(grp(m))} · ${badge(m.score)}${m.usual ? ` <span class="muted">usually ${f0(m.usual.score)}</span>` : ""}</span></span></a></li>`).join("")}</ul>` : ""}</div>`).join("")
       : `<div class="card allclear"><h2>All clear</h2><p>Nothing needs attention in ${win}. ${macs.length ? `${macs.length} Macs reported.` : "No Macs reported: it may be night or a weekend."}</p></div>`}`;
-  view().querySelectorAll("[data-min]").forEach(b => b.onclick = () => { urgentMin = +b.dataset.min; urgentView(); });
+  view().querySelectorAll("[data-min]").forEach(b => b.onclick = () => {
+    if (b.classList.contains("on") || b.closest(".busy")) return;
+    urgentMin = +b.dataset.min;
+    // Answer the click at once: the longer windows take a few seconds to add up.
+    view().querySelectorAll("[data-min]").forEach(x => x.classList.toggle("on", x === b));
+    b.closest(".seg, div").classList.add("busy");
+    const h = view().querySelector(".pagehead p, .hero p, p"); if (h) h.textContent = `Adding up ${b.textContent.toLowerCase()} across the estate…`;
+    view().querySelectorAll(".card").forEach(c => c.classList.add("stale"));
+    urgentView().catch(e => { view().innerHTML = `<div class="card error">${esc(e.message)}</div>`; });
+  });
   polish();
   urgentTimer = setInterval(() => { if (location.hash === "#urgent" && !document.hidden) urgentView().catch(() => { }); else clearInterval(urgentTimer); }, 60000);
 }
@@ -238,6 +247,9 @@ async function processesView() {
 
 // ---------------- Security tooling ----------------
 let secImpactApp = null;
+// One scale for every tool, in share of one core, so rows can be compared.
+const SEC_HEAT = [[0, "#bbf7d0", "Under 2%"], [2, "#fde68a", "2–5%"], [5, "#fbbf24", "5–10%"], [10, "#f97316", "10–20%"], [20, "#dc2626", "20% or more"]];
+const secHeat = v => SEC_HEAT.reduce((c, [lo, col]) => v >= lo ? col : c, SEC_HEAT[0][1]);
 async function securityView() {
   const [{ macs }, sec, net] = await Promise.all([careData(), api("security"), api("network").catch(() => ({ paths: [] }))]);
   const total = macs.length || 1;
@@ -282,10 +294,12 @@ async function securityView() {
         <span>${badge(t.with)}${t.without != null ? `<span class="sub">without: ${f0(t.without)}${t.without - t.with >= 2 ? ` <span class="bad">(-${f0(t.without - t.with)})</span>` : ""}</span>` : `<span class="sub">on nearly every Mac</span>`}</span>
       </div>`).join("")}</div>`).join("")}</div>
     <div class="grid g2">
-      <div class="card accent" style="--c:var(--heat)">${cardHead("When they work", "Processor by hour of day for each tool. Darker is busier.")}
-        ${explain("Each row is a tool; each square an hour of the day, shaded by its processor use then.", "Scheduled scans in working hours slow people down. Move them to lunch or after hours.")}
-        <div class="sec-heat"><span></span>${Array.from({ length: 24 }, (_, i) => `<span class="hh">${i % 3 === 0 ? String(i).padStart(2, "0") : ""}</span>`).join("")}
-        ${heatRows.map(r => `<span class="hn">${esc(r.t.product)}</span>${r.hs.map((v, i) => `<i title="${esc(r.t.product)} ${String(i).padStart(2, "0")}:00 · ${v == null ? "not running" : f1(v) + "% of a core"}" style="background:${v == null ? "var(--line-2)" : `color-mix(in srgb, var(${SEC_KINDS[r.t.kind].color}) ${Math.round(15 + 85 * v / r.max)}%, var(--panel))`}"></i>`).join("")}`).join("")}</div></div>
+      <div class="card accent" style="--c:var(--heat)">${cardHead("When they work", "How hard each tool works at each hour of the day, on one scale for all tools: share of one processor core, averaged over the Macs running it.")}
+        ${explain("Each row is a tool, each square an hour (Johannesburg time). Grey: the Macs were off or asleep. Green to red: how much processor the tool took then. The figure on the right is its busiest hour.", "Red squares in working hours are scans or agents slowing people down while they work. Move scheduled scans to lunch or after hours.")}
+        <div class="heat-legend">${SEC_HEAT.map(([lo, c, l]) => `<span><i style="background:${c}"></i>${l}</span>`).join("")}<span><i style="background:var(--line-2)"></i>Off or asleep</span></div>
+        <div class="sec-heat"><span></span>${Array.from({ length: 24 }, (_, i) => `<span class="hh">${i % 3 === 0 ? String(i).padStart(2, "0") : ""}</span>`).join("")}<span class="hh">Busiest</span>
+        ${heatRows.map(r => { const pk = r.hs.reduce((b, v, i) => (v ?? -1) > (r.hs[b] ?? -1) ? i : b, 0);
+          return `<span class="hn">${esc(r.t.product)}</span>${r.hs.map((v, i) => `<i title="${esc(r.t.product)} ${String(i).padStart(2, "0")}:00 · ${v == null ? "Macs off or asleep" : f1(v) + "% of a core"}" style="background:${v == null ? "var(--line-2)" : secHeat(v)}"></i>`).join("")}<span class="hp"><b>${f0(r.hs[pk] ?? 0)}%</b> at ${String(pk).padStart(2, "0")}:00</span>`; }).join("")}</div></div>
       <div class="card accent" style="--c:var(--net)">${cardHead("Through the web gateway", "Internet round trip and download by path, hotspots left out.")}
         ${explain("Time on each path (direct, or through a gateway such as Zscaler or Netskope) and how fast the internet is on it.", "Every web request goes through the gateway. Extra milliseconds per request add up to slower calls, pages and syncs.")}
         <div class="sec-rows">${pathRows.map(r => `<div class="sec-row paths"><span><b>${esc(r.p)}</b><span class="sub">${f0(pctOf(r.share, allMin))}% of the fleet's time</span></span>
@@ -341,12 +355,18 @@ function macProcessCard(j, me) {
 function stackBars(el, buckets, keys, opts = {}) {
   if (!buckets.length) { el.innerHTML = `<p class="empty">No data for this range.</p>`; return; }
   const tot = b => keys.reduce((a, k) => a + (b.parts[k.k] || 0), 0);
-  const max = opts.pct ? 100 : Math.max(...buckets.map(tot)) || 1;
   const fmt = opts.fmt || f0, every = Math.ceil(buckets.length / 12);
-  el.innerHTML = `<div class="stack-chart" style="--n:${buckets.length}">${buckets.map((b, i) => {
+  // A y axis with round steps, so the height of a column reads as a number.
+  const top = opts.pct ? 100 : Math.max(...buckets.map(tot)) || 1;
+  const mag = 10 ** Math.floor(Math.log10(top / 4)), step = [1, 2, 2.5, 5, 10].map(x => x * mag).find(x => x * 4 >= top);
+  const max = opts.pct ? 100 : step * Math.ceil(top / step);
+  const ticks = Array.from({ length: Math.round(max / step) + 1 }, (_, i) => i * step);
+  const yl = v => opts.pct ? `${f0(v)}%` : `${fmt(v)}${opts.unit || ""}`;
+  el.innerHTML = `<div class="sc-wrap"><div class="sc-y">${ticks.map(v => `<span style="bottom:${(v / max * 100).toFixed(2)}%">${yl(v)}</span>`).join("")}</div>
+    <div class="stack-chart" style="--n:${buckets.length}">${ticks.map(v => `<b class="sc-grid" style="bottom:calc(20px + ${(v / max).toFixed(4)} * (100% - 20px))"></b>`).join("")}${buckets.map((b, i) => {
     const T = tot(b) || 1;
     return `<div class="sc-col" data-i="${i}"><div class="sc-bar" style="height:${(opts.pct ? 100 : tot(b) / max * 100).toFixed(1)}%">${keys.map(k => { const v = b.parts[k.k] || 0; return v ? `<i style="flex:${(opts.pct ? v / T * 100 : v).toFixed(3)};background:${k.color}"></i>` : ""; }).join("")}</div><span class="sc-x">${i % every === 0 ? esc(b.label || b.t) : ""}</span></div>`;
-  }).join("")}</div><div class="legend">${keys.map(k => `<span class="cause"><i style="background:${k.color}"></i>${esc(k.name)}</span>`).join("")}</div>`;
+  }).join("")}</div></div><div class="legend">${keys.map(k => `<span class="cause"><i style="background:${k.color}"></i>${esc(k.name)}</span>`).join("")}</div>`;
   el.querySelectorAll(".sc-col").forEach(c => {
     c.onmousemove = e => { const b = buckets[+c.dataset.i], T = tot(b) || 1;
       showTip(e, `<b>${esc(b.label || b.t)}</b>${keys.filter(k => b.parts[k.k]).map(k => `<div><span class="cause"><i style="background:${k.color}"></i>${esc(k.name)}</span>: <b style="display:inline">${fmt(b.parts[k.k])}${opts.unit || ""}</b> <span class="muted">${f0(b.parts[k.k] / T * 100)}%</span></div>`).join("")}<div>Total <b style="display:inline">${fmt(tot(b))}${opts.unit || ""}</b></div>`); };
@@ -402,7 +422,7 @@ async function powerView() {
   saveIn("tariff", "tariff"); saveIn("co2", "co2");
   const gkeys = [...new Set(gens.map(g => g.gen))].sort((a, b) => (a === "Intel" ? -1 : b === "Intel" ? 1 : a.localeCompare(b))).map((g, i) => ({ k: g, name: g, color: g === "Intel" ? css("--bad") : pal(i) }));
   const ts = series.map(x => x.t);
-  stackBars($("#p-total"), ts.map(t => ({ t, label: hourly ? t.slice(11) + ":00" : t.slice(5), parts: Object.fromEntries(gens.filter(g => g.t === t).map(g => [g.gen, g.wh])) })), gkeys, { fmt: v => fmtE(v), unit: "" });
+  stackBars($("#p-total"), ts.map(t => ({ t, label: hourly ? t.slice(11) + ":00" : new Date(t.slice(0, 10) + "T12:00:00Z").toLocaleDateString(undefined, { weekday: powerRange <= 31 ? "short" : undefined, day: "numeric", month: "short", timeZone: "UTC" }), parts: Object.fromEntries(gens.filter(g => g.t === t).map(g => [g.gen, g.wh])) })), gkeys, { fmt: v => fmtE(v), unit: "" });
   lineChart($("#p-avg"), [{ name: "Per Mac", color: css("--cpu"), unit: " Wh", points: series.map(x => [T(x.t), x.wh / Math.max(1, x.macs)]) },
     { name: "Average draw", color: css("--heat"), unit: " W", points: series.map(x => [T(x.t), x.watts]) }], { min: 0, fmt: f0, utc: true, gap: (weekly ? 8 : hourly ? 0.2 : 4) * 86400000 });
   table($("#t"), macs, [
@@ -428,6 +448,8 @@ const MODEL_NAMES = {
   "Mac14,3": "Mac mini", "Mac14,12": "Mac mini", "Mac16,10": "Mac mini", "Mac16,11": "Mac mini", "Mac13,1": "Mac Studio", "Mac13,2": "Mac Studio", "Mac14,13": "Mac Studio", "Mac14,14": "Mac Studio",
   "Mac15,4": "iMac", "Mac15,5": "iMac", "Mac16,2": "iMac", "Mac16,3": "iMac", "iMac21,1": "iMac", "iMac21,2": "iMac",
 };
+// "MacBook Pro 16\" · Intel Core i7" instead of "MacBookPro16,2".
+function macName(model, chip) { const t = macType(model, chip); return t.chip ? `${t.name} · ${t.chip}` : t.name; }
 function macType(model, chip) {
   const name = MODEL_NAMES[model] || (/MacBookAir/.test(model) ? "MacBook Air" : /MacBookPro/.test(model) ? "MacBook Pro" : /iMac/.test(model) ? "iMac" : /Macmini/.test(model) ? "Mac mini" : /MacPro/.test(model) ? "Mac Pro" : model || "Unknown");
   const family = name.replace(/ \d+"$/, "");
@@ -456,7 +478,9 @@ async function hardwareView() {
     <td class="num">${badge(s.score)}${s.score < best - 4 ? ` <span class="down">▼${f0(best - s.score)}</span>` : ""}</td><td class="num">${badge(s.mem)}</td><td class="num">${badge(s.cpu)}</td><td class="num">${badge(s.net)}</td>
     <td class="num">${f0(s.cpuUse)}%</td><td class="num">${f0(s.memUse)}%</td><td class="num">${f0(s.slow)}%</td><td class="num">${f1(s.crashes)}</td><td class="num">${s.battery == null ? "–" : f0(s.battery) + "%"}</td><td class="num">${s.age == null ? "–" : f1(s.age) + " y"}</td><td class="num">${s.due ? `<span class="fpill s3">${s.due}</span>` : "0"}</td></tr>`;
   view().innerHTML = pageHead("Mac types", `Every kind of Mac in the fleet: how each model, chip and memory copes, ${periodText()}, and how the fleet's make-up changes over time.`) + `
-    <div class="grid g4">${famRows.slice(0, 4).map((f, i) => `<div class="card kpi accent" style="--c:${pal(i)}"><div class="l">${esc(f.f)}</div><div class="v">${f.s.n}</div><div class="s">${f0(f.s.n / Math.max(1, macs.length) * 100)}% of the fleet · score ${badge(f.s.score)}</div></div>`).join("")}</div>
+    <p class="hint">Types are worked out from the model each Mac reports, so there is nothing to add or set up: a new kind of Mac appears here with its first report.</p>
+    <div class="grid g4">${famRows.slice(0, 4).map((f, i) => `<div class="card kpi accent pick" style="--c:${pal(i)}" ${drill(f.f, f.ms, m => `${esc(macName(m.model, m.chip))}, ${f0(m.memgb)} GB ${badge(m.score)}`, `Every ${f.f} in the fleet.`)}><div class="l">${esc(f.f)}</div><div class="v">${f.s.n}</div><div class="s">${f0(f.s.n / Math.max(1, macs.length) * 100)}% of the fleet · score ${badge(f.s.score)}</div>
+      <div class="kpi-split">${f.subs.map(x => `<span>${esc(x.k.replace(f.f + " ", ""))} <b>${x.s.n}</b></span>`).join("")}</div><div class="s"><u>Show who</u></div></div>`).join("")}</div>
     <div class="card accent" style="--c:var(--cpu)">${cardHead("By type and chip", "Each family, then each chip and memory within it. ▼ marks a type clearly behind the best. Click a family to fold it.")}
       ${explain("Score and resource scores per kind of Mac, with what they use, how often they are slow, crashes per Mac, battery health, age and how many are due for replacement within 3 months.", "Compare like with like: an MacBook Air M3 against an M2 tells you whether the newer chip is worth it for that work, and which types to stop buying.")}
       <div class="scroll"><table class="keep hwtable"><thead><tr><th>Type</th><th class="num">Macs</th><th class="num">Score</th><th class="num">Memory</th><th class="num">Processor</th><th class="num">Network</th><th class="num">CPU used</th><th class="num">Memory used</th><th class="num">Slow</th><th class="num">Crashes/Mac</th><th class="num">Battery</th><th class="num">Age</th><th class="num">Due ≤3 mo</th></tr></thead>

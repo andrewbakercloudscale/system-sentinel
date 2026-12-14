@@ -296,7 +296,9 @@ function table(el, rows, cols, opts = {}) {
     const maxes = cols.map(c => { const vs = sorted.map(r => barVal(c, r)).filter(v => v != null); return vs.length > 1 ? Math.max(...vs) : 0; });
     const shown = sorted.slice(0, Math.max(page, el._shown || 0));
     el.innerHTML = `<label class="sortby">Sort by <select>${cols.map(c => `<option value="${c.key}" ${c.key === sortKey ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select></label><div class="scroll"><table class="${opts.keep ? "keep" : ""}"><thead><tr>${cols.map(c => `<th class="${c.num ? "num" : ""}" data-k="${c.key}">${c.label}${c.key === sortKey ? (dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead><tbody>${shown.map((r, i) => `<tr class="${opts.click ? "click" : ""}" data-i="${i}">${cols.map((c, ci) => { const h = c.fmt ? c.fmt(r) : esc(r[c.key]); const v = barVal(c, r), mx = maxes[ci];
-      return `<td class="${c.num ? "num" : ""}${mx && v != null && !/badge|fpill/.test(h) ? " dbar" : ""}" data-l="${esc(c.label)}"${mx && v != null && !/badge|fpill/.test(h) ? ` style="--p:${Math.max(0, Math.min(100, v / mx * 100)).toFixed(0)}%"` : ""}>${h}</td>`; }).join("")}</tr>`).join("") || `<tr><td colspan="${cols.length}" class="empty">Nothing here for this period.</td></tr>`}</tbody></table></div>${sorted.length > shown.length ? `<button class="more-btn">Show ${Math.min(page, sorted.length - shown.length)} more (${sorted.length - shown.length} left)</button>` : ""}`;
+      const bar = mx && v != null && !/badge|fpill/.test(h);
+      // A thin bar under the number (share of the column's largest), not a filled cell.
+      return `<td class="${c.num ? "num" : ""}" data-l="${esc(c.label)}">${h}${bar ? `<span class="dbar"><i style="width:${Math.max(2, Math.min(100, v / mx * 100)).toFixed(0)}%"></i></span>` : ""}</td>`; }).join("")}</tr>`).join("") || `<tr><td colspan="${cols.length}" class="empty">Nothing here for this period.</td></tr>`}</tbody></table></div>${sorted.length > shown.length ? `<button class="more-btn">Show ${Math.min(page, sorted.length - shown.length)} more (${sorted.length - shown.length} left)</button>` : ""}`;
     const mb2 = el.querySelector(".more-btn"); if (mb2) mb2.onclick = () => { el._shown = shown.length + page; draw(); };
     el.querySelector(".sortby select").onchange = e => { sortKey = e.target.value; dir = cols.find(c => c.key === sortKey).num ? -1 : 1; draw(); };
     el.querySelectorAll("th").forEach(th => th.onclick = () => { const k = th.dataset.k; if (k === sortKey) dir = -dir; else { sortKey = k; dir = cols.find(c => c.key === k).num ? -1 : 1; } draw(); });
@@ -538,7 +540,7 @@ function whoToCall(el, macs) {
   el.innerHTML = `<div class="chart">${svg}</div><div class="legend">${CK.map(k => `<span class="cause"><i style="background:var(--${k})"></i>${CAUSES[k].name}</span>`).join("")}<span class="cause"><i style="background:var(--good)"></i>No main cause</span><span class="muted">Size: hours in use</span></div>`;
   el.querySelectorAll("circle").forEach(c => {
     const p = pts[+c.dataset.i];
-    c.onmousemove = e => showTip(e, `<b>${esc(p.m.person)}</b>${esc(p.m.model || "")}, ${f0(p.m.memgb)} GB · ${esc(p.m[state.by] || "")}<br>Score <span class="${scoreClass(p.m.score)}" style="font-weight:700">${f0(p.m.score)}</span>, slow ${f0(p.x)}% of the time (${hrsOf(p.x / 100 * p.h * 60)} of ${hrsOf(p.h * 60)} in use)${p.k ? `<br>Main cause: ${causeTag(p.k)}` : ""}<br><span class="muted">Click for this Mac</span>`);
+    c.onmousemove = e => showTip(e, `<b>${esc(p.m.person)}</b>${esc(macName(p.m.model, p.m.chip))}, ${f0(p.m.memgb)} GB · ${esc(p.m[state.by] || "")}<br>Score <span class="${scoreClass(p.m.score)}" style="font-weight:700">${f0(p.m.score)}</span>, slow ${f0(p.x)}% of the time (${hrsOf(p.x / 100 * p.h * 60)} of ${hrsOf(p.h * 60)} in use)${p.k ? `<br>Main cause: ${causeTag(p.k)}` : ""}<br><span class="muted">Click for this Mac</span>`);
     c.onmouseleave = hideTip;
     c.onclick = () => { hideTip(); location.hash = `#mac/${p.m.serial}`; };
   });
@@ -983,7 +985,7 @@ async function macView(serial) {
       <div class="res-badges">${RK.map(k => rb(RES[k].name, res[k])).join("")}${rb("Storage", res.disk)}${rb("Battery", bat == null ? null : bat >= 80 ? 90 : bat >= 70 ? 75 : 50, bat == null ? "–" : `${f0(bat)}%`)}</div>
     </div>
       <div class="facts">
-        <div><b>${esc(dev.chip)}</b>${esc(dev.model)}</div><div><b>${f0(dev.memorygb)} GB memory</b>${f0(dev.diskgb)} GB disk</div>
+        <div><b>${esc(dev.chip)}</b>${esc(macType(dev.model, dev.chip).name)}</div><div><b>${f0(dev.memorygb)} GB memory</b>${f0(dev.diskgb)} GB disk</div>
         <div><b>macOS ${esc(dev.macos)}</b>System Sentinel ${esc(dev.app)}</div>
         <div><b>${f0(sto.freegb)} GB free</b>${sto.daysuntilfull != null ? `full in ${f0(sto.daysuntilfull)} days` : "not filling up"}</div>
         <div><b>Battery ${bat == null ? "–" : f0(bat) + "%"}</b>${i.cycles == null ? "" : f0(num(i.cycles)) + " cycles"}</div>

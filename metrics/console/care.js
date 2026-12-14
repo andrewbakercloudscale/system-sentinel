@@ -99,7 +99,7 @@ function findings(m, ctx) {
   else if (m.slow_pct >= 10) f("experience", 2, "Often slow", `Slow (score under 70) ${f0(m.slow_pct)}% of the time in use.`, "Call: check the causes below.", "Ask when it is slowest: mornings, calls, builds?");
   if (m.delta != null && m.delta <= -8) f("experience", 2, "Got worse", `Down ${f0(-m.delta)} points on the period before.`, "Look at What changed on their page.", "Ask if anything changed: an update, a new app, working from somewhere else.");
   // Hardware
-  if (gen === "Intel") f("hardware", m.res.cpu < 80 || m.score < 80 ? 3 : 2, "Intel Mac: replace", `${esc(m.model)} with ${esc(m.chip)}, ${age}+ years old. Apple silicon does the same work at a fraction of the power.`, "Replace with an Apple silicon Mac.", null);
+  if (gen === "Intel") f("hardware", m.res.cpu < 80 || m.score < 80 ? 3 : 2, "Intel Mac: replace", `${esc(macType(m.model, m.chip).name)} with ${esc(m.chip)}, ${age}+ years old. Apple silicon does the same work at a fraction of the power.`, "Replace with an Apple silicon Mac.", null);
   else if (age != null && age >= 5) f("hardware", 2, "Due for refresh", `${gen} generation, about ${age} years old.`, "Add to the next refresh round.", null);
   if (m.memgb <= 8 && (m.res.mem < 80 || swapH > 60 || oomTxt)) f("hardware", m.res.mem < 70 ? 3 : 2, `${f0(m.memgb)} GB is not enough`, `Memory score ${f0(m.res.mem)}; swaps ${mb(swapH)} an hour back from disk.${oomTxt}`, "Upgrade to 16 GB or more, or hand them a Mac with memory to spare.", "Ask which apps they keep open together.");
   else if (m.res.mem < 70 || oomTxt) f("hardware", 2, "Short of memory", `${f0(m.memgb)} GB; memory score ${f0(m.res.mem)}; swaps ${mb(swapH)} an hour.${oomTxt}`, m.mem_app ? `See if ${esc(m.mem_app)} can be tamed first; otherwise more memory.` : "More memory, or fewer heavy apps at once.", "Ask which apps they keep open together.");
@@ -339,7 +339,7 @@ function diagnosisCard(me, ctx, macs, j, tl, serial) {
   for (const q of [...fs.map(x => x.ask).filter(Boolean), ...cats.flatMap(c => ASK[c])]) if (!seen.has(topic(q)) && asks.length < 5) { seen.add(topic(q)); asks.push(q); }
   const cmp = (label, mine, theirs) => { const d = mine - theirs; return `<div class="cmp"><span>${label}</span>${badge(mine)}<span class="${Math.abs(d) < 3 ? "muted" : d < 0 ? "bad" : "good"}">${Math.abs(d) < 3 ? "same as peers" : `${d < 0 ? "▼" : "▲"} ${f0(Math.abs(d))} vs peers`}</span></div>`; };
   const verdict = !peer ? "" : me.score < peer.score - 5 ? "This Mac does worse than Macs like it: look at this person's setup, apps and network." : me.score <= 75 && peer.score <= 78 ? "Macs like this one all struggle: the hardware is the limit." : "In line with Macs like it.";
-  const notes = [`${me.person} (${serial}), ${me.model}, ${me.chip}, ${f0(me.memgb)} GB, macOS ${me.macos}`, `Score ${f0(me.score)} over ${periodText()}; slow ${f0(me.slow_pct)}% of the time.`,
+  const notes = [`${me.person} (${serial}), ${macType(me.model, me.chip).name}, ${me.chip}, ${f0(me.memgb)} GB, macOS ${me.macos}`, `Score ${f0(me.score)} over ${periodText()}; slow ${f0(me.slow_pct)}% of the time.`,
     ...fs.map(x => `- ${SEV[x.sev]}: ${x.title}. ${x.why} Next: ${x.action}`.replace(/<[^>]+>/g, "")),
     ...(changes.length ? ["Changes: " + changes.map(c => `${c.name} ${c.from} → ${c.to} (${when(c.at)})`).join("; ")] : [])].join("\n");
   return `<div class="card diag">
