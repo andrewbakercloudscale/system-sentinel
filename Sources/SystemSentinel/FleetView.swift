@@ -25,6 +25,7 @@ struct FleetView: View {
                     .pickerStyle(.segmented).labelsHidden()
                     .disabled(store.last == nil)
                     if let r = report {
+                        ExperienceCard(report: r, source: showDraft || store.last == nil ? "this window so far" : "this report")
                         summary(r)
                         network(r)
                         apps(r)
