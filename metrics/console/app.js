@@ -155,7 +155,7 @@ async function fleet() {
   for (const r of j.macs) (r.period === "now" ? now : before).set(r.serial, r);
   const macs = [...now.values()].map(r => {
     const m = { ...r };
-    for (const k of Object.keys(m)) if (!["serial", "period", "person", "department", "office", "model", "chip", "macos", "app", "last_seen"].includes(k)) m[k] = num(m[k]);
+    for (const k of Object.keys(m)) if (!["serial", "period", "person", "department", "office", "model", "chip", "macos", "app", "last_seen", "fda"].includes(k)) m[k] = num(m[k]);
     const b = before.get(r.serial);
     m.before = b ? num(b.score) : null;
     m.delta = m.before == null ? null : m.score - m.before;
@@ -163,6 +163,7 @@ async function fleet() {
     m.beforeParts = b ? Object.fromEntries(CK.map(k => [k, num(b["p_" + k])])) : null;
     return withRes(m);
   });
+  attachExtras(macs, j);
   const dl = $("#people");
   dl.innerHTML = macs.map(m => `<option value="${esc(m.person)} · ${esc(m.serial)}">`).join("");
   state.fleet = macs;
@@ -350,6 +351,14 @@ async function overview() {
   const res = fleetRes(macs);
   const inc = incidents(heat);
   const top = CK.reduce((a, k) => (parts[k] > parts[a] ? k : a), CK[0]);
+  const ctx = careContext(macs);
+  for (const m of macs) { m.fs = findings(m, ctx); m.prio = priority(m, m.fs); }
+  const desk = [
+    { l: "To call", v: macs.filter(m => needsCall(m, m.fs)).length, s: "Struggling, or a problem a call can fix", h: "#calls" },
+    { l: "Fix remotely", v: macs.filter(m => m.fs.some(x => x.how === "remote")).length, s: "Updates and settings to push through MDM", h: "#calls" },
+    { l: "Needs new hardware", v: macs.filter(m => m.fs.some(x => x.how === "plan" && x.sev >= 2)).length, s: "Replace, more memory or battery", h: "#refresh" },
+    { l: "Got worse", v: macs.filter(m => m.delta <= -8).length, s: "Down 8+ points on the period before", h: "#macs" },
+  ];
   const lists = [
     { title: "Needs more memory", why: "8 or 16 GB Macs losing the most to memory pressure.",
       rows: macs.filter(m => m.p_mem >= 6 && m.memgb <= 16).sort((a, b) => b.p_mem - a.p_mem), val: m => `${f0(m.memgb)} GB ${badge(m.res.mem)}` },
@@ -372,6 +381,7 @@ async function overview() {
       <div class="card kpi"><div class="l">Struggling Macs</div><div class="v ${slow.length ? "bad" : "good"}">${slow.length}</div><div class="s">Score under 70. <a href="#issues">See issues</a></div></div>
       <div class="card kpi"><div class="l">In use now</div><div class="v">${nowCount}</div><div class="s">Reported in the last 15 minutes</div></div>
     </div>
+    <div class="grid g4 desk">${desk.map(d => `<a class="card kpi pick" href="${d.h}"><div class="l">${d.l}</div><div class="v">${d.v}</div><div class="s">${d.s} →</div></a>`).join("")}</div>
     <div class="grid g2">
       <div class="card">${cardHead("Where the points go", "Each Mac starts every 2 minutes on 100. Average points lost, by cause.")}${causeBar(parts)}
         <div class="callout">${parts[top] > 0.5 ? `<b>${CAUSES[top].name}</b> costs the most. ${CAUSES[top].what}` : "Nothing is costing much right now."}</div></div>
@@ -387,7 +397,10 @@ async function overview() {
 function groupTrend(el, heat, key) {
   const palette = ["--cpu", "--net", "--mem", "--heat", "--wifi", "--lan", "--good", "--dns"].map(css);
   const byG = new Map(), rowAt = new Map();
+  // An hour with only a Mac or two in a group (evenings) is noise, not a trend: leave it out.
+  const most = new Map(); for (const r of heat) most.set(r.grp, Math.max(most.get(r.grp) || 0, num(r.macs) || 0));
   for (const r of heat) {
+    if ((num(r.macs) || 0) < Math.max(2, 0.25 * most.get(r.grp))) continue;
     const t = new Date(r.h.replace(" ", "T") + ":00Z");
     if (!byG.has(r.grp)) byG.set(r.grp, []);
     byG.get(r.grp).push([t, num(r[key])]);
@@ -477,13 +490,64 @@ function heatColor(v, m) {
   return `hsl(${hue.toFixed(0)} 70% ${light}%)`;
 }
 let heatMetric = "score";
+let heatWho = "groups";
+// Who to call: every Mac by the share of its time in use that was slow (across) and how far its
+// average score is under 100 (up). Top right first. The lines sit at the worst quarter of the
+// fleet, so there is always someone to start with, but never below 5% slow or a score of 92.
+function whoToCall(el, macs) {
+  const pts = macs.filter(m => m.reports >= 5 && m.score != null).map(m => ({ m,
+    x: m.slow_pct || 0,
+    y: Math.max(0, 100 - m.score), h: (m.awake_min || 0) / 60, k: topCause(m) }));
+  if (!pts.length) { el.innerHTML = `<p class="empty">No Macs reporting in this period.</p>`; return { call: [], X0: 0, Y0: 0 }; }
+  const W = el.clientWidth || 900, narrow = W < 600, H = narrow ? 320 : 400, L = 48, R = 16, T = 16, B = 40;
+  const xmax = Math.max(10, ...pts.map(p => p.x)) * 1.08, ymax = Math.max(20, ...pts.map(p => p.y)) * 1.1;
+  const x = v => L + (W - L - R) * v / xmax, y = v => T + (H - T - B) * (1 - v / ymax);
+  const hmax = Math.max(...pts.map(p => p.h), 1), r = p => (narrow ? 4 : 5) + (narrow ? 8 : 13) * Math.sqrt(p.h / hmax);
+  const q3 = a => { const v = [...a].sort((p, q) => p - q); return v[Math.floor(v.length * .75)] ?? 0; };
+  const X0 = Math.max(5, q3(pts.map(p => p.x))), Y0 = Math.max(8, q3(pts.map(p => p.y)));
+  const call = pts.filter(p => p.x >= X0 && p.y >= Y0).sort((a, b) => b.x * b.y - a.x * a.y);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" height="${H}">`;
+  svg += `<rect x="${x(X0)}" y="${T}" width="${W - R - x(X0)}" height="${y(Y0) - T}" fill="var(--bad-bg)" opacity=".55"/>`;
+  svg += `<text class="axis" x="${W - R - 6}" y="${T + 16}" text-anchor="end" font-weight="700">Call first</text>`;
+  const xs = xmax > 60 ? 20 : xmax > 25 ? 10 : 5;
+  for (let v = 0; v <= xmax; v += xs) svg += `<line class="gridline" x1="${x(v)}" x2="${x(v)}" y1="${T}" y2="${H - B}"/><text class="axis" x="${x(v)}" y="${H - B + 16}" text-anchor="middle">${v}%</text>`;
+  for (let v = 0; v <= ymax; v += ymax > 60 ? 20 : 10) svg += `<line class="gridline" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${f0(100 - v)}</text>`;
+  svg += `<line x1="${x(X0)}" x2="${x(X0)}" y1="${T}" y2="${H - B}" stroke="var(--muted)" stroke-dasharray="4 4"/><line x1="${L}" x2="${W - R}" y1="${y(Y0)}" y2="${y(Y0)}" stroke="var(--muted)" stroke-dasharray="4 4"/>`;
+  svg += `<text class="axis" x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">Share of their time in use that was slow (score under 70) →</text>`;
+  svg += `<text class="axis" transform="translate(12 ${(T + H - B) / 2}) rotate(-90)" text-anchor="middle">Average score, worse ↑</text>`;
+  const order = [...pts].sort((a, b) => a.x * a.y - b.x * b.y);
+  order.forEach((p, i) => { svg += `<circle data-i="${pts.indexOf(p)}" cx="${x(p.x).toFixed(1)}" cy="${y(p.y).toFixed(1)}" r="${r(p).toFixed(1)}" fill="var(--${p.k || "good"})" fill-opacity=".75" stroke="var(--panel)" stroke-width="1.5" style="cursor:pointer"/>`; });
+  // Names for the worst few, nudged down when two would overlap.
+  const placed = [];
+  for (const p of call.slice(0, narrow ? 5 : 9)) {
+    let ly = y(p.y) + r(p) + 14; const lx = x(p.x);
+    while (placed.some(q => Math.abs(q.x - lx) < 120 && Math.abs(q.y - ly) < 15)) ly += 15;
+    placed.push({ x: lx, y: ly });
+    svg += `<text x="${lx}" y="${ly}" text-anchor="${lx > W - 90 ? "end" : "middle"}" font-size="13" font-weight="700" fill="var(--text)" paint-order="stroke" stroke="var(--panel)" stroke-width="3" style="pointer-events:none">${esc(p.m.person)}</text>`;
+  }
+  svg += "</svg>";
+  el.innerHTML = `<div class="chart">${svg}</div><div class="legend">${CK.map(k => `<span class="cause"><i style="background:var(--${k})"></i>${CAUSES[k].name}</span>`).join("")}<span class="cause"><i style="background:var(--good)"></i>No main cause</span><span class="muted">Size: hours in use</span></div>`;
+  el.querySelectorAll("circle").forEach(c => {
+    const p = pts[+c.dataset.i];
+    c.onmousemove = e => showTip(e, `<b>${esc(p.m.person)}</b>${esc(p.m.model || "")}, ${f0(p.m.memgb)} GB · ${esc(p.m[state.by] || "")}<br>Score <span class="${scoreClass(p.m.score)}" style="font-weight:700">${f0(p.m.score)}</span>, slow ${f0(p.x)}% of the time (${hrsOf(p.x / 100 * p.h * 60)} of ${hrsOf(p.h * 60)} in use)${p.k ? `<br>Main cause: ${causeTag(p.k)}` : ""}<br><span class="muted">Click for this Mac</span>`);
+    c.onmouseleave = hideTip;
+    c.onclick = () => { hideTip(); location.hash = `#mac/${p.m.serial}`; };
+  });
+  return { call, X0, Y0 };
+}
+const hrsOf = m => (m >= 90 ? `${f1(m / 60)} h` : `${f0(m)} min`);
 async function heatView() {
-  const heat = (await api("heat")).heat;
+  const people = heatWho === "people";
+  const [heat, macs] = await Promise.all([api("heat", people ? { by: "person" } : {}).then(j => j.heat), people ? fleet() : null]);
+  // People: one row each, labelled by name, worst first (the API's order is by slow time).
+  const label = new Map(heat.map(r => [r.grp, r.person || r.grp]));
+  const slowOf = new Map(heat.map(r => [r.grp, num(r.slow)]));
   const hours = [...new Set(heat.map(r => r.h))].sort();
   const daily = state.days > 7;
   const cols = daily ? [...new Set(hours.map(h => h.split(" ")[0]))] : hours;
   const key = r => (daily ? r.h.split(" ")[0] : r.h);
-  const groups = [...new Set(heat.map(r => r.grp))].sort();
+  const groups = people ? [...new Set(heat.map(r => r.grp))].sort((a, b) => slowOf.get(b) - slowOf.get(a) || label.get(a).localeCompare(label.get(b)))
+    : [...new Set(heat.map(r => r.grp))].sort();
   const cells = new Map();
   for (const r of heat) { const k = r.grp + "|" + key(r); if (!cells.has(k)) cells.set(k, []); cells.get(k).push(r); }
   const avg = (rows, f) => { const v = rows.map(f).filter(x => x != null && !isNaN(x)); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
@@ -493,7 +557,7 @@ async function heatView() {
   let html = `<div class="heat" style="grid-template-columns: auto repeat(${cols.length}, ${cw}px)"><div></div>`;
   let lastLab = -9; cols.forEach((c, i) => { const newDay = (i === 0 || c.slice(0, 10) !== cols[i - 1].slice(0, 10)) && i - lastLab >= 4 && (lastLab = i, true); const lab = daily ? (i % 7 === 0 ? c.slice(5) : "") : newDay ? hourLabel(c).replace(/ \d\d:00$/, "").replace(/ \w+$/, "") : ""; html += `<div class="hdr">${esc(lab)}</div>`; });
   for (const g of groups) {
-    html += `<div class="row">${esc(g)}</div>`;
+    html += people ? `<div class="row"><a href="#mac/${esc(g)}">${esc(label.get(g))}</a></div>` : `<div class="row">${esc(g)}</div>`;
     for (const c of cols) {
       const rows = cells.get(g + "|" + c);
       const v = rows ? avg(rows, m.get) : null;
@@ -503,14 +567,23 @@ async function heatView() {
   }
   html += "</div>";
   const btn = k => `<button data-m="${k}" class="${k === heatMetric ? "on" : ""}">${HEAT_METRICS[k].label.replace(/ \(.*/, "")}</button>`;
-  const inc = incidents(heat);
-  view().innerHTML = pageHead("Heat map", `${state.by === "office" ? "Offices" : "Departments"} by ${daily ? "day" : "hour"}, ${esc(tz())} time. ${matchMedia("(hover: hover)").matches ? "Hover" : "Tap"} a square for details. Grey: no Macs in use.`) + `
-    <div class="card"><div class="seg">${["score", "rnet", "rmem", "rcpu"].map(btn).join("")}<span class="gap"></span>${["lat", "loss", "down", "mem", "cpu"].map(btn).join("")}</div>
+  const inc = people ? [] : incidents(heat);
+  const who = `<div class="seg" style="margin-bottom:16px"><button data-w="groups" class="${people ? "" : "on"}">${state.by === "office" ? "Offices" : "Departments"}</button><button data-w="people" class="${people ? "on" : ""}">People</button></div>`;
+  view().innerHTML = pageHead("Heat map", `${people ? `The ${groups.length} people slow the longest` : state.by === "office" ? "Offices" : "Departments"} by ${daily ? "day" : "hour"}, ${esc(tz())} time. ${matchMedia("(hover: hover)").matches ? "Hover" : "Tap"} a square for details. Grey: not in use.`) + who +
+    (people ? `<div class="card">${cardHead("Who to call", "Every Mac: how much of its time in use was slow, against its average score. Start at the top right. Click a dot for that Mac.")}<div id="wtc"></div></div>
+    <div class="card" id="callfirst"></div>` : "") + `
+    <div class="card">${people ? cardHead("Hour by hour", "Worst first. Click a name for that Mac.") : ""}<div class="seg">${["score", "rnet", "rmem", "rcpu"].map(btn).join("")}<span class="gap"></span>${["lat", "loss", "down", "mem", "cpu"].map(btn).join("")}</div>
     <div class="scroll">${html}</div>
     <div class="scale"><span>${m.good === "high" ? "Worse" : "Better"}: ${m.fmt(m.lo)}</span><div class="bar" style="background:linear-gradient(90deg, ${heatColor(m.lo, m)}, ${heatColor((m.lo + m.hi) / 2, m)}, ${heatColor(m.hi, m)})"></div><span>${m.fmt(m.hi)}+ ${m.label.replace(/.*\(|\)/g, "").replace(/ score$/, "").replace(/^(Network|Memory|Processor|Experience)$/, "score")}</span></div>
     ${narrow ? `<p class="muted" style="margin-top:8px">Swipe the squares sideways for other days.</p>` : ""}</div>
-    <div class="card">${cardHead(`Incidents ${count(inc.length)}`, `Runs of hours when a whole ${gw()} scored under 75.`)}${inc.map(incidentRow).join("") || `<p class="empty">None in this period.</p>`}</div>`;
-  view().querySelectorAll(".seg button").forEach(b => b.onclick = () => { heatMetric = b.dataset.m; heatView(); });
+    ${people ? "" : `<div class="card">${cardHead(`Incidents ${count(inc.length)}`, `Runs of hours when a whole ${gw()} scored under 75.`)}${inc.map(incidentRow).join("") || `<p class="empty">None in this period.</p>`}</div>`}`;
+  view().querySelectorAll(".seg button[data-m]").forEach(b => b.onclick = () => { heatMetric = b.dataset.m; heatView(); });
+  view().querySelectorAll(".seg button[data-w]").forEach(b => b.onclick = () => { heatWho = b.dataset.w; heatView(); });
+  if (people) {
+    const { call, X0, Y0 } = whoToCall($("#wtc"), macs);
+    $("#callfirst").innerHTML = cardHead(`Call first ${count(call.length)}`, `Slow ${f0(X0)}% of the time or more, and an average score of ${f0(100 - Y0)} or less: the shaded corner. Most affected first.`) +
+      (call.length ? `<ul class="people">${call.slice(0, 12).map(p => personRow(p.m, `${badge(p.m.score)} <span class="muted">slow ${f0(p.x)}% of the time</span> ${causeTag(p.k)}`)).join("")}</ul>` : `<p class="empty">Nobody in this period.</p>`);
+  }
   view().querySelectorAll(".cell[data-c]").forEach(el => {
     el.onmousemove = e => {
       const rows = cells.get(el.dataset.g + "|" + el.dataset.c);
@@ -640,6 +713,9 @@ async function appsView() {
   const [j, macs] = await Promise.all([api("apps"), fleet()]);
   const base = fleetScore(macs);
   const apps = j.apps.map(r => { const o = { ...r }; for (const k of Object.keys(o)) if (!["name", "latest"].includes(k)) o[k] = num(o[k]); return o; });
+  // Per person per day, from the days each person used the app.
+  const days = new Map((j.appdays || []).map(r => [r.name, { macdays: num(r.macdays), reports: num(r.reports), inuse: num(r.inuse) }]));
+  for (const a of apps) { const d = days.get(a.name); a.daymin = d && d.macdays ? d.reports * 2 / d.macdays : null; a.dayshare = d && d.inuse ? d.reports / d.inuse * 100 : null; a.daysUsed = d ? d.macdays / Math.max(1, a.macs) : null; }
   const fl = j.fleet && j.fleet[0] ? Object.fromEntries(Object.entries(j.fleet[0]).map(([k, v]) => [k, num(v)])) : null;
   const vers = (j.versions || []).map(r => ({ ...r, macs: num(r.macs), reports: num(r.reports), cpu: num(r.cpu), mem: num(r.mem), gpu: num(r.gpu), score: num(r.score) }));
   const crashes = j.crashes.map(r => ({ ...r, macs: num(r.macs), n: num(r.n) }));
@@ -648,20 +724,20 @@ async function appsView() {
     `<div class="seg" style="margin-bottom:16px">${Object.entries(tabs).map(([k, v]) => `<button data-t="${k}" class="${k === appsTab ? "on" : ""}">${v}</button>`).join("")}</div><div id="apptab"></div>`;
   view().querySelectorAll("[data-t]").forEach(b => b.onclick = () => { location.hash = `#apps/${b.dataset.t}`; });
   const el = $("#apptab");
-  const busy = r => r.reports * 2;   // minutes in reports where the app stood out
   const hrs = m => (m >= 90 ? `${f1(m / 60)} h` : `${f0(m)} min`);
   if (appsTab === "usage") {
     const byMacs = [...apps].sort((a, b) => b.macs - a.macs).slice(0, 12);
-    const byTime = [...apps].sort((a, b) => b.reports - a.reports).slice(0, 12);
+    const byTime = [...apps].filter(a => a.daymin != null).sort((a, b) => b.daymin - a.daymin).slice(0, 12);
     el.innerHTML = `<div class="grid g2">
       <div class="card">${cardHead("On the most Macs", `Share of the ${macs.length} Macs reporting.`)}${barList(byMacs, r => r.macs, r => `${r.macs} <span class="muted">${f0(r.macs / Math.max(1, macs.length) * 100)}%</span>`, "--accent")}</div>
-      <div class="card">${cardHead("Busy the longest", "Time the app was doing noticeable work, all Macs together.")}${barList(byTime, r => r.reports, r => hrs(busy(r)), "--cpu", r => `${hrs(busy(r) / Math.max(1, r.macs))} per Mac`)}</div>
+      <div class="card">${cardHead("Busy per person per day", "On a day someone uses it: how long it was doing noticeable work, and the share of their time on the Mac.")}${barList(byTime, r => r.daymin, r => hrs(r.daymin), "--cpu", r => `${f0(r.dayshare)}% of their day · ${r.macs} people`)}</div>
     </div><div class="card">${cardHead("Every app", `"Score while running" below the fleet's ${f0(base)} means Macs do worse with it open.`)}<div id="t"></div></div>`;
     table($("#t"), apps, [
       { key: "name", label: "App", fmt: r => `<b>${esc(r.name)}</b>` },
       { key: "macs", label: "Macs", num: true, fmt: r => `${r.macs} <span class="muted">${f0(r.macs / Math.max(1, macs.length) * 100)}%</span>` },
-      { key: "reports", label: "Busy time", num: true, fmt: r => hrs(busy(r)) },
-      { key: "per", label: "Per Mac", num: true, sort: r => r.reports / Math.max(1, r.macs), fmt: r => hrs(busy(r) / Math.max(1, r.macs)) },
+      { key: "daymin", label: "Per person per day", num: true, fmt: r => (r.daymin == null ? "–" : hrs(r.daymin)) },
+      { key: "dayshare", label: "Share of their day", num: true, fmt: r => (r.dayshare == null ? "–" : `${f0(r.dayshare)}%`) },
+      { key: "daysUsed", label: "Days used", num: true, fmt: r => (r.daysUsed == null ? "–" : `${f1(r.daysUsed)} of ${state.days}`) },
       { key: "versions", label: "Versions", num: true },
       { key: "score", label: "Score while running", num: true, fmt: r => badge(r.score) },
     ], { sort: "macs", dir: -1 });
@@ -787,11 +863,12 @@ async function insightsView() {
 
 // ---------------- Macs ----------------
 async function macsView(filter = "") {
-  const macs = await fleet();
+  const { macs } = await careData();
   const f = filter.toLowerCase(), squashed = f.replace(/[\s-]/g, "");
   const rows = f ? macs.filter(m => [m.person, m.serial, m.office, m.department, m.model].some(x => String(x || "").toLowerCase().includes(f))
     || (squashed.length >= 4 && String(m.serial || "").toLowerCase().includes(squashed))) : macs;
-  view().innerHTML = pageHead(`Macs ${count(rows.length)}`, `Lowest score first. Click a Mac for its page.`, `<input id="mf" type="search" placeholder="Filter by name, support code, office, model" value="${esc(filter)}">`) + `<div class="card"><div id="mt"></div></div>`;
+  view().innerHTML = pageHead(`People ${count(rows.length)}`, `Help a caller: type their name, serial or support code, then open their page for a diagnosis. Lowest score first.`) +
+    `<div class="card caller"><label for="mf">Who is calling?</label><input id="mf" type="search" autocomplete="off" placeholder="Name, serial, support code, office or model" value="${esc(filter)}"></div><div class="card"><div id="mt"></div></div>`;
   $("#mf").oninput = e => { clearTimeout(macsView.t); macsView.t = setTimeout(() => macsView(e.target.value).then(() => { const i = $("#mf"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }), 200); };
   table($("#mt"), rows, [
     { key: "person", label: "Person", fmt: r => `<span class="pc">${avatar(r.person)}<span><b>${esc(r.person)}</b><span class="sub">${esc(r.serial)}</span></span></span>` },
@@ -802,7 +879,7 @@ async function macsView(filter = "") {
     { key: "rmem", label: "Memory", num: true, sort: r => r.res.mem, fmt: r => badge(r.res.mem) },
     { key: "rcpu", label: "Processor", num: true, sort: r => r.res.cpu, fmt: r => badge(r.res.cpu) },
     { key: "free_gb", label: "Free disk", num: true, fmt: r => badge(r.res.disk, `${f0(r.free_gb)} GB`) },
-    { key: "cause", label: "Main cause", fmt: r => causeTag(r.cause), sort: r => r.cause || "" },
+    { key: "fs", label: "Findings", sort: r => r.prio, fmt: r => `<span class="fpills">${r.fs.filter(x => x.sev >= 2).slice(0, 2).map(sevPill).join("") || `<span class="muted">None</span>`}</span>` },
     { key: "battery", label: "Battery", num: true, fmt: r => r.battery == null ? "–" : `<span class="${r.battery < 80 ? "warn" : ""}">${f0(r.battery)}%</span>` },
     { key: "crashes", label: "Crashes", num: true, fmt: r => (r.crashes ? `<span class="bad">${f0(r.crashes)}</span>` : "0") },
     { key: "last_seen", label: "Last seen", fmt: r => esc(ago(r.last_seen)), sort: r => r.last_seen },
@@ -810,7 +887,8 @@ async function macsView(filter = "") {
 }
 
 async function macView(serial) {
-  const [j, macs] = await Promise.all([api("device", { serial }), fleet().catch(() => [])]);
+  const [j, care] = await Promise.all([api("device", { serial }), careData().catch(() => ({ macs: [], ctx: {} }))]);
+  const macs = care.macs;
   const i = j.info[0] || {};
   if (!i.last_seen) { view().innerHTML = pageHead(esc(serial), "No reports from this Mac in the period.", `<a href="#macs">All Macs</a>`); return; }
   const lc = o => (o ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k.toLowerCase(), v])) : null);
@@ -843,6 +921,7 @@ async function macView(serial) {
         <div><b>Battery ${bat == null ? "–" : f0(bat) + "%"}</b>${i.cycles == null ? "" : f0(num(i.cycles)) + " cycles"}</div>
         <div><b>Last seen ${esc(ago(i.last_seen))}</b>${esc(when(i.last_seen))}</div>
       </div></div>
+    ${diagnosisCard(me, care.ctx, macs, j, tl, serial)}
     <div class="card">${cardHead(`Why it scores ${f0(score)}`, "Average points lost per 2-minute report, by cause.")}${causeBar(parts)}
       <div class="callout">${parts[top] > 1 ? `<b>${CAUSES[top].name}</b>: ${CAUSES[top].what}` : "Nothing is costing this Mac much."} ${change}</div></div>
     <div class="grid g2">
@@ -861,6 +940,7 @@ async function macView(serial) {
     ${scan ? `<div class="card">${cardHead("Storage scan", `From ${esc(when(scan.at))}${scan.fulldiskaccess ? "" : ", without Full Disk Access, so some folders are missing"}. ${scan.localsnapshots ? `${scan.localsnapshots} local Time Machine snapshots.` : ""}`)}
       <div class="grid g2"><div><h3>Biggest folders</h3><ul class="list">${Object.entries(scan.folders || {}).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, v]) => `<li><span>${esc(folder(k))}</span><b>${f1(v)} GB</b></li>`).join("")}</ul></div>
       <div><h3>Could be cleaned up</h3><ul class="list">${Object.entries(scan.recoverable || {}).filter(([, v]) => v.gb >= 0.05).sort((a, b) => b[1].gb - a[1].gb).map(([k, v]) => `<li><span>${esc(folder(k))}</span><b>${f1(v.gb)} GB</b></li>`).join("") || `<li class="empty">Nothing.</li>`}</ul></div></div></div>` : ""}`;
+  wireDiagnosis();
   const C = n => css(n);
   lineChart($("#c-score"), [{ name: "Score", color: C("--accent"), points: S("score") }], { min: 0, max: 100, fmt: f0,
     extra: t => { const r = tl.find(r => +r.t === t); if (!r) return ""; const c = topCause(r); return c ? `<div>Main cause: ${causeTag(c)}</div>` : ""; } });
@@ -912,6 +992,8 @@ async function route() {
   try {
     if (h === "overview") await overview();
     else if (h === "issues") await issuesView();
+    else if (h === "calls") await callsView();
+    else if (h === "refresh") await refreshView();
     else if (h === "insights") await insightsView();
     else if (h === "heat") await heatView();
     else if (h === "network") await networkView();

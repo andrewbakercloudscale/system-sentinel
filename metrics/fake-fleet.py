@@ -18,6 +18,8 @@ console has something to find:
   - 8 GB Macs with heavy use swapping; 64 GB Macs mostly idle (over-specced)
   - a few disks nearly full, a few worn batteries, Docker and Xcode filling developer Macs
   - people on phone hotspots and Zscaler
+  - an ageing tail: Intel MacBook Pros and 8 GB M1 Airs, some stuck on older macOS
+  - Macs never restarted, weak home Wi-Fi, old Chrome and System Sentinel versions
 """
 import argparse, csv, gzip, json, math, os, random, shutil, subprocess, sys
 from datetime import datetime, timedelta, timezone
@@ -35,6 +37,9 @@ PERSONAS = {
 }
 MODELS = {8: ("Mac14,2", "Apple M2"), 16: ("Mac15,3", "Apple M3"), 32: ("Mac15,8", "Apple M3 Pro"),
           36: ("Mac15,7", "Apple M3 Pro"), 64: ("Mac15,9", "Apple M3 Max")}
+# Older hardware: (model, chip, memory GB). Intel and M1 are the refresh candidates.
+OLD = [("MacBookPro16,1", "Intel Core i7", 16), ("MacBookPro16,2", "Intel Core i5", 16),
+       ("MacBookAir10,1", "Apple M1", 8), ("MacBookPro17,1", "Apple M1", 8), ("MacBookPro17,1", "Apple M1", 16)]
 OFFICES = ["Cape Town HQ", "Stellenbosch", "Johannesburg"]
 DEPTS = ["Finance", "Engineering", "Design", "Sales", "Operations", "Risk", "HR"]
 APPS = {
@@ -80,6 +85,9 @@ def make_macs(n, rnd):
         if p == "developer" and rnd.random() < .2:
             mem = 16
         model, chip = MODELS[mem]
+        old = rnd.random() < .3
+        if old:
+            model, chip, mem = rnd.choice(OLD)
         disk = rnd.choice([256, 512, 512, 1024]) if mem >= 16 else rnd.choice([256, 256, 512])
         macs.append({
             "id": f"{PREFIX}{i:04d}", "person": f"Test User {i:02d}", "dept": rnd.choice(DEPTS), "persona": p,
@@ -88,7 +96,10 @@ def make_macs(n, rnd):
             "used": disk * rnd.uniform(.35, .7) if rnd.random() > .08 else disk * rnd.uniform(.93, .97),
             "growth": rnd.uniform(.05, .6) if p != "developer" else rnd.uniform(.5, 3),
             "health": rnd.choice([100, 98, 95, 91, 88]) if rnd.random() > .1 else rnd.choice([72, 76, 79]),
-            "cycles": rnd.randint(40, 600), "macos": rnd.choice(["15.2", "15.2", "15.1.1", "14.7.2"]),
+            "cycles": rnd.randint(600, 1300) if old else rnd.randint(40, 600),
+            "macos": rnd.choice(["13.7.2", "14.7.2"]) if "Intel" in chip and rnd.random() < .6 else rnd.choice(["15.2", "15.2", "15.2", "15.1.1", "14.7.2"]),
+            "never_restart": rnd.random() < .15, "weak_home_wifi": rnd.random() < .15,
+            "old_chrome": rnd.random() < .12, "app": "1.0.12" if rnd.random() < .1 else "1.0.14",
             "zscaler": rnd.random() < .8, "hotspot": rnd.random() < .15, "chrome_crashy": rnd.random() < .18,
             "start": rnd.uniform(7, 9), "end": rnd.uniform(16.5, 18.5), "evening": rnd.random() < .25,
         })
@@ -105,6 +116,15 @@ def awake(m, t):
     return m["start"] <= h < m["end"] or (m["evening"] and 20 <= h < 22)
 
 
+def uptime(m, t0, rnd, state):
+    """Hours since restart: most Macs restart over the weekend, some never do."""
+    if "boot" not in state:
+        state["boot"] = t0 - timedelta(hours=rnd.uniform(300, 900) if m["never_restart"] else rnd.uniform(2, 60))
+    if not m["never_restart"] and t0.astimezone(SAST).weekday() == 0 and (t0 - state["boot"]).days >= 2:
+        state["boot"] = t0 - timedelta(minutes=rnd.uniform(5, 60))
+    return (t0 - state["boot"]).total_seconds() / 3600
+
+
 def window(m, t0, rnd, state, outage):
     local = t0.astimezone(SAST)
     p = PERSONAS[m["persona"]]
@@ -117,6 +137,8 @@ def window(m, t0, rnd, state, outage):
     cpu = [max(1, min(100, rnd.gauss(p[1] * busy, p[1] * .4))) for _ in range(40)]
     if m["persona"] == "developer" and rnd.random() < .1:
         cpu = [min(100, c + 50) for c in cpu]          # a build
+    if "Intel" in m["chip"]:
+        cpu = [min(100, c * 1.7) for c in cpu]          # the same work costs an Intel Mac far more
     if zs_new:
         cpu = [min(100, c + rnd.uniform(5, 10)) for c in cpu]
     gpu = [max(0, min(100, rnd.gauss(p[2], p[2] * .5))) for _ in range(40)]
@@ -137,7 +159,7 @@ def window(m, t0, rnd, state, outage):
     start = bat
     bat = max(5, bat - rnd.uniform(.2, .6) * (1.4 if zs_new else 1)) if on_battery else min(100, bat + rnd.uniform(.4, 1.2))
     state["battery"] = bat
-    hot = m["persona"] in ("developer", "designer") and rnd.random() < .08
+    hot = ("Intel" in m["chip"] and rnd.random() < .3) or (m["persona"] in ("developer", "designer") and rnd.random() < .08)
     power = {"onBatteryMinutes": 2.0 if on_battery else 0.0, "batteryStart": int(start), "batteryEnd": int(bat),
              "watts": stat([max(2, rnd.gauss(4 + sum(cpu) / len(cpu) * .4, 2)) for _ in range(12)]),
              "batteryHealth": m["health"], "cycles": m["cycles"], "lowPowerMode": on_battery and bat < 20,
@@ -148,7 +170,7 @@ def window(m, t0, rnd, state, outage):
     for minute in range(2):
         n = {"m": minute, "link": link, "vpn": "Zscaler" if m["zscaler"] else None, "site": site}
         if link == "wifi":
-            rssi = int(rnd.gauss(-58 if site else -64, 6))
+            rssi = int(rnd.gauss(-58 if site else (-76 if m["weak_home_wifi"] else -64), 6))
             n.update(rssi=rssi, noise=-92, band=rnd.choice([5.0, 5.0, 6.0, 2.4]), linkMbps=float(rnd.choice([433, 866, 1200, 144])))
         router = rnd.gauss(4 if link != "hotspot" else 25, 2)
         inet = rnd.gauss(18 if site else 28, 5) + (60 if link == "hotspot" else 0) + (rnd.uniform(8, 20) if zs_new else 0)
@@ -188,7 +210,7 @@ def window(m, t0, rnd, state, outage):
         # name: (CPU % of a core, memory MB low-high, disk reads when short of memory, graphics %, MB down, MB up)
         cpu_m, mem_lo, mem_hi, reads, gpu_m, down, up = APP_PROFILE.get(name, (5, 150, 900, 1, None, 0.5, 0.1))
         cpu_avg = max(.5, rnd.gauss(cpu_m, cpu_m / 4)) + (rnd.uniform(6, 12) if zs_new and name == "Zscaler" else 0)
-        a = {"name": name, "version": "4.5.0.12" if zs_new and name == "Zscaler" else VERSIONS.get(name), "cpuAvg": r(cpu_avg), "cpuMax": r(cpu_avg * rnd.uniform(1.5, 4)),
+        a = {"name": name, "version": "4.5.0.12" if zs_new and name == "Zscaler" else "129.0.6668.101" if name == "Google Chrome" and m["old_chrome"] else VERSIONS.get(name), "cpuAvg": r(cpu_avg), "cpuMax": r(cpu_avg * rnd.uniform(1.5, 4)),
              "memoryMaxMB": r(rnd.uniform(mem_lo, mem_hi), 0),
              "pageInMB": r(rnd.uniform(10, 120) * reads if short else rnd.uniform(0, 4) * reads), "processes": rnd.randint(1, 30 if name == "Google Chrome" else 6)}
         if gpu_m:
@@ -210,8 +232,8 @@ def window(m, t0, rnd, state, outage):
         crashes.append({"name": "Out of memory (JetsamEvent)", "count": 1})
 
     return {"schema": 2, "device": {"id": m["id"], "model": m["model"], "chip": m["chip"], "memoryGB": float(m["mem"]),
-                                    "diskGB": float(m["disk"]), "macOS": m["macos"], "app": "1.0.14",
-                                    "uptimeHours": r(state.setdefault("uptime", rnd.uniform(1, 200)))},
+                                    "diskGB": float(m["disk"]), "macOS": m["macos"], "app": m["app"],
+                                    "uptimeHours": r(uptime(m, t0, rnd, state))},
             "from": t0.strftime("%Y-%m-%dT%H:%M:%SZ"), "to": (t0 + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "awakeMinutes": 2.0, "cpu": stat(cpu), "memory": memory, "gpu": stat(gpu), "power": power,
             "network": net, "storage": storage, "apps": apps, "crashes": crashes}

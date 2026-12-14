@@ -100,8 +100,23 @@ SELECT serial, IF(ts >= from_iso8601_timestamp('{since}'), 'now', 'before') peri
   sum(power.hotminutes) hot_min, sum(power.onbatteryminutes) battery_min,
   sum(reduce(crashes, 0, (a, c) -> a + c.count, a -> a)) crashes,
   approx_percentile(lat, 0.5) lat, avg(loss) loss, approx_percentile(down, 0.5) down, avg(rssi) rssi,
-  count_if(link = 'hotspot') * 100.0 / count(*) hotspot_pct, count_if(vpn IS NOT NULL) * 100.0 / count(*) vpn_pct
-FROM s GROUP BY 1, 2"""}
+  count_if(link = 'hotspot') * 100.0 / count(*) hotspot_pct, count_if(vpn IS NOT NULL) * 100.0 / count(*) vpn_pct,
+  count_if(rssi < -70) * 100.0 / greatest(count(rssi), 1) weak_pct, sum(dnsfail) dnsfail, approx_percentile(lan, 0.5) lan,
+  sum(memory.warningminutes) warn_min, max_by(storage.scan.fulldiskaccess, IF(storage.scan IS NULL, NULL, ts)) fda
+FROM s GROUP BY 1, 2""",
+        # Per Mac, this period: the app that kept the processor busiest and the one that held the
+        # most memory (seen in 10 reports or more), each app's newest version, and crashes by app.
+        "hogs": base(days) + """
+, a AS (SELECT s.serial, x.name, avg(x.cpuavg) cpu, approx_percentile(x.memorymaxmb, 0.5) mem
+          FROM s CROSS JOIN UNNEST(s.apps) AS t(x) GROUP BY 1, 2 HAVING count(*) >= 10)
+SELECT serial, max_by(name, cpu) cpu_app, max(cpu) cpu, max_by(name, mem) mem_app, max(mem) mem FROM a GROUP BY 1""",
+        "appver": base(days) + """
+, v AS (SELECT s.serial, x.name, max_by(x.version, s.ts) version
+          FROM s CROSS JOIN UNNEST(s.apps) AS t(x) WHERE x.version IS NOT NULL GROUP BY 1, 2)
+SELECT serial, array_join(array_agg(name || '=' || version), '|') apps FROM v GROUP BY 1""",
+        "crashapps": base(days) + """
+SELECT serial, c.name, sum(c.count) n FROM s CROSS JOIN UNNEST(s.crashes) AS t(c) GROUP BY 1, 2""",
+    }
 
 
 def q_heat(days, by):
@@ -110,6 +125,17 @@ SELECT {by} grp, date_format(at_timezone(ts, '{TZ}'), '%Y-%m-%d %H') h, count(DI
   avg(score) score, {PARTS}, approx_percentile(lat, 0.5) lat, avg(loss) loss, approx_percentile(down, 0.5) down,
   avg(memory.usedpercent.avg) mem, approx_percentile(cpu.p95, 0.5) cpu
 FROM s GROUP BY 1, 2"""}
+
+
+def q_heat_people(days, top=25):
+    """The heat map by person: the people who were slow longest, hour by hour. Worst first."""
+    return {"heat": base(days) + f"""
+, w AS (SELECT serial, count_if(score < 70) slow, avg(score) avg FROM s GROUP BY serial HAVING count(*) >= 5
+        ORDER BY slow DESC, avg ASC LIMIT {top})
+SELECT s.serial grp, max(s.person) person, max(w.slow) slow, date_format(at_timezone(s.ts, '{TZ}'), '%Y-%m-%d %H') h, 1 macs,
+  avg(s.score) score, {PARTS}, approx_percentile(s.lat, 0.5) lat, avg(s.loss) loss, approx_percentile(s.down, 0.5) down,
+  avg(s.memory.usedpercent.avg) mem, approx_percentile(s.cpu.p95, 0.5) cpu
+FROM s JOIN w ON w.serial = s.serial GROUP BY 1, 4"""}
 
 
 def q_network(days, by):
@@ -139,6 +165,14 @@ SELECT name, count(DISTINCT serial) macs, count(*) reports, approx_percentile(cp
   avg(gpuavg) gpu, count(DISTINCT version) versions, max_by(version, ts) latest, avg(score) score,
   avg(memory.swapinmb) * 30 swap_h, avg(cpu.p95) maccpu, avg(memory.usedpercent.avg) macmem, {PARTS}
 FROM a GROUP BY 1 ORDER BY count(*) * approx_percentile(cpuavg, 0.5) DESC LIMIT 60""",
+        # Per person per day: on the days someone used the app, how long it was busy and what
+        # share of their time in use that was.
+        "appdays": b + """
+, d AS (SELECT serial, date_format(at_timezone(ts, '""" + TZ + """'), '%Y-%m-%d') d, count(*) n FROM s GROUP BY 1, 2)
+, ad AS (SELECT x.name, s.serial, date_format(at_timezone(s.ts, '""" + TZ + """'), '%Y-%m-%d') d, count(*) n
+           FROM s CROSS JOIN UNNEST(s.apps) AS t(x) GROUP BY 1, 2, 3)
+SELECT ad.name, count(*) macdays, sum(ad.n) reports, sum(d.n) inuse
+FROM ad JOIN d ON d.serial = ad.serial AND d.d = ad.d GROUP BY 1""",
         "fleet": b + f"""
 SELECT count(*) reports, avg(score) score, avg(memory.swapinmb) * 30 swap_h, avg(cpu.p95) maccpu,
   avg(memory.usedpercent.avg) macmem, {PARTS} FROM s""",
@@ -219,6 +253,12 @@ FROM s CROSS JOIN UNNEST(s.apps) AS t(x) GROUP BY 1 ORDER BY count(*) * avg(x.cp
         "crashes": b + """
 SELECT c.name, coalesce(c.version, '') version, sum(c.count) n, to_iso8601(max(ts)) last
 FROM s CROSS JOIN UNNEST(s.crashes) AS t(c) GROUP BY 1, 2 ORDER BY n DESC""",
+        # Versions this Mac ran in the period, with when each was first and last seen: what changed.
+        "changes": b + """
+SELECT 'app' kind, x.name name, coalesce(x.version, '') version, to_iso8601(min(ts)) first, to_iso8601(max(ts)) last
+FROM s CROSS JOIN UNNEST(s.apps) AS t(x) WHERE x.version IS NOT NULL GROUP BY 1, 2, 3
+UNION ALL SELECT 'os', 'macOS', device.macos, to_iso8601(min(ts)), to_iso8601(max(ts)) FROM s GROUP BY 1, 2, 3
+UNION ALL SELECT 'app', 'System Sentinel', device.app, to_iso8601(min(ts)), to_iso8601(max(ts)) FROM s GROUP BY 1, 2, 3""",
         "away": b + """
 SELECT away.since since, away.reason reason, to_iso8601(ts) back FROM s WHERE away IS NOT NULL ORDER BY ts DESC LIMIT 200""",
     }
@@ -291,12 +331,14 @@ def handler(event, context):
     except ValueError:
         return reply(400, {"error": "days must be a number"})
     by = q.get("by", "office")
-    if by not in ("office", "department"):
-        return reply(400, {"error": "by must be office or department"})
+    if by not in ("office", "department", "person"):
+        return reply(400, {"error": "by must be office, department or person"})
+    if by == "person" and path != "heat":
+        by = "office"
     if path == "fleet":
         queries = q_fleet(days)
     elif path == "heat":
-        queries = q_heat(days, by)
+        queries = q_heat_people(days) if by == "person" else q_heat(days, by)
     elif path == "network":
         queries = q_network(days, by)
     elif path == "apps":
