@@ -37,7 +37,7 @@ outside it.
 
 | Part | AWS services | What it does |
 |---|---|---|
-| Data bucket | S3 | `raw/` each Mac's uploads (kept 7 days), `merged/` what the console reads (kept 400 days), `directory/` the people list, `athena/` query results (7 days). Encrypted, HTTPS only, no public access. Kept if the stack is deleted. |
+| Data bucket | S3 | `raw/` each Mac's uploads (kept 7 days), `merged/` what the console reads (kept 760 days by default, so the console can show two years), `directory/` the people list, `athena/` query results (7 days). Encrypted, HTTPS only, no public access. Kept if the stack is deleted. |
 | Mac sign-in | IAM Roles Anywhere, IAM | A Mac proves who it is with a certificate your MDM issued (common name = its serial number) and gets one-hour credentials that can **only write its own file**. It cannot read, list or delete anything. |
 | Merge job | Lambda (Python, arm64), EventBridge | Every 5 minutes, joins the uploads into one file per 10 minutes. Forces the device ID to the file name, skips files over 2 MB and malformed lines. |
 | Query layer | Glue, Athena | `reports` and `directory` tables; a workgroup with a 10 GB scan limit per query. |
@@ -77,10 +77,12 @@ Outside the stack:
 ### Step 1: get the code
 
 ```bash
-git clone https://github.com/andrewbakercloudscale/system-sentinel.git
+git clone --branch metrics https://github.com/andrewbakercloudscale/system-sentinel.git
 cd system-sentinel
 ls metrics/setup-aws.sh metrics/make-setup.sh    # both must exist
 ```
+
+The fleet console lives on the `metrics` branch until it is merged into `main`.
 
 All commands in this guide run from the repository's top folder.
 
@@ -249,9 +251,9 @@ bash metrics/setup-aws.sh \
 | `--domain NAME` | no | Console address. Without it, the console uses `https://dxxxx.cloudfront.net/`. |
 | `--mail-from ADDR` | no | Sender of the 6-digit codes. Without it, people sign in with invite links and passkeys only. |
 | `--time-zone TZ` | no | Hours on the console. Default `Africa/Johannesburg`. |
-| `--keep-days N` | no | Days merged reports are kept, default 400. |
+| `--keep-days N` | no | Days merged reports are kept, default 760 (two years, for the Mac types and Power views over time). |
 | `--raw-days N` | no | Days each Mac's raw uploads are kept, default 7. Use 1 with anonymous IDs. |
-| `--admin-email E` / `--invite E` | no | Invite a person (step 6). |
+| `--admin-email E` / `--invite E` | no | Invite a person (step 6). Emails them a one-time link once the `--mail-from` address is verified; until then it prints the link for you to send yourself. |
 | `--remove E` | no | Remove a person and their passkeys. |
 | `--site-only` | no | Only upload the console files (and process `--invite`/`--remove`). |
 

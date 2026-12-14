@@ -14,7 +14,8 @@
 #                    for a few Macs without MDM (then metrics/make-setup.sh --pilot SERIAL)
 #   --domain NAME    optional. Asks ACM (us-east-1) for a certificate and prints the two DNS
 #                    records to add: one to prove the name, one to point it at the console.
-#   --admin-email E  invite this person (prints a one-time invite link; send it to them yourself)
+#   --admin-email E  invite this person with a one-time link, valid 7 days. Emailed to them once the
+#                    --mail-from address is verified in SES; until then printed for you to send yourself
 #   --invite E       the same, for anyone else, any time later
 #   --remove E       take someone's access away, with their passkeys
 #   --mail-from A    address the 6-digit sign-in codes come from. Prints 3 DNS records for its
