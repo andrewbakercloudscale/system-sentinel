@@ -2,6 +2,8 @@
 
 Installing it in your own AWS account, step by step: [INSTALL-AWS.md](INSTALL-AWS.md).
 
+![System Sentinel Fleet architecture](docs/architecture.svg)
+
 Status: works against AWS (af-south-1, 12 December 2026) with RSA and EC certificates from a
 throwaway authority. A certificate from another authority with the same names is refused. Not
 yet run with a certificate from an MDM. Not part of the app.

@@ -30,6 +30,8 @@ One script, `metrics/setup-aws.sh`, creates and updates everything. A second scr
 
 ## 1. What gets installed
 
+![System Sentinel Fleet architecture: Macs upload through IAM Roles Anywhere to an S3 bucket, a Lambda merges the uploads, Athena queries them, and the console runs on CloudFront, API Gateway and Lambda, all in your own AWS account](docs/architecture.svg)
+
 One CloudFormation stack (default name `system-sentinel`) in one region, plus a few items
 outside it.
 
