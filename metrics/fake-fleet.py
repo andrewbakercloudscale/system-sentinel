@@ -25,6 +25,17 @@ console has something to find:
   - short-lived processes: developers' build scripts, a few Macs with a runaway helper,
     Microsoft AutoUpdate starting processes on most Macs yesterday 13:00-14:30, and an MDM
     (jamf) policy loop on the Johannesburg office's Macs in the last 45 minutes
+  - three light office Macs are MacBook Neos (Mac17,1, A18 Pro, 8 GB, 256 GB)
+  - "it suddenly got slow", one Mac each, healthy before and worse from then on (onsets SAST):
+    - a MacBook Neo, 3 days ago 14:00: a FortiDLP policy push. Same FortiDLP version, but it now
+      uses ~30% of a core and ~900 MB, reads from disk, runs more processes and starts 20-35
+      processes a second; kernel time, memory pressure and swap climb on the 8 GB Mac (score -15 to -25)
+    - a 16 GB Mac, 2 days ago 10:00: Microsoft Teams updates to 24335.208.3315 and leaks memory
+      (peak about doubles, more page-ins, swapping; score -10 to -15)
+    - a designer's or developer's Mac, 4 days ago 09:00: Low Power Mode left on, even on power.
+      Heavy work runs longer at full processor (busier, peaks capped lower, cooler; score -8 to -12)
+    - another Mac, 5 days ago 10:00: OneDrive appears and syncs for days (~40% of a core, page-ins,
+      a lot of data moved, the upload filling the line so the internet is slow; score about -10)
 """
 import argparse, csv, gzip, hashlib, json, math, os, random, shutil, subprocess, sys
 from datetime import datetime, timedelta, timezone
@@ -307,6 +318,103 @@ def window(m, t0, rnd, state, outage):
             "network": net, "storage": storage, "apps": apps, "crashes": crashes, "starts": starts}
 
 
+# Something changed on one Mac and it has been slow since. Each case Mac carries m["case"] = (kind, onset),
+# set in main; changed() rewrites that Mac's reports from the onset on. It draws on its own random
+# numbers (xr), so the rest of the fleet comes out exactly as it would without these cases.
+NEO = ("Mac17,1", "Apple A18 Pro")
+TEAMS_NEW = "24335.208.3315"
+BAD = ("never_restart", "weak_home_wifi", "hotspot", "runaway", "chrome_crashy")
+
+
+def pick(macs, ok, taken):
+    """The plainest Mac that fits: no trouble of its own, and away from the Stellenbosch outage."""
+    fits = [m for m in macs if m["id"] not in taken and ok(m)]
+    return min(fits, key=lambda m: (sum(m[k] for k in BAD), m["office"] == "Stellenbosch", m["id"]), default=None)
+
+
+def shifted(s, add, cap=100.0, lo=0.0):
+    """A stat ({avg, p95, max}) moved up by add, kept within lo..cap."""
+    return {k: r(max(lo, min(cap, v + add))) for k, v in s.items()}
+
+
+def pressure(rep, xr, swap_in, crit_share, crit, used_add):
+    """Short of memory: warnings, some critical minutes, swapping in and out, more compressed."""
+    mem = rep["memory"]
+    mem["usedPercent"] = shifted(mem["usedPercent"], used_add, 99)
+    mem["warningMinutes"] = r(max(mem["warningMinutes"], xr.uniform(.6, 2)))
+    if xr.random() < crit_share:
+        mem["criticalMinutes"] = r(max(mem["criticalMinutes"], xr.uniform(*crit)))
+    mem["swapInMB"] = r(max(mem["swapInMB"], xr.uniform(*swap_in)))
+    mem["swapOutMB"] = r(max(mem["swapOutMB"], mem["swapInMB"] * xr.uniform(.6, 1.1)))
+    mem["swapUsedMB"] = shifted(mem["swapUsedMB"], xr.uniform(700, 1500), 1e9)
+    mem["compressedMB"] = r(mem["compressedMB"] * xr.uniform(1.3, 1.8))
+
+
+def changed(m, t0, rep, xr):
+    """This Mac's report as its change made it, from the onset on."""
+    kind, onset = m.get("case", (None, None))
+    if kind is None or t0 < onset:
+        return
+    apps = {a["name"]: a for a in rep["apps"]}
+    cpu, power = rep["cpu"], rep["power"]
+    if kind == "dlp":
+        # A FortiDLP policy push: same agent version, far more work. It now inspects every file
+        # opened and starts a helper process for each, so the kernel is busy and the 8 GB fill up.
+        a = apps["FortiDLP Agent"]
+        a["cpuAvg"] = r(max(18, xr.gauss(30, 5)))
+        a["cpuMax"] = r(a["cpuAvg"] * xr.uniform(1.6, 3))
+        a["memoryMaxMB"] = r(xr.uniform(800, 1000), 0)
+        a["pageInMB"] = r(xr.uniform(250, 700))
+        a["processes"] = xr.randint(9, 18)
+        st = rep["starts"]
+        old = st["count"] / 120
+        who = {e["name"]: e["share"] * old for e in st["top"]}
+        who["FortiDLP Agent"] = xr.uniform(18, 32)
+        rate = sum(who.values())
+        st["count"] = int(rate * 120)
+        st["kernelAvg"] = r(min(60, 2 + rate * .25 * xr.uniform(.8, 1.2)))
+        st["top"] = [{"name": k, "share": r(v / rate)} for k, v in sorted(who.items(), key=lambda x: -x[1])[:5]]
+        rep["cpu"] = shifted(cpu, rate * .5 + xr.uniform(2, 5), lo=1)   # starting processes costs the kernel
+        pressure(rep, xr, (150, 330), .6, (.2, .9), 12)
+        power["watts"] = shifted(power["watts"], rate * .2, 1e9)
+    elif kind == "teams":
+        # A Teams update that leaks: the new version holds on to twice the memory and the Mac swaps.
+        a = apps.get("Microsoft Teams")
+        if a:
+            a["version"] = TEAMS_NEW
+            a["memoryMaxMB"] = r(a["memoryMaxMB"] * xr.uniform(1.9, 2.3), 0)
+            a["pageInMB"] = r(a["pageInMB"] + xr.uniform(60, 250))
+        if xr.random() < .85:
+            pressure(rep, xr, (80, 260), .25, (.1, .6), 15)
+    elif kind == "lowpower":
+        # Low Power Mode on all the time, even on power: the processor runs slower, so heavy work
+        # keeps it at full for longer, peaks are lower, and it uses less power and runs cooler.
+        power["lowPowerMode"] = True
+        top = xr.uniform(91, 94)
+        p95 = min(top, max(cpu["p95"] * 1.3, xr.uniform(89, 94)))
+        rep["cpu"] = {"avg": r(min(p95, cpu["avg"] * xr.uniform(1.15, 1.3))), "p95": r(p95), "max": r(min(95, p95 + xr.uniform(.5, 3)))}
+        for a in rep["apps"]:
+            a["cpuAvg"] = r(a["cpuAvg"] * xr.uniform(1.1, 1.25))
+            a["cpuMax"] = r(a["cpuAvg"] * xr.uniform(1.2, 1.6))
+        power["watts"] = {k: r(v * .7) for k, v in power["watts"].items()}
+        power["hotMinutes"] = 0.0
+        power["chipMaxC"] = r(min(power["chipMaxC"], 70) - xr.uniform(4, 10))
+    elif kind == "onedrive":
+        # OneDrive arrives and syncs for days: busy, reading the disk, and its upload fills the line,
+        # so everything else waits behind it on the way out (the internet gets slow).
+        a = {"name": "OneDrive", "version": "24.226.1110.0004", "cpuAvg": r(max(20, xr.gauss(40, 8))),
+             "memoryMaxMB": r(xr.uniform(600, 1400), 0), "pageInMB": r(xr.uniform(80, 400)), "processes": xr.randint(2, 5),
+             "netDownMB": r(xr.uniform(5, 40)), "netUpMB": r(xr.uniform(20, 120))}
+        a["cpuMax"] = r(a["cpuAvg"] * xr.uniform(1.5, 2.5))
+        rep["apps"].append(a)
+        rep["apps"].sort(key=lambda a: -a["cpuAvg"])
+        rep["cpu"] = shifted(cpu, xr.uniform(3, 7), lo=1)
+        if xr.random() < .75:
+            for n in rep["network"]:
+                n["internetMs"] = r(n["internetMs"] + xr.uniform(110, 180))
+                n["upMbps"] = r(xr.uniform(6, 12))
+
+
 def aws(args, a):
     base = ["aws", "--region", args.region] + (["--profile", args.aws_profile] if args.aws_profile else [])
     subprocess.run(base + a, check=True)
@@ -367,6 +475,28 @@ def main():
     for m in macs:
         if rnd.random() < .9:
             m["zs_up"] = rollout + timedelta(minutes=rnd.randint(0, 8 * 60))
+    # Three light office Macs are MacBook Neos; the plainest 8 GB ones with FortiDLP, so little else changes.
+    office = sorted((m for m in macs if m["persona"] == "office"),
+                    key=lambda m: (sum(m[k] for k in BAD), "FortiDLP Agent" not in m["security"], m["disk"] != 256, m["mem"] != 8, m["id"]))
+    neos = office[:3]
+    for m in neos:
+        m["model"], m["chip"], m["mem"] = NEO[0], NEO[1], 8
+        m["used"] = m["used"] / m["disk"] * 256
+        m["disk"] = 256
+        m["security"] = [s for s in SECURITY if s in m["security"] or s == "FortiDLP Agent"]
+    # The "it suddenly got slow" cases, one Mac each, onsets relative to now (SAST).
+    ago = lambda days, h, mi=0: (end.astimezone(SAST) - timedelta(days=days)).replace(hour=h, minute=mi)
+    taken = set()
+    for kind, onset, chosen in [
+            ("dlp", ago(3, 14), next((m for m in neos if m["office"] == "Cape Town HQ"), neos[0] if neos else None)),
+            ("teams", ago(2, 10), lambda m: m["mem"] == 16 and "Apple" in m["chip"] and "Microsoft Teams" in APPS[m["persona"]]),
+            ("lowpower", ago(4, 9), lambda m: m["persona"] in ("developer", "designer") and m["mem"] >= 32),
+            ("onedrive", ago(5, 10), lambda m: "Apple" in m["chip"] and m["mem"] >= 16)]:
+        m = pick(macs, chosen, taken | {n["id"] for n in neos}) if callable(chosen) else chosen
+        if m:
+            m["case"] = (kind, onset)
+            taken.add(m["id"])
+    xr = random.Random(args.seed + 2)
     states = {m["id"]: {} for m in macs}
     files = size = 0
     everyone = list(macs)
@@ -415,6 +545,7 @@ def main():
                 continue
             st = states[m["id"]]
             rep = window(m, t, rnd, st, outage)
+            changed(m, t, rep, xr)
             # Back after a gap: say since when and why (lunch lock, overnight, weekend).
             if "lastEnd" in st and st["lastEnd"] < t:
                 gap = (t - st["lastEnd"]).total_seconds()
@@ -437,6 +568,10 @@ def main():
             w.writerow([m["id"], m["person"], m["dept"], m["office"], m["persona"]])
     print(f"== {files} reports from {len(macs)} made-up Macs over {args.days} days, {size / 1e6:.1f} MB gzipped, in {args.out}")
     print(f"   Stellenbosch slowdown: {outage_day} 10:00-11:30 SAST; Zscaler 4.5.0.12 rollout from {rollout:%Y-%m-%d %H:%M} SAST")
+    print(f"   MacBook Neos: {', '.join(m['id'] for m in neos)}")
+    for m in macs:
+        if "case" in m:
+            print(f"   {m['case'][0]}: {m['id']} from {m['case'][1]:%Y-%m-%d %H:%M} SAST")
     if args.upload:
         aws(args, ["s3", "sync", os.path.join(args.out, "raw"), f"s3://{args.bucket}/raw/", "--only-show-errors",
                    "--exclude", "*", "--include", f"*/{PREFIX}*.json.gz"])
