@@ -111,7 +111,7 @@ function offerPasskey() {
 async function signedIn() {
   try { me = { ...me, ...(await auth("me")) }; } catch { return signInPage(); }
   document.body.classList.remove("signed-out");
-  $("#who").textContent = me.email;
+  setWho(me.email);
   if (!me.passkeys && !me.skip && hasPasskeys()) return offerPasskey();
   if (location.hash.startsWith("#invite=")) history.replaceState(null, "", location.pathname + "#overview");
   route();
@@ -124,7 +124,7 @@ async function ensureSignedIn() {
     try { await auth("invite", { token: m[1] }); } catch (e) { signInPage(e.message); return false; }
   }
   try { me = await auth("me"); } catch { signInPage(); return false; }
-  $("#who").textContent = me.email;
+  setWho(me.email);
   if (!me.passkeys && hasPasskeys()) { offerPasskey(); return false; }
   return true;
 }
@@ -174,6 +174,7 @@ const tip = document.createElement("div");
 tip.className = "tip"; tip.hidden = true; document.body.appendChild(tip);
 function showTip(e, html) { tip.innerHTML = html; tip.hidden = false; const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8); tip.style.left = x + "px"; tip.style.top = (e.clientY + 14) + "px"; }
 function hideTip() { tip.hidden = true; }
+document.addEventListener("click", hideTip);   // tap elsewhere closes the details on a phone
 
 // series: [{name, color, points: [[Date, value]], unit}], opts: {height, max, min, fmt}
 function lineChart(el, series, opts = {}) {
@@ -239,11 +240,18 @@ function table(el, rows, cols, opts = {}) {
     const val = r => (c.sort ? c.sort(r) : r[c.key]);
     const sorted = [...rows].sort((a, b) => { const x = val(a), y = val(b); if (x == null) return 1; if (y == null) return -1; return (x > y ? 1 : x < y ? -1 : 0) * dir; });
     const shown = opts.limit ? sorted.slice(0, opts.limit) : sorted;
-    el.innerHTML = `<div class="scroll"><table><thead><tr>${cols.map(c => `<th class="${c.num ? "num" : ""}" data-k="${c.key}">${c.label}${c.key === sortKey ? (dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead><tbody>${shown.map((r, i) => `<tr class="${opts.click ? "click" : ""}" data-i="${i}">${cols.map(c => `<td class="${c.num ? "num" : ""}">${c.fmt ? c.fmt(r) : esc(r[c.key])}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${cols.length}" class="empty">Nothing here for this period.</td></tr>`}</tbody></table></div>`;
+    el.innerHTML = `<label class="sortby">Sort by <select>${cols.map(c => `<option value="${c.key}" ${c.key === sortKey ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select></label><div class="scroll"><table><thead><tr>${cols.map(c => `<th class="${c.num ? "num" : ""}" data-k="${c.key}">${c.label}${c.key === sortKey ? (dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead><tbody>${shown.map((r, i) => `<tr class="${opts.click ? "click" : ""}" data-i="${i}">${cols.map(c => `<td class="${c.num ? "num" : ""}" data-l="${esc(c.label)}">${c.fmt ? c.fmt(r) : esc(r[c.key])}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${cols.length}" class="empty">Nothing here for this period.</td></tr>`}</tbody></table></div>`;
+    el.querySelector(".sortby select").onchange = e => { sortKey = e.target.value; dir = cols.find(c => c.key === sortKey).num ? -1 : 1; draw(); };
     el.querySelectorAll("th").forEach(th => th.onclick = () => { const k = th.dataset.k; if (k === sortKey) dir = -dir; else { sortKey = k; dir = cols.find(c => c.key === k).num ? -1 : 1; } draw(); });
     if (opts.click) el.querySelectorAll("tbody tr[data-i]").forEach(tr => tr.onclick = () => opts.click(shown[+tr.dataset.i]));
   };
   draw();
+}
+function dayRange(list) {
+  const d = (list || "").split(",").filter(Boolean).sort();
+  if (!d.length) return "–";
+  const f = x => new Date(x + "T12:00:00Z").toLocaleDateString(undefined, { timeZone: "UTC", day: "numeric", month: "short" });
+  return `${d.length} <span class="muted">${d.length > 1 ? `${esc(f(d[0]))} to ${esc(f(d.at(-1)))}` : esc(f(d[0]))}</span>`;
 }
 const openMac = r => { location.hash = `#mac/${r.serial}`; };
 
@@ -365,7 +373,8 @@ async function heatView() {
   for (const r of heat) { const k = r.grp + "|" + key(r); if (!cells.has(k)) cells.set(k, []); cells.get(k).push(r); }
   const avg = (rows, f) => { const v = rows.map(f).filter(x => x != null && !isNaN(x)); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
   const m = HEAT_METRICS[heatMetric];
-  const cw = Math.max(8, Math.min(26, Math.floor((view().clientWidth - 220) / Math.max(cols.length, 1)) - 2));
+  const narrow = innerWidth < 700;
+  const cw = Math.max(narrow ? 10 : 8, Math.min(26, Math.floor((view().clientWidth - (narrow ? 150 : 220)) / Math.max(cols.length, 1)) - 2));
   let html = `<div class="heat" style="grid-template-columns: auto repeat(${cols.length}, ${cw}px)"><div></div>`;
   let lastLab = -9; cols.forEach((c, i) => { const newDay = (i === 0 || c.slice(0, 10) !== cols[i - 1].slice(0, 10)) && i - lastLab >= 4 && (lastLab = i, true); const lab = daily ? (i % 7 === 0 ? c.slice(5) : "") : newDay ? hourLabel(c).replace(/ \d\d:00$/, "").replace(/ \w+$/, "") : ""; html += `<div class="hdr">${esc(lab)}</div>`; });
   for (const g of groups) {
@@ -379,7 +388,7 @@ async function heatView() {
   }
   html += "</div>";
   view().innerHTML = `<div class="card"><div class="row-head"><div><h2>Heat map: ${state.by === "office" ? "offices" : "departments"} by ${daily ? "day" : "hour"}</h2>
-    <p class="muted" style="margin:0">Hours in ${esc(tz())}. Hover a square for the cause. Grey: no Macs in use.</p></div>
+    <p class="muted" style="margin:0">Hours in ${esc(tz())}. ${matchMedia("(hover: hover)").matches ? "Hover" : "Tap"} a square for the cause. Grey: no Macs in use.${narrow ? " Swipe the squares sideways for other days." : ""}</p></div>
     <div class="seg">${Object.entries(HEAT_METRICS).map(([k, x]) => `<button data-m="${k}" class="${k === heatMetric ? "on" : ""}">${x.label.replace(/ \(.*/, "")}</button>`).join("")}</div></div>
     <div class="scroll">${html}</div>
     <div class="scale"><span>${m.good === "high" ? "Worse" : "Better"}: ${m.fmt(m.lo)}</span><div class="bar" style="background:linear-gradient(90deg, ${heatColor(m.lo, m)}, ${heatColor((m.lo + m.hi) / 2, m)}, ${heatColor(m.hi, m)})"></div><span>${m.fmt(m.hi)}+ ${m.label.replace(/.*\(|\)/g, "")}</span></div></div>
@@ -397,6 +406,7 @@ async function heatView() {
         <br>Memory ${f0(avg(rows, r => num(r.mem)))}%, processor ${f0(avg(rows, r => num(r.cpu)))}%
         ${parts[c] > 1 ? `<br>Main cause: ${causeTag(c)}` : ""}`);
     };
+    el.onclick = e => { e.stopPropagation(); el.onmousemove(e); };
     el.onmouseleave = hideTip;
   });
 }
@@ -462,7 +472,7 @@ async function appsView() {
   table($("#crashes"), crashes, [
     { key: "name", label: "What crashed", fmt: r => `<b>${esc(r.name)}</b>` }, { key: "version", label: "Version" },
     { key: "macs", label: "Macs", num: true }, { key: "n", label: "Crashes", num: true },
-    { key: "last", label: "Last", fmt: r => esc(when(r.last)), sort: r => r.last }, { key: "days", label: "Days", fmt: r => esc((r.days || "").split(",").sort().map(d => d.slice(5)).join(", ")) },
+    { key: "last", label: "Last", fmt: r => esc(when(r.last)), sort: r => r.last }, { key: "days", label: "Days", num: true, fmt: r => dayRange(r.days), sort: r => (r.days || "").split(",").filter(Boolean).length },
   ], { sort: "n", dir: -1 });
 }
 
@@ -589,9 +599,14 @@ async function route() {
   }
 }
 
+function setWho(name) {
+  $("#who").innerHTML = `<span class="full">${esc(name)}</span><span class="short" aria-hidden="true">${esc(name.slice(0, 1).toUpperCase())}</span>`;
+  $("#who").title = name;
+}
+
 function alertBar(msg) {
-  let b = $("#bar");
-  if (!b) { b = document.createElement("div"); b.id = "bar"; b.className = "bar"; document.body.prepend(b); }
+  let b = document.getElementById("bar");
+  if (!b) { b = document.createElement("div"); b.id = "bar"; b.className = "alertbar"; document.body.prepend(b); }
   b.textContent = msg; b.hidden = false;
   clearTimeout(alertBar.t); alertBar.t = setTimeout(() => { b.hidden = true; }, 6000);
 }
@@ -611,7 +626,7 @@ async function start() {
     addPasskey().then(() => alertBar("Passkey added. Next time, sign in with it."), err => err.name === "NotAllowedError" || alertBar(err.message)); };
   $("#signout").onclick = async e => { e.preventDefault(); e.target.closest("details").open = false; await auth("logout", {}).catch(() => { }); me = null; signInPage(); };
   addEventListener("hashchange", () => { if (config.local || (me && !document.body.classList.contains("signed-out"))) route(); });
-  if (config.local) { $("#who").textContent = "Local preview"; return route(); }
+  if (config.local) { setWho("Local preview"); return route(); }
   try { if (await ensureSignedIn()) signedIn(); } catch (e) { signInPage(e.message); }
 }
 start();
