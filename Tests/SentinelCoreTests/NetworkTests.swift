@@ -327,4 +327,37 @@ final class NetworkTests: XCTestCase {
         XCTAssertNil(TCPPing.handshake("127.0.0.1", port: port, timeout: 1), "refused once nothing listens")
         XCTAssertNil(TCPPing.handshake("not-an-ip"))
     }
+
+    func testNettopSocketsReplaceNetstat() {
+        let out = [
+            ",state,bytes_in,bytes_out,",
+            "launchd.1,,0,0,",
+            "tcp4 127.0.0.1:8021<->*:*,Listen,,,",
+            "sshd.88,,0,0,",
+            "tcp6 *.22<->*.*,Listen,,,",
+            "Google Chrome H.1065,,330030848,1767522,",
+            "tcp4 10.71.0.180:49601<->104.26.14.47:443,Established,2731,3715,",
+            "tcp6 2a00::1.50000<->2a00::2.80,SynReceived,0,0,",
+            "udp4 *:*<->*:*,,,,",
+            "udp4 10.0.0.2:5000<->8.8.8.8:53,,100,50,",
+        ].joined(separator: "\n")
+        let all = NetParse.nettopSockets(out)
+        let conns = NetParse.nettopConnections(out)
+        XCTAssertEqual(conns.count, 3)
+        XCTAssertEqual(conns[0], NetConn(proto: .tcp, local: "10.71.0.180:49601", remoteHost: "104.26.14.47", remotePort: 443,
+                                         state: "ESTABLISHED", rx: 2731, tx: 3715, pid: 1065, process: "Google Chrome H"))
+        XCTAssertEqual(conns[1].state, "SYN_RCVD")
+        XCTAssertEqual(conns[1].remoteHost, "2a00::2")
+        XCTAssertEqual(conns[1].remotePort, 80)
+        XCTAssertTrue(conns[1].isOpen)
+        XCTAssertEqual(conns[2].proto, .udp)
+        XCTAssertEqual(conns[2].rx, 100)
+        let l = CheckParse.listeners(all)
+        XCTAssertEqual(l.map(\.port), [8021, 22])
+        XCTAssertEqual(l.map(\.exposed), [false, true])
+        XCTAssertEqual(l.map(\.process), ["launchd", "sshd"])
+        XCTAssertEqual(NetParse.netstatState("FinWait2"), "FIN_WAIT_2")
+        XCTAssertEqual(NetParse.netstatState("CloseWait"), "CLOSE_WAIT")
+        XCTAssertEqual(NetParse.netstatState("TimeWait"), "TIME_WAIT")
+    }
 }

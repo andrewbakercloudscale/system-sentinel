@@ -98,8 +98,8 @@ final class NetworkStore: ObservableObject {
         busy = true
         lastSample = Date()
         Task.detached(priority: .utility) {
-            let conns = NetParse.netstat(sh("/usr/sbin/netstat", ["-anv", "-p", "tcp"], timeout: 5))
-                + NetParse.netstat(sh("/usr/sbin/netstat", ["-anv", "-p", "udp"], timeout: 5))
+            // netstat lists no internet sockets since macOS 26.2; nettop still does.
+            let conns = NetParse.nettopConnections(sh("/usr/bin/nettop", ["-L", "1", "-n", "-x", "-J", "state,bytes_in,bytes_out"], timeout: 6))
             let counters = InterfaceCounters.read().filter { InterfaceCounters.physical($0.key) }
             let rx = counters.values.reduce(UInt64(0)) { $0 + $1.rx }
             let tx = counters.values.reduce(UInt64(0)) { $0 + $1.tx }
