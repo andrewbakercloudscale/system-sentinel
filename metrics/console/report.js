@@ -356,10 +356,6 @@ ${summary}${sec}</body></html>`;
 let exporting = false;
 async function exportReport() {
   exporting = true; state.fresh = true; state.cache.clear();
-  // Open the window inside the click, or the browser blocks it as a pop-up.
-  const w = window.open("", "_blank");
-  if (!w) { exporting = false; state.fresh = false; alertBar("Allow pop-ups for this site to export the report."); return; }
-  w.document.write(`<p style="font:16px -apple-system,sans-serif;padding:40px">Building the fleet report…</p>`);
   const back = location.hash || "#overview";
   const veil = document.createElement("div");
   veil.className = "report-veil";
@@ -378,8 +374,7 @@ async function exportReport() {
       REPORT_N = macs.length;
       summary = execSummary(parts, macs, tr);
     } catch (e) { summary = `<section><h2>Executive summary</h2><p class="err">Could not build: ${esc(e.message)}</p></section>`; }
-    w.document.open(); w.document.write(reportHtml(parts, "System Sentinel fleet report", summary)); w.document.close();
-    setTimeout(() => { try { w.focus(); w.print(); } catch { } }, 400);
+    printHtml(reportHtml(parts, "System Sentinel fleet report", summary));
   } finally {
     veil.remove();
     exporting = false; state.fresh = false;
@@ -391,12 +386,24 @@ async function exportReport() {
 async function exportPage() {
   const root = view();
   const name = clean(root.querySelector(".page-head h1")) || "Page";
-  const w = window.open("", "_blank");
-  if (!w) { alertBar("Allow pop-ups for this site to export the page."); return; }
   const d = harvest(root, 15, 40);
   try { REPORT_N = (await careData()).macs.length; } catch { }
-  w.document.open(); w.document.write(reportHtml([{ name, d }], `System Sentinel · ${name}`)); w.document.close();
-  setTimeout(() => { try { w.focus(); w.print(); } catch { } }, 400);
+  printHtml(reportHtml([{ name, d }], `System Sentinel · ${name}`));
+}
+
+// Print from a hidden frame on this page. The console stays in front the whole
+// time: a report built in a background tab stalls, because the browser pauses
+// hidden tabs. The print dialog's "Save as PDF" gives the file.
+function printHtml(html) {
+  document.querySelector("iframe.report-print")?.remove();
+  const f = document.createElement("iframe");
+  f.className = "report-print";
+  f.style.cssText = "position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none";
+  document.body.append(f);
+  const d = f.contentDocument; d.open(); d.write(html); d.close();
+  const go = () => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch { alertBar("Could not open the print dialog."); } };
+  // Wait for fonts and images so the PDF is not missing pieces.
+  Promise.race([Promise.all([d.fonts ? d.fonts.ready : 0, ...[...d.images].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; }))]), new Promise(r => setTimeout(r, 3000))]).then(() => setTimeout(go, 200));
 }
 
 // The Export to PDF menu: close it on a choice or a click elsewhere.
