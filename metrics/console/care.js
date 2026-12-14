@@ -95,7 +95,12 @@ function findings(m, ctx) {
   const oom = Object.entries(m.crashBy || {}).filter(([a]) => OOM.test(a)).reduce((t, [, n]) => t + n, 0);
   const oomTxt = oom >= 2 * workDays ? ` macOS closed apps for lack of memory ${f0(oom)} times.` : "";
   // Experience
-  if (m.score < 70) f("experience", 3, "Struggling", `Average score ${f0(m.score)}; slow ${f0(m.slow_pct)}% of the time in use.`, "Call: the causes below say where to start.", "Ask what feels slow and when it started.");
+  if (m.score < 70) {
+    // Name what is struggling, not just that it is.
+    const c = m.cause || (typeof topCause === "function" ? topCause(m) : null), cz = c && CAUSES[c];
+    f("experience", 3, cz ? `Struggling: ${cz.name.toLowerCase()}` : "Struggling", `Average score ${f0(m.score)}; slow ${f0(m.slow_pct)}% of the time in use${cz ? `, mostly ${cz.name.toLowerCase()} (${f1(m["p_" + c] || 0)} points lost on average). ${cz.what}` : "."}`,
+      "Call: the causes below say where to start.", cz ? `Ask what they were doing when it was slow: ${cz.name.toLowerCase()} points at what to check.` : "Ask what feels slow and when it started.");
+  }
   else if (m.slow_pct >= 10) f("experience", 2, "Often slow", `Slow (score under 70) ${f0(m.slow_pct)}% of the time in use.`, "Call: check the causes below.", "Ask when it is slowest: mornings, calls, builds?");
   if (m.delta != null && m.delta <= -8) f("experience", 2, "Got worse", `Down ${f0(-m.delta)} points on the period before.`, "Look at What changed on their page.", "Ask if anything changed: an update, a new app, working from somewhere else.");
   // Hardware
