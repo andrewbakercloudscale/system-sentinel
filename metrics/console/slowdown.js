@@ -30,6 +30,13 @@ function slowdownAnalysis(j, me, tl) {
     const drop = wmean(before, "score") - wmean(after, "score");
     if (!best || drop > best.drop + 0.5) best = { k, drop, before, after };
   }
+  // A change that lands mid-afternoon leaves a half-bad day just before the worst split: start there.
+  while (best && best.k > 2) {
+    const k = best.k - 1, before = days.slice(Math.max(0, k - 7), k), mb0 = wmean(before, "score");
+    const drop = mb0 - wmean(days.slice(k), "score");
+    if (days[k].score > mb0 - SD_DROP / 2 || drop < SD_DROP) break;
+    best = { k, drop, before, after: days.slice(k) };
+  }
   const steady = !best || best.drop < SD_DROP;
   // Even without a step, a single bad recent day is worth showing.
   const base = steady ? days : best.before, after = steady ? [] : best.after;
@@ -110,10 +117,14 @@ function slowdownAnalysis(j, me, tl) {
     if (x.dProcs >= 3 && ratio(x.a.procs, x.b.procs, 1) >= 1.5) sig.push(["procs", x.dProcs / 6]);
     if (x.dStart >= 2 && ratio(x.sa, x.sb, 0.5) >= 2) sig.push(["starts", x.dStart / 2]);
     if (x.isNew && (x.a.cpu >= 5 || x.a.mem * x.a.share >= 300)) sig.push(["new", 1.5]);
+    // An app that suddenly moves a lot of data fills the line, and then the internet is slow for
+    // everything else: on a network-driven slowdown that app is the cause, not a bystander.
+    const dNet = x.a.net - x.b.net, lineHog = dNet >= 40 && ratio(x.a.net, x.b.net, 5) >= 3;
+    if (lineHog) sig.push(["net", Math.min(dNet / 40, 3) * (appBlame ? 0.6 : 1.5)]);
     let impact = sig.reduce((a, [, v]) => a + v, 0);
     if (impact && (x.nearUpd || x.isNew)) impact += 1.5;
-    if (!appBlame) impact *= 0.3;
-    return { ...x, impact, sig: sig.map(z => z[0]) };
+    if (!appBlame && !lineHog) impact *= 0.3;
+    return { ...x, dNet, lineHog, impact, sig: sig.map(z => z[0]) };
   }).filter(x => x.impact >= 0.8).sort((a, b) => b.impact - a.impact).slice(0, 6);
 
   // The Mac's own state.
@@ -165,6 +176,7 @@ function slowdownCard(j, me, tl) {
     if (x.dPage >= 10) parts.push(`page-ins ${f0(x.b.pagein)} → <b>${f0(x.a.pagein)} MB an hour</b>`);
     if (x.dProcs >= 2) parts.push(`${f0(x.b.procs)} → <b>${f0(x.a.procs)} processes</b>`);
     if (x.dStart >= 1) parts.push(`starts ${f1(x.sb)} → <b>${f1(x.sa)} programs a second</b>`);
+    if (x.lineHog) parts.push(`network traffic ${f0(x.b.net)} → <b>${f0(x.a.net)} MB an hour</b>`);
     return parts.join(", ");
   };
   const story = x => {
@@ -181,7 +193,9 @@ function slowdownCard(j, me, tl) {
     verdict = `<div class="slow-verdict ok"><b>No slowdown in the last ${s.days.length} days of use.</b> The score held around ${f0(s.mb)}.${top ? ` Biggest change lately: ${story(top)}` : ""}${cfg.length ? ` Worth a look anyway: ${cfg.map(c => c.label.toLowerCase()).join(", ")}.` : ""}</div>`;
   } else {
     const netDriver = s.driver && !["mem", "cpu", "heat"].includes(s.driver);
-    const likely = netDriver ? `<p class="slow-likely"><span class="pill">Most likely cause</span> The network, not the Mac: <b>${CAUSES[s.driver].name}</b>. ${CAUSES[s.driver].what}</p>`
+    const hog = netDriver && top && top.lineHog ? top : null;
+    const likely = hog ? `<p class="slow-likely"><span class="pill">Most likely cause</span> The internet got slow (<b>${CAUSES[s.driver].name}</b>), and the Mac is the one filling the line: ${story(hog)} While it uploads or syncs, everything else waits behind it. Pause it or let it finish on a fast network.</p>`
+      : netDriver ? `<p class="slow-likely"><span class="pill">Most likely cause</span> The network, not the Mac: <b>${CAUSES[s.driver].name}</b>. ${CAUSES[s.driver].what}</p>`
       : top ? `<p class="slow-likely"><span class="pill">Most likely cause</span> ${story(top)}</p>`
       : cfg.length ? `<p class="slow-likely"><span class="pill">Most likely cause</span> No app changed much. The Mac itself did: ${cfg.map(c => `<b>${c.label.toLowerCase()}</b>`).join(", ")}.</p>` : "";
     verdict = `<div class="slow-verdict"><div class="slow-big"><span>${f0(s.mb)}</span><i>→</i><span class="bad">${f0(s.ma)}</span><small>score, ${f0(s.drop)} points down</small></div>
