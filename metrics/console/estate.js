@@ -188,9 +188,8 @@ function refreshTimeline(macs) {
 let urgentMin = 60, urgentTimer = null;
 async function urgentView() {
   clearInterval(urgentTimer);
-  const r = await fetch(`/api/urgent?minutes=${urgentMin}&days=1&by=${state.by}&t=${Math.floor(Date.now() / 60000)}`);
+  const { r, j } = await apiGet(`/api/urgent?minutes=${urgentMin}&days=1&by=${state.by}&t=${Math.floor(Date.now() / 60000)}`);
   if (r.status === 401 && !config.local) { signInPage("Your session ended. Sign in again."); return; }
-  const j = await r.json();
   if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
   state.meta = j.meta || state.meta;
   const usual = new Map((j.usual || []).map(u => [u.serial, { score: num(u.score), slow: num(u.slow_pct), lat: num(u.lat), rate: num(u.start_rate) }]));

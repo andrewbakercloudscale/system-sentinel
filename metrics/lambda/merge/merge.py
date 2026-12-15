@@ -1,11 +1,15 @@
-"""Merge job: every 5 minutes, joins the Macs' small uploads into one file per 10 minutes.
+"""Merge job: every 5 minutes, joins the Macs' small uploads into one file per minute.
 
-Reads   raw/YYYY-MM-DD/HHMM/SERIAL.json.gz   (one per send, one JSON report a line, gzipped)
-Writes  merged/dt=YYYY-MM-DD/HHMM-fleet.json.gz  (real Macs)
-        merged/dt=YYYY-MM-DD/HHMM-test.json.gz   (made-up Macs, IDs starting ZZTEST, so they can be deleted)
+Reads   raw/YYYY-MM-DD/HHMM/SERIAL.json.gz    (one per send, one JSON report a line, gzipped)
+Writes  merged/dt=YYYY-MM-DD/HHMMm-fleet.json.gz  (real Macs)
+        merged/dt=YYYY-MM-DD/HHMMm-test.json.gz   (made-up Macs, IDs starting ZZTEST, so they can be deleted)
 
-Athena reads merged/. Each window is rebuilt from raw/ when anything in it is newer than the
-merged file, so running twice is harmless and a late upload is picked up on the next run.
+Athena reads merged/. Each minute's folder is rebuilt from raw/ when anything in it is newer than
+its merged file, so running twice is harmless and a late upload is picked up on the next run.
+Each minute is merged by its own invocation of this function (the run that found them waits for
+them), so a big fleet is merged side by side: 20,000 Macs send about 10,000 files a minute.
+Before 1 minute files there were 10 minute ones (HHMM-fleet.json.gz, HHMM a multiple of 10); a
+minute rebuilt in a window that still has one replaces it (all ten minutes are then merged anew).
 
 Checks, because a Mac can write anything into its own file:
   - the device ID is always the file name (the name IAM let it write), never what the file says,
@@ -21,68 +25,83 @@ Compaction, after merging: each finished day (UTC) is rewritten from merged/ int
 sorted by Mac, with each report's network summary and score worked out once (see SCORED, kept in
 step with scored() in api.py). Athena then reads only the columns a query needs, and the console's
 queries skip the network unnest. A day is finished once the scheduled merge can no longer touch it
-(it looks back 70 minutes); a day merged again by hand is marked dirty and compacted again.
-    pq/dt=YYYY-MM-DD/g=fleet|test/*.parquet     pq/state.json {"through": day, "dirty": [days]}
+(it looks back 70 to 79 minutes); a day merged again by hand is marked dirty and compacted again.
+Until its day is, each finished hour goes into pq/ on its own (hHH-*.parquet beside where the day
+will be; the day's compaction replaces them), so the console reads only the last hour or two as
+JSON: at 20,000 Macs a day of JSON is 4-5 GB, read again by every query on every page.
+    pq/dt=YYYY-MM-DD/g=fleet|test/*.parquet
+    pq/state.json {"through": day, "dirty": [days], "hours": "YYYY-MM-DDTHH" (the last hour in pq/),
+                   "rolled": company day, "reroll": [company days]}
+Then each company day (TIME_ZONE) whose UTC days are both compacted is rolled up (rollup.py): a row
+per Mac, and per Mac a row per app, starter and crash, into roll/mac/ and roll/app/. Pages looking
+back weeks or months read those: at 20,000 Macs they are about 700 times smaller than the reports.
+A day compacted again is rolled up again.
 Run by hand: {"compact": ["2026-12-10", ...]} or {"compact_all": true} to (re)build every day.
 """
 import gzip
 import json
 import os
 import re
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import time
 
 import boto3
+import rollup
 from botocore.config import Config
 
-s3 = boto3.client("s3", config=Config(max_pool_connections=32, retries={"mode": "standard"}))
+s3 = boto3.client("s3", config=Config(max_pool_connections=64, retries={"mode": "standard"}))
 BUCKET = os.environ["BUCKET"]
 MAX_FILE = 2_000_000
+CHUNK = 5000  # uploads read at a time
 SERIAL = re.compile(r"^[A-Z0-9]{6,20}$")
 ANON = re.compile(r"^ANON[0-9A-F]{16}$")
 FIELDS = {"schema", "device", "from", "to", "awakeMinutes", "cpu", "memory", "gpu", "power",
           "network", "storage", "apps", "crashes", "starts", "away"}
-WINDOW = timedelta(minutes=10)
+MINUTE = timedelta(minutes=1)
+HOUR = timedelta(hours=1)
+LOOKBACK = 70  # minutes the scheduled run checks for new uploads (late clocks, a missed run)
+PARALLEL = 10  # minutes merged at once
 WORKGROUP = os.environ.get("WORKGROUP")
 DATABASE = os.environ.get("DATABASE")
 athena = boto3.client("athena")
 STATE = "pq/state.json"
+TMP = "pqtmp/"  # UNLOAD writes here first
+ROLL = "roll/"  # the daily rollups (rollup.py): roll/mac/dt=.../g=.../ and roll/app/...
+MERGED_URL = f"s3://{BUCKET}/merged/"  # the reports table's location
 
 
-def floor(t):
-    return t.replace(second=0, microsecond=0) - timedelta(minutes=t.minute % 10)
+def floor(t, minutes=1):
+    return t.replace(second=0, microsecond=0) - timedelta(minutes=t.minute % minutes)
 
 
-def raw_objects(w):
-    for m in range(10):
-        t = w + timedelta(minutes=m)
-        token = None
-        while True:
-            kw = {"Bucket": BUCKET, "Prefix": f"raw/{t:%Y-%m-%d}/{t:%H%M}/"}
-            if token:
-                kw["ContinuationToken"] = token
-            r = s3.list_objects_v2(**kw)
-            yield from r.get("Contents", [])
-            if not r.get("IsTruncated"):
-                break
-            token = r["NextContinuationToken"]
+def listing(prefix):
+    out, token = [], None
+    while True:
+        kw = {"Bucket": BUCKET, "Prefix": prefix}
+        if token:
+            kw["ContinuationToken"] = token
+        r = s3.list_objects_v2(**kw)
+        out += r.get("Contents", [])
+        if not r.get("IsTruncated"):
+            return out
+        token = r["NextContinuationToken"]
 
 
-def merged_key(w, group):
-    return f"merged/dt={w:%Y-%m-%d}/{w:%H%M}-{group}.json.gz"
+def raw_objects(m):
+    return listing(f"raw/{m:%Y-%m-%d}/{m:%H%M}/")
 
 
-def merged_time(w):
-    newest = None
-    for g in ("fleet", "test"):
-        try:
-            t = s3.head_object(Bucket=BUCKET, Key=merged_key(w, g))["LastModified"]
-            newest = t if newest is None else max(newest, t)
-        except s3.exceptions.ClientError:
-            pass
-    return newest
+def merged_key(m, group):
+    return f"merged/dt={m:%Y-%m-%d}/{m:%H%M}m-{group}.json.gz"
+
+
+def old_keys(m):
+    """The 10 minute files from before (merged/dt=.../HHMM-fleet.json.gz) of m's window."""
+    w = floor(m, 10)
+    return [f"merged/dt={w:%Y-%m-%d}/{w:%H%M}-{g}.json.gz" for g in ("fleet", "test")]
 
 
 def clean(line, serial):
@@ -100,10 +119,10 @@ def clean(line, serial):
     return d
 
 
-def merge(w, objects):
-    out = {"fleet": [], "test": []}
-    seen = set()
-    skipped = 0
+def merge(w, objects, listed=None):
+    """Streamed, so memory stays flat however many Macs there are: the uploads are read a chunk at a
+    time and each line goes straight into a gzip file in /tmp, uploaded at the end."""
+    counts, files, seen, skipped = {"fleet": 0, "test": 0}, {}, set(), 0
 
     def fetch(o):
         serial = o["Key"].rsplit("/", 1)[1].removesuffix(".json.gz")
@@ -114,40 +133,112 @@ def merge(w, objects):
         except (OSError, EOFError):
             return serial, None
 
-    with ThreadPoolExecutor(32) as pool:
-        bodies = list(pool.map(fetch, objects))
-    for serial, body in bodies:
-        if body is None:
-            skipped += 1
-            continue
-        for line in body.splitlines():
-            d = clean(line, serial)
-            if d is None:
-                skipped += 1
-                continue
-            # A send retried after a lost reply arrives twice; keep one.
-            if (d["serial"], d.get("from")) in seen:
-                continue
-            seen.add((d["serial"], d.get("from")))
-            out["test" if serial.startswith("ZZTEST") else "fleet"].append(json.dumps(d, separators=(",", ":")))
-    for g, lines in out.items():
-        key = merged_key(w, g)
-        if lines:
-            s3.put_object(Bucket=BUCKET, Key=key, Body=gzip.compress(("\n".join(lines) + "\n").encode(), mtime=0),
-                          ContentType="application/x-ndjson", ContentEncoding="gzip")
-        else:
-            s3.delete_object(Bucket=BUCKET, Key=key)
-    return {g: len(v) for g, v in out.items()} | {"skipped": skipped}
+    def out(g):
+        if g not in files:
+            f = tempfile.TemporaryFile(dir="/tmp")
+            files[g] = (f, gzip.GzipFile(fileobj=f, mode="wb", mtime=0))
+        return files[g][1]
+
+    try:
+        with ThreadPoolExecutor(64) as pool:
+            for i in range(0, len(objects), CHUNK):
+                for serial, body in pool.map(fetch, objects[i:i + CHUNK]):
+                    if body is None:
+                        skipped += 1
+                        continue
+                    for line in body.splitlines():
+                        d = clean(line, serial)
+                        if d is None:
+                            skipped += 1
+                            continue
+                        # A send retried after a lost reply arrives twice; keep one.
+                        if (d["serial"], d.get("from")) in seen:
+                            continue
+                        seen.add((d["serial"], d.get("from")))
+                        g = "test" if serial.startswith("ZZTEST") else "fleet"
+                        out(g).write((json.dumps(d, separators=(",", ":")) + "\n").encode())
+                        counts[g] += 1
+        for g in counts:
+            key = merged_key(w, g)
+            if g in files:
+                f, z = files[g]
+                z.close()
+                f.seek(0)
+                extra = {"ContentType": "application/x-ndjson", "ContentEncoding": "gzip"}
+                if listed:
+                    extra["Metadata"] = {"listed": listed}
+                s3.upload_fileobj(f, BUCKET, key, ExtraArgs=extra)
+            else:
+                s3.delete_object(Bucket=BUCKET, Key=key)
+    finally:
+        for f, _ in files.values():
+            f.close()
+    return counts | {"skipped": skipped}
 
 
-def run(w, force=False):
-    objects = list(raw_objects(w))
-    if not objects:
-        return None
-    done = merged_time(w)
-    if not force and done and max(o["LastModified"] for o in objects) <= done:
-        return None
-    return merge(w, objects)
+def merge_minute(m):
+    """One minute: the invocation each minute gets."""
+    listed = datetime.now(timezone.utc).isoformat()
+    objects = raw_objects(m)
+    return merge(m, objects, listed) if objects else None
+
+
+def due(minutes, force=False):
+    """The minutes with uploads newer than their merged file (all with uploads, if force)."""
+    minutes = sorted(minutes)
+    with ThreadPoolExecutor(16) as pool:
+        raw = dict(zip(minutes, pool.map(raw_objects, minutes)))
+        days = sorted({f"{m:%Y-%m-%d}" for m in minutes})
+        merged = {o["Key"]: o["LastModified"] for part in pool.map(lambda d: listing(f"merged/dt={d}/"), days) for o in part}
+    # A 10 minute file from before still in a window being merged: all its minutes again, and it goes.
+    old = {k: floor(m, 10) for m in minutes if raw[m] for k in old_keys(m) if k in merged}
+
+    def stale(m):
+        if not raw[m]:
+            return False
+        if force or set(old_keys(m)) & old.keys():
+            return True
+        key = next((merged_key(m, g) for g in ("fleet", "test") if merged_key(m, g) in merged), None)
+        if key is None:
+            return True
+        # Newer than when the merge listed the folder (not when it finished writing: an upload
+        # landing while it ran would be missed), less a minute for uploads still in flight then.
+        try:
+            listed = datetime.fromisoformat(s3.head_object(Bucket=BUCKET, Key=key)["Metadata"]["listed"])
+        except (KeyError, ValueError, s3.exceptions.ClientError):
+            listed = merged[key] - timedelta(minutes=15)  # written before this was recorded
+        return max(o["LastModified"] for o in raw[m]) > listed - MINUTE
+
+    with ThreadPoolExecutor(16) as pool:
+        return [m for m, x in zip(minutes, pool.map(stale, minutes)) if x], old
+
+
+def merge_minutes(minutes, context, force=False):
+    """Merge these minutes, each in its own invocation (inline when run outside Lambda)."""
+    todo, old = due(minutes, force)
+    results = {}
+    if context and todo:
+        lam = boto3.client("lambda", config=Config(read_timeout=900, retries={"max_attempts": 0}))
+
+        def one(m):
+            if context.get_remaining_time_in_millis() < 200_000:
+                return m, "not started: out of time"
+            r = lam.invoke(FunctionName=context.invoked_function_arn, Payload=json.dumps({"minute": f"{m:%Y-%m-%dT%H:%MZ}"}))
+            body = json.loads(r["Payload"].read() or "null")
+            return m, {"error": str(body)[:300]} if r.get("FunctionError") else body
+
+        with ThreadPoolExecutor(PARALLEL) as pool:
+            done = list(pool.map(one, todo))
+    else:
+        done = [(m, merge_minute(m)) for m in todo]
+    for m, r in done:
+        if r:
+            results[f"{m:%Y-%m-%dT%H:%MZ}"] = r
+    failed = {floor(m, 10) for m, r in done if not isinstance(r, dict) or "error" in r}
+    gone = [k for k, w in old.items() if w not in failed]
+    if gone:
+        delete(gone)
+    return results
 
 
 # ---- Compaction: merged/ (JSON, 10-minute files) -> pq/ (Parquet, a day a file) ----
@@ -157,12 +248,9 @@ WITH r0 AS (
   SELECT r.schema, r.serial, r.device, r.start_time, r.end_time, r.awakeminutes, r.cpu, r.memory, r.gpu, r.power, r.network,
          r.storage, r.apps, r.crashes, r.starts, r.away, from_iso8601_timestamp(r.start_time) ts,
          coalesce(r.starts.count, 0) / (greatest(r.awakeminutes, 0.5) * 60) rate
-  FROM reports r WHERE r.dt = '{day}' AND {group}
-), n0 AS (
-  SELECT serial, ts, avg(n.internetms) lat, avg(n.internetloss) loss, avg(n.routerms) lan, avg(n.routerloss) lanloss,
-         avg(n.dnsms) dns, count_if(n.dnsfailed) dnsfail, avg(IF(n.link = 'wifi', n.rssi)) rssi,
-         avg(n.downmbps) down, avg(n.upmbps) up, max_by(n.link, n.m) link, max_by(n.vpn, n.m) vpn
-  FROM r0 CROSS JOIN UNNEST(r0.network) AS t(n) GROUP BY serial, ts
+  FROM (SELECT *, row_number() OVER (PARTITION BY serial, start_time ORDER BY end_time) rn FROM reports
+        WHERE {where}) r
+  WHERE r.rn = 1 AND {group}  -- a send retried after a lost reply can be there twice
 ), f0 AS (
   SELECT r0.*, n0.lat, n0.loss, n0.lan, n0.lanloss, n0.dns, n0.dnsfail, n0.rssi, n0.down, n0.up, n0.link, n0.vpn,
     least(40, 40 * coalesce(r0.memory.criticalminutes, 0) / greatest(r0.awakeminutes, 0.5) + coalesce(r0.memory.swapinmb, 0) / 15) p_mem,
@@ -173,7 +261,12 @@ WITH r0 AS (
     least(35, greatest(0, coalesce(n0.lat, 0) - coalesce(n0.lan, 0) - 80) / 6 + coalesce(n0.loss, 0) * 6
               + IF(n0.down < 2, 8, 0)) p_net,
     least(15, coalesce(n0.dnsfail, 0) * 7.5 + greatest(0, coalesce(n0.dns, 0) - 100) / 20) p_dns
-  FROM r0 LEFT JOIN n0 ON n0.serial = r0.serial AND n0.ts = r0.ts
+  FROM r0 CROSS JOIN LATERAL (
+    -- Each report's own network minutes, summed up in place: the reports are read once.
+    SELECT avg(n.internetms) lat, avg(n.internetloss) loss, avg(n.routerms) lan, avg(n.routerloss) lanloss,
+           avg(n.dnsms) dns, IF(count(*) > 0, count_if(n.dnsfailed)) dnsfail, avg(IF(n.link = 'wifi', n.rssi)) rssi,
+           avg(n.downmbps) down, avg(n.upmbps) up, max_by(n.link, n.m) link, max_by(n.vpn, n.m) vpn
+    FROM UNNEST(r0.network) AS t(n)) n0
 )
 SELECT schema, serial, device, start_time, end_time, awakeminutes, cpu, memory, gpu, power, network, storage, apps, crashes,
   starts, away, CAST(ts AS timestamp) ts, rate, lat, loss, lan, lanloss, dns, dnsfail, rssi, down, up, link, vpn,
@@ -214,25 +307,43 @@ def delete(ks):
         s3.delete_objects(Bucket=BUCKET, Delete={"Objects": [{"Key": k} for k in ks[i:i + 1000]], "Quiet": True})
 
 
-def compact_day(day):
-    """One day into pq/: written to a fresh folder first, then moved into place, so a query never
-    sees the day half there for longer than the move takes."""
-    run_id = f"{int(time.time())}"
+def unload(where, day, name="", replace=""):
+    """The reports matching `where` into pq/dt=day/ (both groups): written to a fresh folder first,
+    then moved into place (each file's name prefixed by `name`), and then the files there starting
+    with `replace` that were not just written go. A query never sees it half there for longer than
+    the move takes."""
+    run_id = f"{int(time.time() * 1000)}"
 
     def one(g):
-        tmp = f"pqtmp/{run_id}/dt={day}/g={g}/"
+        tmp = f"{TMP}{run_id}/dt={day}/g={g}/"
         group = "r.serial LIKE 'ZZTEST%'" if g == "test" else "r.serial NOT LIKE 'ZZTEST%'"
-        athena_run(f"UNLOAD ({SCORED.format(day=day, group=group)}) TO 's3://{BUCKET}/{tmp}' "
+        athena_run(f"UNLOAD ({SCORED.format(where=where, group=group)}) TO 's3://{BUCKET}/{tmp}' "
                    "WITH (format = 'PARQUET', compression = 'SNAPPY')")
         new, dest = keys(tmp), f"pq/dt={day}/g={g}/"
-        old = keys(dest)
+        old = [k for k in keys(dest + replace)]
+        moved = set()
         for k in new:
-            s3.copy_object(Bucket=BUCKET, Key=dest + k.rsplit("/", 1)[1], CopySource={"Bucket": BUCKET, "Key": k})
-        delete([k for k in old if dest + k.rsplit("/", 1)[1] not in {dest + n.rsplit("/", 1)[1] for n in new}] + new)
+            moved.add(dest + name + k.rsplit("/", 1)[1])
+            s3.copy_object(Bucket=BUCKET, Key=dest + name + k.rsplit("/", 1)[1], CopySource={"Bucket": BUCKET, "Key": k})
+        delete([k for k in old if k not in moved] + new)
         return len(new)
 
     with ThreadPoolExecutor(2) as pool:
         return dict(zip(("fleet", "test"), pool.map(one, ("fleet", "test"))))
+
+
+def compact_day(day):
+    """One day into pq/, replacing everything there (its hours too)."""
+    return unload(f"dt = '{day}'", day)
+
+
+def compact_hour(h):
+    """One hour of merged/ (its minute files: HHMMm-... and, from before, HHM0-...) into pq/ as
+    hHH-*.parquet, replacing that hour's files from before."""
+    day, lo = f"{h:%Y-%m-%d}", f"{MERGED_URL}dt={h:%Y-%m-%d}/{h:%H}00"
+    hi = f"{MERGED_URL}dt={h:%Y-%m-%d}/{h.hour + 1:02d}00"  # 2400 for the last hour: still after 2359
+    where = f"dt = '{day}' AND \"$path\" >= '{lo}' AND \"$path\" < '{hi}'"
+    return unload(where, day, name=f"h{h:%H}-", replace=f"h{h:%H}-")
 
 
 def load_state():
@@ -244,6 +355,7 @@ def load_state():
 
 def save_state(st):
     st["dirty"] = sorted(set(st.get("dirty", [])))
+    st["reroll"] = sorted(set(st.get("reroll", [])))
     s3.put_object(Bucket=BUCKET, Key=STATE, Body=json.dumps(st).encode(), ContentType="application/json")
 
 
@@ -275,11 +387,13 @@ def compact(context, only=None):
         todo = sorted(set(st.get("dirty", [])) & set(days)) + [d for d in days if not through or d > through]
     done = {}
     for day in todo:
-        if context and context.get_remaining_time_in_millis() < 60_000:
+        if context and context.get_remaining_time_in_millis() < 400_000:  # a 20,000 Mac day takes 2-4 minutes
             break
         done[day] = compact_day(day)
         st = load_state()
         st["dirty"] = [d for d in st.get("dirty", []) if d != day]
+        # The company days it touches, if already rolled up, are rolled up again.
+        st["reroll"] = st.get("reroll", []) + [d for d in (day_add(day, -1), day, day_add(day, 1)) if d <= st.get("rolled", "")]
         # through only moves forward over an unbroken run of compacted days.
         if only is None and day > st.get("through", ""):
             st["through"] = day
@@ -287,10 +401,127 @@ def compact(context, only=None):
     return done
 
 
+def compact_hours(context, most=8):
+    """Each finished hour after the last day compacted and the last hour done, oldest first, up to
+    `most` a run (at 20,000 Macs an hour takes 20-40 seconds). An hour is finished once the scheduled
+    merge can no longer touch it: LOOKBACK minutes, and 10 more, after it ends."""
+    if not WORKGROUP:
+        return {}
+    st = load_state()
+    if not st.get("through"):
+        return {}  # nothing compacted yet: the first runs compact whole days
+    h = datetime.strptime(st["through"], "%Y-%m-%d").replace(tzinfo=timezone.utc) + timedelta(days=1)
+    if st.get("hours"):
+        h = max(h, datetime.strptime(st["hours"], "%Y-%m-%dT%H").replace(tzinfo=timezone.utc) + HOUR)
+    last = floor(datetime.now(timezone.utc) - HOUR - timedelta(minutes=LOOKBACK + 10), 60)
+    done, files = {}, {}
+    while h <= last and len(done) < most:
+        if context and context.get_remaining_time_in_millis() < 240_000:
+            break
+        day = f"{h:%Y-%m-%d}"
+        if day not in files:
+            files[day] = {k.rsplit("/", 1)[1][:2] for k in keys(f"merged/dt={day}/")}
+        if f"{h:%H}" in files[day]:
+            done[f"{h:%Y-%m-%dT%H}"] = compact_hour(h)
+        st = load_state()
+        if day <= st.get("through", ""):
+            break  # the day itself was compacted meanwhile
+        st["hours"] = f"{h:%Y-%m-%dT%H}"
+        save_state(st)
+        h += HOUR
+    return done
+
+
+# ---- Daily rollups (rollup.py): pq/ -> roll/mac/ and roll/app/, by the company's day ----
+
+PQ_COLS = (f"{', '.join(c for c in ('schema serial device start_time end_time awakeminutes cpu memory gpu power network '
+                                     'storage apps crashes starts away').split())}, with_timezone(ts, 'UTC') ts, rate, lat, loss, "
+           "lan, lanloss, dns, dnsfail, rssi, down, up, link, vpn, p_mem, p_cpu, p_heat, p_wifi, p_lan, p_net, p_dns, score")
+ROLL_BATCH = 10  # days a query: at 20,000 Macs a day's apps are about 0.3 GB of the 10 GB a query may read
+
+
+def day_add(d, n):
+    return (datetime.strptime(d, "%Y-%m-%d") + timedelta(days=n)).strftime("%Y-%m-%d")
+
+
+def roll(l0, l1):
+    """The company's days l0..l1 into roll/, replacing what was there. A company day spans two UTC
+    days, so the UTC days either side are read too (they must be compacted)."""
+    src = f"""s0 AS (SELECT {PQ_COLS} FROM reports_pq WHERE dt BETWEEN '{day_add(l0, -1)}' AND '{day_add(l1, 1)}'),
+s AS (SELECT s0.*, {rollup.local_day()} ld, IF(serial LIKE 'ZZTEST%', 'test', 'fleet') grp FROM s0
+      WHERE {rollup.local_day()} BETWEEN '{l0}' AND '{l1}')"""
+    run_id = f"{int(time.time() * 1000)}"
+    days = [l0]
+    while days[-1] < l1:
+        days.append(day_add(days[-1], 1))
+
+    def one(which):
+        if which == "mac":
+            cols = ["serial"] + [c for c, _, _ in rollup.MAC]
+            body = rollup.mac_select("s", keys="serial, grp, ld")
+        else:
+            cols = ["serial"] + [c for c, _ in rollup.APP]
+            body = rollup.app_select("s", keys="serial, grp, ld")
+        tmp = f"{TMP}{run_id}-{which}/"
+        athena_run(f"UNLOAD (WITH {src} SELECT {', '.join(cols)}, ld dt, grp g FROM ({body}) ORDER BY ld, grp, serial) TO 's3://{BUCKET}/{tmp}' "
+                   "WITH (format = 'PARQUET', compression = 'SNAPPY', partitioned_by = ARRAY['dt', 'g'])")
+        new, moved = keys(tmp), set()
+        for k in new:
+            dest = f"{ROLL}{which}/{k[len(tmp):]}"
+            moved.add(dest)
+            s3.copy_object(Bucket=BUCKET, Key=dest, CopySource={"Bucket": BUCKET, "Key": k})
+        old = [k for d in days for k in keys(f"{ROLL}{which}/dt={d}/") if k not in moved]
+        delete(old + new)
+        return len(new)
+
+    with ThreadPoolExecutor(2) as pool:
+        return dict(zip(("mac", "app"), pool.map(one, ("mac", "app"))))
+
+
+def roll_days(context):
+    """Roll up each company day whose UTC days are all compacted, oldest first (days to redo first),
+    up to ROLL_BATCH a query, while there is time."""
+    if not WORKGROUP:
+        return {}
+    st = load_state()
+    if not st.get("through"):
+        return {}
+    # A company day ends by the end of its own UTC day east of UTC, and the day after west of it.
+    try:
+        from zoneinfo import ZoneInfo
+        east = datetime.now(ZoneInfo(rollup.TZ)).utcoffset() >= timedelta(0)
+    except Exception:  # noqa: BLE001 - no time zone data: wait for the day after
+        east = False
+    last = st["through"] if east else day_add(st["through"], -1)
+    first = day_add(st["rolled"], 1) if st.get("rolled") else next((d for d in merged_days() if d >= "2026-01-01"), None)
+    done = {}
+    redo = sorted(d for d in set(st.get("reroll", [])) if d <= st.get("rolled", ""))
+    batches = [(d, d) for d in redo]
+    d = first
+    while d and d <= last:
+        e = min(day_add(d, ROLL_BATCH - 1), last)
+        batches.append((d, e))
+        d = day_add(e, 1)
+    for l0, l1 in batches:
+        if context and context.get_remaining_time_in_millis() < 300_000:
+            break
+        done[l0 if l0 == l1 else f"{l0}..{l1}"] = roll(l0, l1)
+        st = load_state()
+        st["reroll"] = [x for x in st.get("reroll", []) if not l0 <= x <= l1]
+        if l1 > st.get("rolled", ""):
+            st["rolled"] = l1
+        save_state(st)
+    return done
+
+
 def mark_dirty(days):
+    """Days merged again by hand: compacted again (whole, or hour by hour if not compacted yet)."""
     st = load_state()
     through = st.get("through")
     st["dirty"] = st.get("dirty", []) + [d for d in days if through and d <= through]
+    later = [d for d in days if not through or d > through]
+    if later and st.get("hours") and st["hours"][:10] >= min(later):
+        st["hours"] = f"{datetime.strptime(min(later), '%Y-%m-%d') - HOUR:%Y-%m-%dT%H}"
     save_state(st)
 
 
@@ -299,29 +530,36 @@ def handler(event, context):
     results = {}
     if "compact" in event or event.get("compact_all"):
         return compact(context, only=[d for d in merged_days() if d >= "2026-01-01"] if event.get("compact_all") else event["compact"])
+    if "minute" in event:
+        return merge_minute(datetime.fromisoformat(event["minute"].replace("Z", "+00:00")))
     if "from" in event:
-        w = floor(datetime.fromisoformat(event["from"].replace("Z", "+00:00")))
-        end = datetime.fromisoformat(event["to"].replace("Z", "+00:00"))
-        while w <= end:
-            if context and context.get_remaining_time_in_millis() < 20_000:
-                results["stopped"] = f"{w:%Y-%m-%dT%H:%MZ}"  # run again from here
+        # Whole 10 minute windows, so a 10 minute file from before is never half replaced.
+        m = floor(datetime.fromisoformat(event["from"].replace("Z", "+00:00")), 10)
+        end = floor(datetime.fromisoformat(event["to"].replace("Z", "+00:00")), 10) + timedelta(minutes=9)
+        minutes = []
+        while m <= end:
+            minutes.append(m)
+            m += MINUTE
+        # A day at a time, so a long range stops cleanly when time runs out (run again from "stopped").
+        for i in range(0, len(minutes), 1440):
+            if context and context.get_remaining_time_in_millis() < 300_000:
+                results["stopped"] = f"{minutes[i]:%Y-%m-%dT%H:%MZ}"
                 break
-            r = run(w, force=True)
-            if r:
-                results[f"{w:%Y-%m-%dT%H:%MZ}"] = r
-            w += WINDOW
+            results.update(merge_minutes(minutes[i:i + 1440], context, force=True))
         mark_dirty(sorted({k[:10] for k in results if k != "stopped"}))
         return results
-    # Scheduled every 5 minutes: the window now filling (so the console is at most ~7 minutes
-    # behind) and the hour before it, rebuilt only where something new arrived.
-    last = floor(datetime.now(timezone.utc))
-    for i in range(7):
-        w = last - i * WINDOW
-        r = run(w)
-        if r:
-            results[f"{w:%Y-%m-%dT%H:%MZ}"] = r
+    # Scheduled every 5 minutes: the minutes of the last 70 with something new (so the console is
+    # at most ~6 minutes behind), from the start of a 10 minute window (see old_keys).
+    now = floor(datetime.now(timezone.utc))
+    m, minutes = floor(now - (LOOKBACK - 1) * MINUTE, 10), []
+    while m <= now:
+        minutes.append(m)
+        m += MINUTE
+    results.update(merge_minutes(minutes, context))
     try:
         results["compacted"] = compact(context)
+        results["rolled"] = roll_days(context)
+        results["compacted_hours"] = compact_hours(context)
     except Exception as e:  # noqa: BLE001 - the merge is done; compaction tries again next run
         results["compact_error"] = str(e)[:300]
     print(json.dumps(results))

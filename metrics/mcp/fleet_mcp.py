@@ -15,7 +15,7 @@ Read-only: the API only answers questions.
   python3 fleet_mcp.py --profile sentinel-admin --region af-south-1 --stack system-sentinel
   python3 fleet_mcp.py ... --call fleet_summary '{"days": 7}'     # one tool, for testing
 """
-import argparse, base64, hashlib, hmac, json, os, subprocess, sys, tempfile, time
+import argparse, base64, gzip, hashlib, hmac, json, os, subprocess, sys, tempfile, time
 
 CAUSES = {"p_mem": "memory", "p_cpu": "processor", "p_heat": "heat", "p_wifi": "Wi-Fi signal",
           "p_lan": "office network", "p_net": "internet", "p_dns": "name lookups"}
@@ -69,14 +69,26 @@ def api(path, **q):
     q.setdefault("days", "7")
     q.setdefault("by", "office")
     ev = {"rawPath": f"/api/{path}", "queryStringParameters": q, "cookies": [cookie()]}
+    started = time.time()
     with tempfile.TemporaryDirectory() as d:
         with open(f"{d}/e.json", "w") as f:
             json.dump(ev, f)
-        aws("lambda", "invoke", "--function-name", resource("ApiFunction"), "--cli-read-timeout", "60",
-            "--payload", f"fileb://{d}/e.json", f"{d}/o.json")
-        with open(f"{d}/o.json") as f:
-            r = json.load(f)
-    body = json.loads(r.get("body") or "{}")
+        while True:  # 202: the queries are still running; asking again picks them up
+            aws("lambda", "invoke", "--function-name", resource("ApiFunction"), "--cli-read-timeout", "60",
+                "--payload", f"fileb://{d}/e.json", f"{d}/o.json")
+            with open(f"{d}/o.json") as f:
+                r = json.load(f)
+            if r.get("statusCode") != 202 or time.time() - started > 300:
+                break
+            time.sleep(2)
+        body = json.loads(r.get("body") or "{}")
+        if r.get("statusCode") == 200 and body.get("url"):
+            # A big answer: a gzipped file in the console's site bucket.
+            subprocess.run(["aws", "s3", "cp", f"s3://{resource('SiteBucket')}{body['url']}", f"{d}/big.gz", "--only-show-errors"]
+                           + (["--profile", opt.profile] if opt.profile else []) + (["--region", opt.region] if opt.region else []),
+                           check=True)
+            with gzip.open(f"{d}/big.gz") as f:
+                body = dict(json.load(f), meta=body.get("meta"))
     if r.get("statusCode") != 200:
         raise RuntimeError(body.get("error") or f"console API answered {r.get('statusCode')}")
     return body

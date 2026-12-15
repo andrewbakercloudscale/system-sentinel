@@ -25,6 +25,7 @@ the metrics bucket. It cannot read, list, delete, or write as another Mac.
 | `metrics/fake-fleet.py` | Made-up reports from 50 Macs (IDs ZZTEST*) to see the console; `--delete` removes them |
 | `metrics/terraform/` | The same stack with Terraform: zips the functions, deploys `template.yaml` as a stack, uploads the console (`terraform apply -var region=R -var ca_cert_file=CA.pem`). Tested 15 December 2026: apply, a second plan with no changes, destroy |
 | `metrics/setup-aws.sh` | The whole thing in a company's own AWS account: bucket, sign-in, merge job, Athena, console with passkeys (see CONSOLE.md) |
+| `metrics/docs/SCALE-TEST-20K.md` | The 20,000-Mac scale test: uploads, merge, every console page timed, and the daily rollups it needed |
 | `metrics/lambda/`, `metrics/console/` | The merge job, the console's API and the console |
 | `metrics/make-setup.sh` | Setup files: the settings profile, per-Mac certificate profiles for the pilot, or MDM steps (Jamf, Intune, Kandji/Iru, Mosyle, Workspace ONE) |
 

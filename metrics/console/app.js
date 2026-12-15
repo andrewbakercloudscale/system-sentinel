@@ -152,14 +152,28 @@ function quietRedraw() {
   clearTimeout(redrawT);
   redrawT = setTimeout(() => { if (document.querySelector(".report-veil")) return; const y = scrollY; route(true).then(() => scrollTo(0, y)); }, 250);
 }
+// The API answers 202 while a page's queries are still running (ask again), and sends a big answer
+// (a large fleet's one row per Mac) as {url}: a file of its own to fetch.
+async function apiGet(url) {
+  for (let i = 0; ; i++) {
+    const r = await fetch(url);
+    if (r.status === 202 && i < 150) { await new Promise(ok => setTimeout(ok, i < 10 ? 1000 : 2000)); continue; }
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.url) {
+      const big = await fetch(j.url);
+      if (!big.ok) throw new Error(`HTTP ${big.status}`);
+      return { r, j: { ...(await big.json()), meta: j.meta } };
+    }
+    return { r, j };
+  }
+}
 async function api(path, params = {}) {
   const q = new URLSearchParams({ days: state.days, by: state.by, ...params });
   const key = `${path}?${q}`;
   if (state.cache.has(key)) return state.cache.get(key);
   const net = (async () => {
-    const r = await fetch(`/api/${key}`);
+    const { r, j } = await apiGet(`/api/${key}`);
     if (r.status === 401 && !config.local) { signInPage("Your session ended. Sign in again."); throw new Error("signed out"); }
-    const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || j.message || `HTTP ${r.status}`);
     idb.set(key, { at: Date.now(), j });
     return j;

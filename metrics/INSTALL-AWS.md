@@ -37,9 +37,9 @@ outside it.
 
 | Part | AWS services | What it does |
 |---|---|---|
-| Data bucket | S3 | `raw/` each Mac's uploads (kept 7 days), `merged/` what the console reads (kept 760 days by default, so the console can show two years), `directory/` the people list, `athena/` query results (7 days). Encrypted, HTTPS only, no public access. Kept if the stack is deleted. |
+| Data bucket | S3 | `raw/` each Mac's uploads (kept 7 days), `merged/` the reports, a file per minute, `pq/` the same reports as Parquet an hour and then a day at a time, `roll/` each Mac's day (and each app's on it) in a row, for pages that look back weeks or months (all three kept 760 days by default, so the console can show two years), `directory/` the people list, `athena/` query results (7 days). Encrypted, HTTPS only, no public access. Kept if the stack is deleted. |
 | Mac sign-in | IAM Roles Anywhere, IAM | A Mac proves who it is with a certificate your MDM issued (common name = its serial number) and gets one-hour credentials that can **only write its own file**. It cannot read, list or delete anything. |
-| Merge job | Lambda (Python, arm64), EventBridge | Every 5 minutes, joins the uploads into one file per 10 minutes. Forces the device ID to the file name, skips files over 2 MB and malformed lines. |
+| Merge job | Lambda (Python, arm64), EventBridge | Every 5 minutes, joins the uploads into one file per minute, each minute merged by its own invocation side by side (tested with 20,000 Macs). Forces the device ID to the file name, skips files over 2 MB and malformed lines. Then compacts each finished hour and day into `pq/`, and rolls each finished day up into `roll/`. |
 | Query layer | Glue, Athena | `reports` and `directory` tables; a workgroup with a 10 GB scan limit per query. |
 | Console API | API Gateway (HTTP API), Lambda | A fixed set of queries. No SQL is accepted from the browser. Only signed-in people. |
 | Console sign-in | Lambda (Node.js), DynamoDB, Secrets Manager, SES | Invited people only. Passkeys, a one-time invite link, or a 6-digit code by email. No passwords, no Cognito. The DynamoDB table is kept if the stack is deleted. |
@@ -589,7 +589,7 @@ BUCKET=$(aws cloudformation describe-stacks --profile sentinel-admin --region af
 aws s3 ls "s3://$BUCKET/raw/$(date -u +%F)/" --recursive --profile sentinel-admin --region af-south-1 | tail -5
 ```
 
-The console shows them after the next merge (every 5 minutes, in 10-minute windows).
+The console shows them after the next merge (every 5 minutes).
 
 A Mac sends **only while in use**: nothing while locked, asleep, with the display off, or
 logged out.

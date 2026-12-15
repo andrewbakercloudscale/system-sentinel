@@ -52,6 +52,7 @@ Resources:
           - {Id: athena, Status: Enabled, Prefix: athena/, ExpirationInDays: 7}
           - {Id: pq, Status: Enabled, Prefix: pq/dt, ExpirationInDays: !Ref KeepDays}
           - {Id: pqtmp, Status: Enabled, Prefix: pqtmp/, ExpirationInDays: 1}
+          - {Id: roll, Status: Enabled, Prefix: roll/, ExpirationInDays: !Ref KeepDays}
           - {Id: cache, Status: Enabled, Prefix: cache/, ExpirationInDays: 1}
   BucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -120,13 +121,13 @@ Resources:
               - Effect: Allow
                 Action: "s3:ListBucket"
                 Resource: !GetAtt Bucket.Arn
-                Condition: {StringLike: {"s3:prefix": ["raw/*", "merged/*", "pq/*", "pqtmp/*", "athena/*"]}}
+                Condition: {StringLike: {"s3:prefix": ["raw/*", "merged/*", "pq/*", "pqtmp/*", "roll/*", "athena/*"]}}
               - {Effect: Allow, Action: "s3:GetObject", Resource: [!Sub "${Bucket.Arn}/raw/*", !Sub "${Bucket.Arn}/merged/*"]}
               - {Effect: Allow, Action: ["s3:PutObject", "s3:DeleteObject"], Resource: !Sub "${Bucket.Arn}/merged/*"}
               # Compaction: Athena rewrites each finished day as Parquet (see merge.py).
               - Effect: Allow
                 Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"]
-                Resource: [!Sub "${Bucket.Arn}/pq/*", !Sub "${Bucket.Arn}/pqtmp/*", !Sub "${Bucket.Arn}/athena/*"]
+                Resource: [!Sub "${Bucket.Arn}/pq/*", !Sub "${Bucket.Arn}/pqtmp/*", !Sub "${Bucket.Arn}/roll/*", !Sub "${Bucket.Arn}/athena/*"]
               - {Effect: Allow, Action: ["s3:GetBucketLocation", "s3:ListBucketMultipartUploads"], Resource: !GetAtt Bucket.Arn}
               - Effect: Allow
                 Action: ["athena:StartQueryExecution", "athena:GetQueryExecution"]
@@ -145,10 +146,20 @@ Resources:
       Architectures: [arm64]
       Handler: merge.handler
       Code: lambda/merge
-      MemorySize: 512
-      Timeout: 300
+      # One vCPU: each minute is merged by an invocation of its own (it calls itself), so this
+      # covers 20,000 Macs (about 10,000 uploads a minute, each merged in about a minute).
+      MemorySize: 1769
+      Timeout: 900
       Role: !GetAtt MergeRole.Arn
-      Environment: {Variables: {BUCKET: !Ref Bucket, WORKGROUP: !Ref WorkGroup, DATABASE: !Ref Database}}
+      Environment: {Variables: {BUCKET: !Ref Bucket, WORKGROUP: !Ref WorkGroup, DATABASE: !Ref Database, TIME_ZONE: !Ref TimeZone}}
+  MergeSelfInvoke:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: merge-minutes
+      Roles: [!Ref MergeRole]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{Effect: Allow, Action: "lambda:InvokeFunction", Resource: !GetAtt MergeFunction.Arn}]
   MergeLogs:
     Type: AWS::Logs::LogGroup
     Properties: {LogGroupName: !Sub "/aws/lambda/${MergeFunction}", RetentionInDays: 30}
@@ -278,6 +289,207 @@ Resources:
             - {Name: p_net, Type: double}
             - {Name: p_dns, Type: double}
             - {Name: score, Type: double}
+  # Daily rollups (merge.py, rollup.py): each Mac's company day in a row; dt is the company's day.
+  MacDayTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref Database
+      TableInput:
+        Name: macday
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: 2026-01-01,NOW
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          projection.g.type: enum
+          projection.g.values: fleet,test
+          storage.location.template: !Sub "s3://${Bucket}/roll/mac/dt=${!dt}/g=${!g}/"
+          classification: parquet
+        PartitionKeys: [{Name: dt, Type: string}, {Name: g, Type: string}]
+        StorageDescriptor:
+          Location: !Sub "s3://${Bucket}/roll/mac/"
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo: {SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe}
+          Columns:
+            - {Name: serial, Type: string}
+            - {Name: n, Type: bigint}
+            - {Name: first, Type: timestamp}
+            - {Name: last, Type: timestamp}
+            - {Name: aw, Type: double}
+            - {Name: score_s, Type: double}
+            - {Name: slow, Type: bigint}
+            - {Name: p_mem, Type: double}
+            - {Name: p_cpu, Type: double}
+            - {Name: p_heat, Type: double}
+            - {Name: p_wifi, Type: double}
+            - {Name: p_lan, Type: double}
+            - {Name: p_net, Type: double}
+            - {Name: p_dns, Type: double}
+            - {Name: mem_s, Type: double}
+            - {Name: mem_c, Type: bigint}
+            - {Name: crit, Type: double}
+            - {Name: warn, Type: double}
+            - {Name: swapin, Type: double}
+            - {Name: swapin_c, Type: bigint}
+            - {Name: swapmax, Type: double}
+            - {Name: cpu95_m, Type: double}
+            - {Name: cpu95_s, Type: double}
+            - {Name: cpu95_c, Type: bigint}
+            - {Name: cpu_s, Type: double}
+            - {Name: cpu_c, Type: bigint}
+            - {Name: model, Type: string}
+            - {Name: chip, Type: string}
+            - {Name: memgb, Type: double}
+            - {Name: diskgb, Type: double}
+            - {Name: macos, Type: string}
+            - {Name: macoses, Type: "array<string>"}
+            - {Name: app, Type: string}
+            - {Name: uptime, Type: double}
+            - {Name: free_gb, Type: double}
+            - {Name: total_gb, Type: double}
+            - {Name: days_full, Type: double}
+            - {Name: growth, Type: double}
+            - {Name: battery, Type: int}
+            - {Name: cycles, Type: int}
+            - {Name: hot, Type: double}
+            - {Name: bat, Type: double}
+            - {Name: crashes, Type: bigint}
+            - {Name: lat_m, Type: double}
+            - {Name: loss_s, Type: double}
+            - {Name: loss_c, Type: bigint}
+            - {Name: down_m, Type: double}
+            - {Name: rssi_s, Type: double}
+            - {Name: rssi_c, Type: bigint}
+            - {Name: hotspot, Type: bigint}
+            - {Name: vpn_n, Type: bigint}
+            - {Name: link_now, Type: string}
+            - {Name: vpn_now, Type: string}
+            - {Name: rssi_now, Type: double}
+            - {Name: lat_now, Type: double}
+            - {Name: weak, Type: bigint}
+            - {Name: dnsfail, Type: bigint}
+            - {Name: lan_m, Type: double}
+            - {Name: fda, Type: boolean}
+            - {Name: fda_t, Type: timestamp}
+            - {Name: rate_s, Type: double}
+            - {Name: rate_p95, Type: double}
+            - {Name: rate_qs, Type: "array<double>"}
+            - {Name: storm, Type: bigint}
+            - {Name: kern_s, Type: double}
+            - {Name: kern_c, Type: bigint}
+            - {Name: storm_ss, Type: double}
+            - {Name: calm_ss, Type: double}
+            - {Name: wh, Type: double}
+            - {Name: w_s, Type: double}
+            - {Name: w_c, Type: bigint}
+            - {Name: w_aw, Type: double}
+            - {Name: w_bat, Type: double}
+            - {Name: b0_n, Type: bigint}
+            - {Name: b0_score, Type: double}
+            - {Name: b0_kern_s, Type: double}
+            - {Name: b0_kern_c, Type: bigint}
+            - {Name: b0_p95_s, Type: double}
+            - {Name: b0_p95_c, Type: bigint}
+            - {Name: b1_n, Type: bigint}
+            - {Name: b1_score, Type: double}
+            - {Name: b1_kern_s, Type: double}
+            - {Name: b1_kern_c, Type: bigint}
+            - {Name: b1_p95_s, Type: double}
+            - {Name: b1_p95_c, Type: bigint}
+            - {Name: b2_n, Type: bigint}
+            - {Name: b2_score, Type: double}
+            - {Name: b2_kern_s, Type: double}
+            - {Name: b2_kern_c, Type: bigint}
+            - {Name: b2_p95_s, Type: double}
+            - {Name: b2_p95_c, Type: bigint}
+            - {Name: b3_n, Type: bigint}
+            - {Name: b3_score, Type: double}
+            - {Name: b3_kern_s, Type: double}
+            - {Name: b3_kern_c, Type: bigint}
+            - {Name: b3_p95_s, Type: double}
+            - {Name: b3_p95_c, Type: bigint}
+            - {Name: b4_n, Type: bigint}
+            - {Name: b4_score, Type: double}
+            - {Name: b4_kern_s, Type: double}
+            - {Name: b4_kern_c, Type: bigint}
+            - {Name: b4_p95_s, Type: double}
+            - {Name: b4_p95_c, Type: bigint}
+  # Per Mac per company day: a row per app and version, process starter, and crash.
+  AppDayTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref Database
+      TableInput:
+        Name: appday
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: 2026-01-01,NOW
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          projection.g.type: enum
+          projection.g.values: fleet,test
+          storage.location.template: !Sub "s3://${Bucket}/roll/app/dt=${!dt}/g=${!g}/"
+          classification: parquet
+        PartitionKeys: [{Name: dt, Type: string}, {Name: g, Type: string}]
+        StorageDescriptor:
+          Location: !Sub "s3://${Bucket}/roll/app/"
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo: {SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe}
+          Columns:
+            - {Name: serial, Type: string}
+            - {Name: kind, Type: string}
+            - {Name: name, Type: string}
+            - {Name: version, Type: string}
+            - {Name: n, Type: bigint}
+            - {Name: first, Type: timestamp}
+            - {Name: last, Type: timestamp}
+            - {Name: cpu_s, Type: double}
+            - {Name: cpu_c, Type: bigint}
+            - {Name: cpu_m, Type: double}
+            - {Name: cpu_p95, Type: double}
+            - {Name: cpumax, Type: double}
+            - {Name: mem_m, Type: double}
+            - {Name: memmax, Type: double}
+            - {Name: pagein_s, Type: double}
+            - {Name: pagein_c, Type: bigint}
+            - {Name: net_s, Type: double}
+            - {Name: netmax, Type: double}
+            - {Name: gpu_s, Type: double}
+            - {Name: gpu_c, Type: bigint}
+            - {Name: score_s, Type: double}
+            - {Name: swapin_s, Type: double}
+            - {Name: swapin_c, Type: bigint}
+            - {Name: maccpu_s, Type: double}
+            - {Name: maccpu_c, Type: bigint}
+            - {Name: macmem_s, Type: double}
+            - {Name: macmem_c, Type: bigint}
+            - {Name: p_mem, Type: double}
+            - {Name: p_cpu, Type: double}
+            - {Name: p_heat, Type: double}
+            - {Name: p_wifi, Type: double}
+            - {Name: p_lan, Type: double}
+            - {Name: p_net, Type: double}
+            - {Name: p_dns, Type: double}
+            - {Name: hn, Type: "map<int,bigint>"}
+            - {Name: hcpu, Type: "map<int,double>"}
+            - {Name: hcnt, Type: "map<int,bigint>"}
+            - {Name: est_s, Type: double}
+            - {Name: est_max, Type: double}
+            - {Name: est_storm, Type: bigint}
+            - {Name: kern_s, Type: double}
+            - {Name: kern_c, Type: bigint}
+            - {Name: crash_n, Type: bigint}
+            - {Name: cpu_qs, Type: "array<double>"}
   DirectoryTable:
     Type: AWS::Glue::Table
     Properties:
@@ -334,10 +546,12 @@ Resources:
               - {Effect: Allow, Action: ["s3:GetBucketLocation", "s3:ListBucket"], Resource: !GetAtt Bucket.Arn}
               - Effect: Allow
                 Action: "s3:GetObject"
-                Resource: [!Sub "${Bucket.Arn}/merged/*", !Sub "${Bucket.Arn}/pq/*", !Sub "${Bucket.Arn}/directory/*", !Sub "${Bucket.Arn}/athena/*"]
+                Resource: [!Sub "${Bucket.Arn}/merged/*", !Sub "${Bucket.Arn}/pq/*", !Sub "${Bucket.Arn}/roll/*", !Sub "${Bucket.Arn}/directory/*", !Sub "${Bucket.Arn}/athena/*"]
               - {Effect: Allow, Action: ["s3:PutObject", "s3:AbortMultipartUpload"], Resource: !Sub "${Bucket.Arn}/athena/*"}
               # Saved answers (api.py cache_get/cache_put).
-              - {Effect: Allow, Action: ["s3:GetObject", "s3:PutObject"], Resource: !Sub "${Bucket.Arn}/cache/*"}
+              - {Effect: Allow, Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Resource: !Sub "${Bucket.Arn}/cache/*"}
+              # Big answers, fetched by the browser through CloudFront (see reply() in api.py).
+              - {Effect: Allow, Action: "s3:PutObject", Resource: !Sub "${SiteBucket.Arn}/r/*"}
               # The company's own security tools, kept and changed from the Security page.
               - {Effect: Allow, Action: ["s3:GetObject", "s3:PutObject"], Resource: !Sub "${Bucket.Arn}/config/*"}
               - {Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: !Ref SessionSecret}
@@ -349,10 +563,11 @@ Resources:
       Architectures: [arm64]
       Handler: api.handler
       Code: lambda/api
-      MemorySize: 512
+      # A big fleet's answers run to tens of megabytes (a row per Mac), read and gzipped here.
+      MemorySize: 1769
       Timeout: 28
       Role: !GetAtt ApiRole.Arn
-      Environment: {Variables: {WORKGROUP: !Ref WorkGroup, DATABASE: !Ref Database, TIME_ZONE: !Ref TimeZone, SECRET_ARN: !Ref SessionSecret, BUCKET: !Ref Bucket}}
+      Environment: {Variables: {WORKGROUP: !Ref WorkGroup, DATABASE: !Ref Database, TIME_ZONE: !Ref TimeZone, SECRET_ARN: !Ref SessionSecret, BUCKET: !Ref Bucket, SITE_BUCKET: !Ref SiteBucket}}
   ApiLogs:
     Type: AWS::Logs::LogGroup
     Properties: {LogGroupName: !Sub "/aws/lambda/${ApiFunction}", RetentionInDays: 30}
@@ -480,6 +695,8 @@ Resources:
   SiteBucket:
     Type: AWS::S3::Bucket
     Properties:
+      # r/: big API answers under random names, read once by the console that asked for them.
+      LifecycleConfiguration: {Rules: [{Id: answers, Status: Enabled, Prefix: r/, ExpirationInDays: 1}]}
       PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
       OwnershipControls: {Rules: [{ObjectOwnership: BucketOwnerEnforced}]}
       BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}

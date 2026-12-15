@@ -15,6 +15,12 @@ GET /api/urgent?minutes=60         the last 10 minutes, hour, day, week or month
 
 No SQL comes from the browser: every query is built here from checked parameters.
 
+Answers that take a while: a call waits up to about 20 seconds; if the queries are still running it
+answers 202 {"pending": true} and the next call for the same page picks up the same queries (kept
+in cache/), so a page can take as long as it needs. Big answers (a large fleet's one row per Mac
+runs to tens of megabytes) are too big for a Lambda reply (6 MB): they go gzipped to the site
+bucket under r/ with a random name, kept a day, and the reply is {"url": "/r/....json", "meta"}.
+
 Experience score (0-100) per 2-minute report: 100 minus points lost to each cause. The console
 shows the score and the cause that cost the most points, so "slow" always comes with "because".
   Memory   up to 40: minutes at critical memory pressure, swap-ins
@@ -26,7 +32,9 @@ shows the score and the cause that cost the most points, so "slow" always comes 
   DNS      up to 15: failed or slow lookups
 """
 import base64
+import csv
 import gzip
+import io
 import hashlib
 import hmac
 import json
@@ -37,8 +45,12 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import boto3
+from botocore.config import Config
+from botocore.exceptions import ClientError
 
-athena = boto3.client("athena")
+import rollup  # the daily rollups' SQL, shared with merge.py
+
+athena = boto3.client("athena", config=Config(retries={"mode": "standard", "max_attempts": 2}))
 s3 = boto3.client("s3")
 BUCKET = os.environ.get("BUCKET", "")
 WORKGROUP = os.environ["WORKGROUP"]
@@ -47,14 +59,16 @@ TZ = os.environ.get("TIME_ZONE", "UTC")
 if not re.fullmatch(r"[A-Za-z_]+(/[A-Za-z_+-]+)*", TZ):
     TZ = "UTC"
 CAUSES = ["mem", "cpu", "heat", "wifi", "lan", "net", "dns"]
+rollup.TZ = TZ
 
 
-# Reports are kept two ways. merged/ (the "reports" table) is gzipped JSON, one file per 10 minutes,
-# for today and anything not yet compacted. Each finished day is then compacted (merge.py) into
-# pq/ (the "reports_pq" table): Parquet, one day a file, sorted by Mac, with each report's network
-# summary and score already worked out. Athena then reads only the columns a query uses, skips
-# other Macs' rows on a Mac's page, and does the network unnest and the score once per report
-# instead of on every query. pq/state.json says how far compaction has got.
+# Reports are kept two ways. merged/ (the "reports" table) is gzipped JSON, one file per minute.
+# Each finished hour, and then each finished day, is compacted (merge.py) into pq/ (the
+# "reports_pq" table): Parquet, sorted by Mac, with each report's network summary and score
+# already worked out. Athena then reads only the columns a query uses, skips other Macs' rows on a
+# Mac's page, and does the network unnest and the score once per report instead of on every query.
+# pq/state.json says how far compaction has got; only the hour or two after that is read as JSON,
+# picking its minute files by name ("$path"), so a query never reads all of today's JSON.
 RAW = ("schema, serial, device, start_time, end_time, awakeminutes, cpu, memory, gpu, power, network, storage, apps, "
        "crashes, starts, away")
 DERIVED = ("rate, lat, loss, lan, lanloss, dns, dnsfail, rssi, down, up, link, vpn, "
@@ -62,18 +76,13 @@ DERIVED = ("rate, lat, loss, lan, lanloss, dns, dnsfail, rssi, down, up, link, v
 
 
 def scored(where):
-    """CTEs r0, n0, f0, sc: reports (JSON) matching `where`, with each report's network summary
+    """CTEs r0, f0, sc: reports (JSON) matching `where`, with each report's network summary
     and score. Kept in step with SCORED in merge.py, which writes the same columns to pq/."""
     return f"""r0 AS (
   SELECT r.schema, r.serial, r.device, r.start_time, r.end_time, r.awakeminutes, r.cpu, r.memory, r.gpu, r.power, r.network,
          r.storage, r.apps, r.crashes, r.starts, r.away, from_iso8601_timestamp(r.start_time) ts,
          coalesce(r.starts.count, 0) / (greatest(r.awakeminutes, 0.5) * 60) rate
   FROM reports r WHERE {where}
-), n0 AS (
-  SELECT serial, ts, avg(n.internetms) lat, avg(n.internetloss) loss, avg(n.routerms) lan, avg(n.routerloss) lanloss,
-         avg(n.dnsms) dns, count_if(n.dnsfailed) dnsfail, avg(IF(n.link = 'wifi', n.rssi)) rssi,
-         avg(n.downmbps) down, avg(n.upmbps) up, max_by(n.link, n.m) link, max_by(n.vpn, n.m) vpn
-  FROM r0 CROSS JOIN UNNEST(r0.network) AS t(n) GROUP BY serial, ts
 ), f0 AS (
   SELECT r0.*, n0.lat, n0.loss, n0.lan, n0.lanloss, n0.dns, n0.dnsfail, n0.rssi, n0.down, n0.up, n0.link, n0.vpn,
     least(40, 40 * coalesce(r0.memory.criticalminutes, 0) / greatest(r0.awakeminutes, 0.5) + coalesce(r0.memory.swapinmb, 0) / 15) p_mem,
@@ -84,55 +93,78 @@ def scored(where):
     least(35, greatest(0, coalesce(n0.lat, 0) - coalesce(n0.lan, 0) - 80) / 6 + coalesce(n0.loss, 0) * 6
               + IF(n0.down < 2, 8, 0)) p_net,
     least(15, coalesce(n0.dnsfail, 0) * 7.5 + greatest(0, coalesce(n0.dns, 0) - 100) / 20) p_dns
-  FROM r0 LEFT JOIN n0 ON n0.serial = r0.serial AND n0.ts = r0.ts
+  FROM r0 CROSS JOIN LATERAL (
+    -- Each report's own network minutes, summed up in place: the reports are read once.
+    SELECT avg(n.internetms) lat, avg(n.internetloss) loss, avg(n.routerms) lan, avg(n.routerloss) lanloss,
+           avg(n.dnsms) dns, IF(count(*) > 0, count_if(n.dnsfailed)) dnsfail, avg(IF(n.link = 'wifi', n.rssi)) rssi,
+           avg(n.downmbps) down, avg(n.upmbps) up, max_by(n.link, n.m) link, max_by(n.vpn, n.m) vpn
+    FROM UNNEST(r0.network) AS t(n)) n0
 ), sc AS (
   SELECT f0.*, greatest(0, 100 - p_mem - p_cpu - p_heat - p_wifi - p_lan - p_net - p_dns) score FROM f0
 )"""
 
 
-_through = {"at": 0, "day": None}
+STATE_KEY = "pq/state.json"
+MERGED_URL = f"s3://{BUCKET}/merged/"  # the reports table's location
+_through = {"at": 0, "next": None, "rolled": None}
 
 
-def compacted_through():
-    """The last day in pq/ (None before the first compaction), read at most once a minute."""
+def compacted_until():
+    """The first hour not in pq/ (None before the first compaction), read at most once a minute."""
     if time.time() - _through["at"] > 60:
         try:
-            st = json.loads(s3.get_object(Bucket=BUCKET, Key="pq/state.json")["Body"].read())
-            _through["day"] = datetime.strptime(st["through"], "%Y-%m-%d").date()
+            st = json.loads(s3.get_object(Bucket=BUCKET, Key=STATE_KEY)["Body"].read())
+            nxt = datetime.strptime(st["through"], "%Y-%m-%d").replace(tzinfo=timezone.utc) + timedelta(days=1)
+            if st.get("hours"):
+                nxt = max(nxt, datetime.strptime(st["hours"], "%Y-%m-%dT%H").replace(tzinfo=timezone.utc) + timedelta(hours=1))
+            _through["next"] = nxt
+            _through["rolled"] = st.get("rolled")
         except Exception:  # noqa: BLE001 - no state yet: read merged/ only
-            _through["day"] = None
+            _through["next"] = _through["rolled"] = None
         _through["at"] = time.time()
-    return _through["day"]
+    return _through["next"]
 
 
-def span(days, minutes=None, both=False):
+def split(d0, d1, nxt, r=""):
+    """Where pq/ and merged/ each answer for the dt partitions d0..d1: the pq/ dt range (None if
+    none of it is compacted) and the SQL picking the JSON not yet compacted (r: the table alias)."""
+    if not nxt or nxt.date() < d0:
+        return None, f"{r}dt BETWEEN '{d0}' AND '{d1}'"
+    day = nxt.date()
+    pq = (d0, min(day, d1))
+    # One test on the file name covers the later days too (dt=... sorts by day), and Athena skips
+    # the files it rules out; an OR here would make it read them all.
+    js = f"{r}dt BETWEEN '{max(d0, day)}' AND '{d1}' AND {r}\"$path\" >= '{MERGED_URL}dt={day}/{nxt:%H}00'"
+    return pq, js
+
+
+def span(days, minutes=None, both=False, after=None):
     """The period as SQL pieces: since (to the 10 minutes, so the same question asks the same SQL
-    and Athena can reuse the answer), the first and last dt to read, and where pq/ stops."""
+    and Athena can reuse the answer; or `after`), the first and last dt to read, and where pq/ stops."""
     now = datetime.now(timezone.utc)
-    since = now - (timedelta(minutes=minutes) if minutes else timedelta(days=days * (2 if both else 1)))
+    since = after or now - (timedelta(minutes=minutes) if minutes else timedelta(days=days * (2 if both else 1)))
     since = since.replace(second=0, microsecond=0) - timedelta(minutes=since.minute % 10)
     d0, d1 = (since - timedelta(days=1)).date(), (now + timedelta(days=1)).date()
-    return since, d0, d1, compacted_through()
+    return since, d0, d1, compacted_until()
 
 
 def group_of(serial):
     return "test" if serial.startswith("ZZTEST") else "fleet"
 
 
-def base(days, serial=None, both=False, minutes=None):
+def base(days, serial=None, both=False, minutes=None, after=None):
     """CTEs b (reports + directory) and s (the same: b already carries the score and its parts)."""
-    since, d0, d1, cut = span(days, minutes, both)
+    since, d0, d1, nxt = span(days, minutes, both, after)
     who = f"AND r.serial = '{serial}'" if serial else ""
-    fresh0 = max(d0, cut + timedelta(days=1)) if cut else d0
-    fresh = (f"r.dt BETWEEN '{fresh0}' AND '{d1}' {who} "
-             f"AND from_iso8601_timestamp(r.start_time) >= from_iso8601_timestamp('{since:%Y-%m-%dT%H:%M:%SZ}')")
+    pq, js = split(d0, d1, nxt, "r.")
+    fresh = f"{js} {who} AND from_iso8601_timestamp(r.start_time) >= from_iso8601_timestamp('{since:%Y-%m-%dT%H:%M:%SZ}')"
     old = ""
-    if cut and cut >= d0:
+    if pq:
         g = f"AND g = '{group_of(serial)}' AND serial = '{serial}'" if serial else ""
         old = f"""
   UNION ALL
   SELECT {RAW}, with_timezone(ts, 'UTC') ts, {DERIVED} FROM reports_pq
-  WHERE dt BETWEEN '{d0}' AND '{min(cut, d1)}' {g} AND ts >= TIMESTAMP '{since:%Y-%m-%d %H:%M:%S}'"""
+  WHERE dt BETWEEN '{pq[0]}' AND '{pq[1]}' {g} AND ts >= TIMESTAMP '{since:%Y-%m-%d %H:%M:%S}'"""
     return f"""
 WITH dir AS (
   SELECT serial, max(person) person, max(department) department, max(office) office FROM directory GROUP BY serial
@@ -147,17 +179,83 @@ WITH dir AS (
 ), s AS (SELECT * FROM b)"""
 
 
+ROLL_FROM = 3  # days: a period this long or longer is read from the daily rollups
+
+
+def daily(days, both=False, need=("mac", "app"), app_filter=None, since=None):
+    """CTEs md (macday: a row per Mac per company day) and ad (appday: per Mac per day, a row per
+    app, process starter and crash) over the period, both with serial and dt (the company day), plus
+    dir. Whole days come from the rollups; the days after the last one rolled up are worked out from
+    the reports by the same SQL (rollup.py). Whole days: the last `days` company days, today included
+    (or from the day `since` falls on)."""
+    lo = since.strftime("%Y-%m-%d") if since else first_day(days * (2 if both else 1))
+    compacted_until()
+    r = _through["rolled"]
+    if not (r and r >= lo):
+        r = None
+    # The reports from the start of the company day after the last one rolled up (or the first day).
+    nxt = (datetime.strptime(r, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d") if r else lo
+    after, keep = local_midnight(nxt), f"{rollup.local_day()} >= '{nxt}'"
+    sql = base(None, after=after) + f"""
+, sd AS (SELECT s.*, {rollup.local_day()} dt FROM s WHERE {keep})"""
+    if "mac" in need:
+        cols = ", ".join(["serial", "dt"] + [c for c, _, _ in rollup.MAC])
+        old = f"SELECT {cols} FROM macday WHERE dt BETWEEN '{lo}' AND '{r}' UNION ALL " if r else ""
+        sql += f"""
+, md AS ({old}SELECT {cols} FROM ({rollup.mac_select('sd', keys='serial, dt')}))"""
+    if "app" in need:
+        cols = ", ".join(["serial", "dt"] + [c for c, _ in rollup.APP])
+        f = f" AND {app_filter}" if app_filter else ""
+        old = f"SELECT {cols} FROM appday x WHERE dt BETWEEN '{lo}' AND '{r}'{f} UNION ALL " if r else ""
+        sql += f"""
+, ad AS ({old}SELECT {cols} FROM ({rollup.app_select('sd', keys='serial, dt', app_filter=app_filter)}))"""
+    return sql
+
+
+def today():
+    """The company's date now."""
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo(TZ)).date()
+    except Exception:  # noqa: BLE001 - no time zone data
+        return datetime.now(timezone.utc).date()
+
+
+def local_midnight(day):
+    """When the company day `day` (YYYY-MM-DD) starts, in UTC (or a little before)."""
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=ZoneInfo(TZ)).astimezone(timezone.utc)
+    except Exception:  # noqa: BLE001 - no time zone data: 14 hours before UTC's covers every zone
+        return datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=timezone.utc) - timedelta(hours=14)
+
+
+def first_day(days):
+    """The first of the last `days` company days, today included."""
+    return (today() - timedelta(days=days - 1)).strftime("%Y-%m-%d")
+
+
+def avg_of(s, c):
+    """The average from a rollup's sum and count columns."""
+    return f"sum({s}) / nullif(sum({c}), 0)"
+
+
+R_PARTS = ", ".join(f"sum(p_{c}) / sum(n) p_{c}" for c in CAUSES)
+R_DIR = """max(coalesce(nullif(d.person, ''), m.serial)) person, max(coalesce(nullif(d.department, ''), 'Unassigned')) department,
+  max(coalesce(nullif(d.office, ''), 'Unassigned')) office"""
+UTC_ISO = "to_iso8601(with_timezone({0}, 'UTC'))"
+
+
 def reports_src(days=None, since_d0=None):
     """Raw reports (no score) over a long period, as a subquery with ts: pq/ for compacted days,
     merged/ for the rest. For the queries that look back months and need only a few columns."""
     since, d0, d1 = since_d0 if since_d0 else span(days)[:3]
-    cut = compacted_through()
-    fresh0 = max(d0, cut + timedelta(days=1)) if cut else d0
+    pq, js = split(d0, d1, compacted_until())
     parts = []
-    if cut and cut >= d0:
+    if pq:
         parts.append(f"SELECT {RAW}, with_timezone(ts, 'UTC') ts FROM reports_pq "
-                     f"WHERE dt BETWEEN '{d0}' AND '{min(cut, d1)}' AND ts >= TIMESTAMP '{since:%Y-%m-%d %H:%M:%S}'")
-    parts.append(f"SELECT {RAW}, from_iso8601_timestamp(start_time) ts FROM reports WHERE dt BETWEEN '{fresh0}' AND '{d1}' "
+                     f"WHERE dt BETWEEN '{pq[0]}' AND '{pq[1]}' AND ts >= TIMESTAMP '{since:%Y-%m-%d %H:%M:%S}'")
+    parts.append(f"SELECT {RAW}, from_iso8601_timestamp(start_time) ts FROM reports WHERE {js} "
                  f"AND from_iso8601_timestamp(start_time) >= from_iso8601_timestamp('{since:%Y-%m-%dT%H:%M:%SZ}')")
     return "(" + " UNION ALL ".join(parts) + ")"
 
@@ -166,6 +264,8 @@ PARTS = ", ".join(f"avg(p_{c}) p_{c}" for c in CAUSES)
 
 
 def q_fleet(days):
+    if days >= ROLL_FROM:
+        return q_fleet_daily(days)
     since = span(days)[0].strftime("%Y-%m-%dT%H:%M:%SZ")
     return {"macs": base(days, both=True) + f"""
 SELECT serial, IF(ts >= from_iso8601_timestamp('{since}'), 'now', 'before') period,
@@ -205,6 +305,41 @@ SELECT serial, max_by(name, cpu) cpu_app, max(cpu) cpu, max_by(name, mem) mem_ap
 SELECT serial, array_join(array_agg(name || '=' || version), '|') apps FROM v GROUP BY 1""",
         "crashapps": base(days) + """
 SELECT serial, c.name, sum(c.count) n FROM s CROSS JOIN UNNEST(s.crashes) AS t(c) GROUP BY 1, 2""",
+    }
+
+
+def q_fleet_daily(days):
+    """q_fleet from the daily rollups: the same columns, by whole days."""
+    now = first_day(days)
+    last = ", ".join(f"max_by({c}, last) {c}" for c in ("model", "chip", "memgb", "diskgb", "macos", "app", "uptime", "free_gb",
+                                                        "total_gb", "days_full", "growth", "battery", "cycles", "link_now",
+                                                        "vpn_now", "rssi_now", "lat_now"))
+    a = daily(days, need=("app",))
+    return {"macs": daily(days, both=True, need=("mac",)) + f"""
+SELECT m.serial, IF(m.dt >= '{now}', 'now', 'before') period, {R_DIR},
+  {last}, {UTC_ISO.format("max(last)")} last_seen,
+  sum(n) reports, sum(aw) awake_min, sum(score_s) / sum(n) score, sum(slow) * 100.0 / sum(n) slow_pct, {R_PARTS},
+  {avg_of("mem_s", "mem_c")} mem_used, sum(crit) crit_min, sum(swapin) swapin_mb, max(swapmax) swap_max,
+  approx_percentile(cpu95_m, n, 0.5) cpu_p95, {avg_of("cpu_s", "cpu_c")} cpu_avg, sum(hot) hot_min, sum(bat) battery_min,
+  sum(crashes) crashes, approx_percentile(lat_m, n, 0.5) lat, {avg_of("loss_s", "loss_c")} loss,
+  approx_percentile(down_m, n, 0.5) down, {avg_of("rssi_s", "rssi_c")} rssi, sum(hotspot) * 100.0 / sum(n) hotspot_pct,
+  sum(vpn_n) * 100.0 / sum(n) vpn_pct, sum(weak) * 100.0 / greatest(sum(rssi_c), 1) weak_pct, sum(dnsfail) dnsfail,
+  approx_percentile(lan_m, n, 0.5) lan, sum(warn) warn_min, max_by(fda, fda_t) fda, sum(rate_s) / sum(n) start_rate,
+  {rollup.pct("rate_qs", 0.95)} start_p95, sum(storm) * 100.0 / sum(n) storm_pct, {avg_of("kern_s", "kern_c")} kernel,
+  sum(storm_ss) / nullif(sum(storm), 0) storm_score, sum(calm_ss) / nullif(sum(n) - sum(storm), 0) calm_score
+FROM md m LEFT JOIN dir d ON d.serial = m.serial GROUP BY 1, 2""",
+        "starters": a + """
+SELECT serial, name, sum(est_s) / sum(n) rate, sum(n) reports FROM ad WHERE kind = 'start'
+GROUP BY 1, 2 HAVING sum(est_s) / sum(n) >= 1""",
+        "hogs": a + """
+, a AS (SELECT serial, name, sum(cpu_s) / nullif(sum(cpu_c), 0) cpu, approx_percentile(mem_m, n, 0.5) mem
+          FROM ad WHERE kind = 'app' GROUP BY 1, 2 HAVING sum(n) >= 10)
+SELECT serial, max_by(name, cpu) cpu_app, max(cpu) cpu, max_by(name, mem) mem_app, max(mem) mem FROM a GROUP BY 1""",
+        "appver": a + """
+, v AS (SELECT serial, name, max_by(version, last) version FROM ad WHERE kind = 'app' AND version IS NOT NULL GROUP BY 1, 2)
+SELECT serial, array_join(array_agg(name || '=' || version), '|') apps FROM v GROUP BY 1""",
+        "crashapps": a + """
+SELECT serial, name, sum(crash_n) n FROM ad WHERE kind = 'crash' GROUP BY 1, 2""",
     }
 
 
@@ -257,6 +392,8 @@ ORDER BY count_if(n.dnsfailed) DESC LIMIT 50"""}
 
 
 def q_apps(days):
+    if days >= ROLL_FROM:
+        return q_apps_daily(days)
     b = base(days)
     return {
         # Per app: what it used itself (CPU, memory, graphics, disk reads, data moved), and how the
@@ -304,8 +441,47 @@ SELECT CASE WHEN rate < 3 THEN 0 WHEN rate < 10 THEN 1 WHEN rate < 30 THEN 2 WHE
 FROM s WHERE starts IS NOT NULL GROUP BY 1""",
         "crashes": b + f"""
 SELECT c.name, coalesce(c.version, '') version, count(DISTINCT serial) macs, sum(c.count) n,
-  to_iso8601(max(ts)) last, array_join(array_agg(DISTINCT date_format(at_timezone(ts, '{TZ}'), '%Y-%m-%d')), ',') days
+  to_iso8601(max(ts)) last, array_join(array_sort(array_agg(DISTINCT date_format(at_timezone(ts, '{TZ}'), '%Y-%m-%d'))), ',') days
 FROM s CROSS JOIN UNNEST(s.crashes) AS t(c) GROUP BY 1, 2 ORDER BY n DESC LIMIT 40""",
+    }
+
+
+def q_apps_daily(days):
+    """q_apps from the daily rollups."""
+    a, m = daily(days, need=("app",)), daily(days, need=("mac",))
+    am = daily(days)
+    mac = f"""{avg_of("swapin_s", "swapin_c")} * 30 swap_h, {avg_of("maccpu_s", "maccpu_c")} maccpu,
+  {avg_of("macmem_s", "macmem_c")} macmem, {R_PARTS}"""
+    bands = " UNION ALL ".join(f"""
+SELECT {i} band, sum(b{i}_n) reports, count(DISTINCT IF(b{i}_n > 0, serial)) macs, sum(b{i}_score) / nullif(sum(b{i}_n), 0) score,
+  {avg_of(f"b{i}_kern_s", f"b{i}_kern_c")} kernel, {avg_of(f"b{i}_p95_s", f"b{i}_p95_c")} maccpu FROM md HAVING sum(b{i}_n) > 0"""
+                           for i in range(5))
+    return {
+        "apps": a + f"""
+SELECT name, count(DISTINCT serial) macs, sum(n) reports, approx_percentile(cpu_m, n, 0.5) cpu, max(cpumax) cpumax,
+  approx_percentile(mem_m, n, 0.5) mem, max(memmax) memmax, sum(pagein_s) / count(DISTINCT serial) pagein,
+  {avg_of("pagein_s", "pagein_c")} * 30 pagein_h, sum(net_s) / sum(n) * 30 net_h, max(netmax) * 30 netmax_h,
+  {avg_of("gpu_s", "gpu_c")} gpu, count(DISTINCT version) versions, max_by(version, last) latest, sum(score_s) / sum(n) score, {mac}
+FROM ad WHERE kind = 'app' GROUP BY 1 ORDER BY sum(n) * approx_percentile(cpu_m, n, 0.5) DESC LIMIT 60""",
+        "appdays": am + """
+, x AS (SELECT name, serial, dt, sum(n) n FROM ad WHERE kind = 'app' GROUP BY 1, 2, 3)
+SELECT x.name, count(*) macdays, sum(x.n) reports, sum(md.n) inuse FROM x JOIN md ON md.serial = x.serial AND md.dt = x.dt GROUP BY 1""",
+        "fleet": m + f"""
+SELECT sum(n) reports, sum(score_s) / sum(n) score, {avg_of("swapin", "swapin_c")} * 30 swap_h, {avg_of("cpu95_s", "cpu95_c")} maccpu,
+  {avg_of("mem_s", "mem_c")} macmem, {R_PARTS} FROM md""",
+        "versions": a + f"""
+SELECT name, coalesce(version, '') version, count(DISTINCT serial) macs, sum(n) reports, approx_percentile(cpu_m, n, 0.5) cpu,
+  approx_percentile(mem_m, n, 0.5) mem, {avg_of("gpu_s", "gpu_c")} gpu, sum(score_s) / sum(n) score, {UTC_ISO.format("max(last)")} last
+FROM ad WHERE kind = 'app' GROUP BY 1, 2 ORDER BY sum(n) DESC LIMIT 400""",
+        "starters": a + f"""
+SELECT name, count(DISTINCT serial) macs, sum(n) reports, sum(est_s) / sum(n) rate, max(est_max) peak, {avg_of("kern_s", "kern_c")} kernel,
+  {avg_of("maccpu_s", "maccpu_c")} maccpu, sum(score_s) / sum(n) score, sum(est_storm) storm_reports
+FROM ad WHERE kind = 'start' GROUP BY 1 HAVING sum(est_s) / sum(n) >= 0.5 ORDER BY count(DISTINCT serial) * sum(est_s) / sum(n) DESC LIMIT 40""",
+        "startbands": m + bands,
+        "crashes": a + f"""
+SELECT name, coalesce(version, '') version, count(DISTINCT serial) macs, sum(crash_n) n, {UTC_ISO.format("max(last)")} last,
+  array_join(array_sort(array_agg(DISTINCT dt)), ',') days
+FROM ad WHERE kind = 'crash' GROUP BY 1, 2 ORDER BY n DESC LIMIT 40""",
     }
 
 
@@ -478,6 +654,8 @@ def save_tools(event):
 
 def q_security(days, custom=()):
     """Security tooling across the estate: what each tool costs the Macs running it, per Mac, and by hour."""
+    if days >= ROLL_FROM:
+        return q_security_daily(days, custom)
     b = base(days)
     SEC = sec_filter(custom)
     a = f"""
@@ -501,10 +679,35 @@ SELECT name, version, count(DISTINCT serial) macs, avg(cpuavg) cpu, approx_perce
     }
 
 
+def q_security_daily(days, custom=()):
+    """q_security from the daily rollups."""
+    a = daily(days, need=("app",), app_filter=sec_filter(custom)) + "\n, a AS (SELECT * FROM ad WHERE kind = 'app')"
+    cpu, score = avg_of("cpu_s", "cpu_c"), "sum(score_s) / sum(n)"
+    return {
+        "tools": a + f"""
+SELECT name, count(DISTINCT serial) macs, sum(n) reports, count(DISTINCT coalesce(version, '')) versions,
+  max_by(coalesce(version, ''), last) latest, {cpu} cpu, {rollup.pct("cpu_qs", 0.95)} cpu95, max(cpumax) cpumax,
+  approx_percentile(mem_m, n, 0.5) mem, {avg_of("pagein_s", "pagein_c")} * 30 pagein_h, sum(net_s) / sum(n) * 30 net_h,
+  {score} score, {avg_of("maccpu_s", "maccpu_c")} maccpu
+FROM a GROUP BY 1 ORDER BY count(DISTINCT serial) * {cpu} DESC""",
+        "macs": a + f"""
+SELECT serial, name, max_by(coalesce(version, ''), last) version, {cpu} cpu, max(cpumax) cpumax, sum(mem_m * n) / sum(n) mem,
+  sum(n) reports, {score} score FROM a GROUP BY 1, 2""",
+        "hours": a + """
+SELECT h, name, sum(element_at(hcpu, h)) / nullif(sum(element_at(hcnt, h)), 0) cpu, count(DISTINCT serial) macs
+FROM a CROSS JOIN UNNEST(map_keys(hn)) AS u(h) GROUP BY 1, 2""",
+        "versions": a + f"""
+SELECT name, coalesce(version, '') version, count(DISTINCT serial) macs, {cpu} cpu, approx_percentile(mem_m, n, 0.5) mem,
+  {score} score, {UTC_ISO.format("min(first)")} first FROM a GROUP BY 1, 2""",
+    }
+
+
 def q_power(days):
     """Energy the fleet used while in use: watts times minutes awake, by day (by hour for a day,
     by week past 90 days), by Mac generation and by office, and the Macs that used the most.
     Lean on purpose (no network unnest): it reads up to a year of reports."""
+    if days > 2:
+        return q_power_daily(days)
     bucket = ("date_format(at_timezone(ts, '{0}'), '%Y-%m-%d %H')" if days <= 2 else
               "date_format(date_trunc('week', at_timezone(ts, '{0}')), '%Y-%m-%d')" if days > 90 else
               "date_format(at_timezone(ts, '{0}'), '%Y-%m-%d')").format(TZ)
@@ -531,29 +734,50 @@ SELECT serial, max(person) person, max(office) office, max(gen) gen, sum(w * aw)
     }
 
 
-def months_bucket(months):
-    """For a look back over months: the SQL for each period (day up to a month, week up to 6, then month),
-    the dt partitions to read and the start time."""
-    now = datetime.now(timezone.utc)
-    since = now - timedelta(days=int(months * 30.5))
-    since = since.replace(hour=0, minute=0, second=0, microsecond=0)
-    d0, d1 = (since - timedelta(days=1)).date(), (now + timedelta(days=1)).date()
-    t = ("date_format(at_timezone(ts, '{0}'), '%Y-%m-%d')" if months <= 1 else
-         "date_format(date_trunc('week', at_timezone(ts, '{0}')), '%Y-%m-%d')" if months <= 6 else
-         "date_format(date_trunc('month', at_timezone(ts, '{0}')), '%Y-%m')").format(TZ)
-    return t, d0, d1, since
+def q_power_daily(days):
+    """q_power from the daily rollups (by day, or week past 90 days)."""
+    bucket = "date_format(date_trunc('week', date(dt)), '%Y-%m-%d')" if days > 90 else "dt"
+    r = daily(days, need=("mac",)) + f"""
+, r AS (
+  SELECT m.serial, {bucket} t, wh, w_s, w_c, w_aw aw, w_bat bat,
+    IF(regexp_like(m.chip, 'Intel'), 'Intel', coalesce(regexp_extract(m.chip, 'M[0-9]+'), 'Other')) gen,
+    coalesce(nullif(d.office, ''), 'Unassigned') office, coalesce(nullif(d.department, ''), 'Unassigned') department,
+    coalesce(nullif(d.person, ''), m.serial) person
+  FROM md m LEFT JOIN dir d ON d.serial = m.serial WHERE m.w_c > 0)"""
+    return {
+        "series": r + """
+SELECT t, count(DISTINCT serial) macs, sum(wh) wh, sum(w_s) / sum(w_c) watts, sum(aw) aw, sum(bat) bat FROM r GROUP BY 1 ORDER BY 1""",
+        "gens": r + """
+SELECT t, gen, count(DISTINCT serial) macs, sum(wh) wh, sum(w_s) / sum(w_c) watts FROM r GROUP BY 1, 2""",
+        "groups": r + """
+SELECT office, department, gen, count(DISTINCT serial) macs, sum(wh) wh, sum(w_s) / sum(w_c) watts, sum(aw) aw FROM r GROUP BY 1, 2, 3""",
+        "macs": r + """
+SELECT serial, max(person) person, max(office) office, max(gen) gen, sum(wh) wh, sum(w_s) / sum(w_c) watts, sum(aw) aw,
+  count(*) days FROM r GROUP BY 1 ORDER BY 5 DESC""",
+    }
+
+
+def months_since(months):
+    """The start of a look back over months (midnight UTC, so the SQL stays the same all day)."""
+    since = datetime.now(timezone.utc) - timedelta(days=int(months * 30.5))
+    return since.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def mix_daily(months):
+    """The periods for a look back over months, from a rollup's company day (dt): the day up to a
+    month, the week up to 6, then the month."""
+    return ("dt" if months <= 1 else "date_format(date_trunc('week', date(dt)), '%Y-%m-%d')" if months <= 6 else
+            "date_format(date_trunc('month', date(dt)), '%Y-%m')")
 
 
 def q_trends(months, custom=()):
     """Versions over up to 24 months: Macs on each macOS version, and on each version of each security tool."""
-    t, d0, d1, since = months_bucket(months)
-    src = reports_src(since_d0=(since, d0, d1))
+    since, t = months_since(months), mix_daily(months)
     return {
-        "os": f"""
-SELECT {t} t, device.macos macos, count(DISTINCT serial) macs FROM {src} GROUP BY 1, 2""",
-        "sec": f"""
-SELECT {t} t, x.name name, coalesce(x.version, '') version, count(DISTINCT serial) macs
-FROM {src} CROSS JOIN UNNEST(apps) AS a(x) WHERE {sec_filter(custom)} GROUP BY 1, 2, 3""",
+        "os": daily(None, need=("mac",), since=since) + f"""
+SELECT {t} t, u.v macos, count(DISTINCT serial) macs FROM md CROSS JOIN UNNEST(macoses) AS u(v) GROUP BY 1, 2""",
+        "sec": daily(None, need=("app",), since=since, app_filter=sec_filter(custom)) + f"""
+SELECT {t} t, name, coalesce(version, '') version, count(DISTINCT serial) macs FROM ad WHERE kind = 'app' GROUP BY 1, 2, 3""",
     }
 
 
@@ -561,17 +785,15 @@ def q_hardware(days, months):
     """Mac types: how each model, chip and memory performs over the period, and the fleet's make-up
     over up to 24 months (Macs seen each day, week or month, by model, chip and memory)."""
     step = "date_format(at_timezone(ts, '{0}'), '%Y-%m-%d %H')" if days <= 2 else "date_format(at_timezone(ts, '{0}'), '%Y-%m-%d')"
-    mix, d0, d1, since = months_bucket(months)
+    since = months_since(months)
     return {
         "perf": base(days) + f"""
 SELECT {step.format(TZ)} t, device.model model, device.chip chip, device.memorygb memgb, count(DISTINCT serial) macs, count(*) reports,
   avg(score) score, {PARTS}, avg(cpu.avg) cpu, avg(memory.usedpercent.avg) mem, avg(memory.swapinmb) * 30 swap_h,
   avg(power.watts.avg) watts, avg(gpu.avg) gpu, avg(rate) starts
 FROM s GROUP BY 1, 2, 3, 4""",
-        "mix": f"""
-SELECT {mix} t, device.model model, device.chip chip, device.memorygb memgb, count(DISTINCT serial) macs
-FROM {reports_src(since_d0=(since, d0, d1))}
-GROUP BY 1, 2, 3, 4""",
+        "mix": daily(None, need=("mac",), since=since) + f"""
+SELECT {mix_daily(months)} t, model, chip, memgb, count(DISTINCT serial) macs FROM md GROUP BY 1, 2, 3, 4""",
     }
 
 
@@ -581,12 +803,11 @@ def q_joiners():
     Reads only serial and dt, so it costs little even at 20,000 Macs."""
     now = datetime.now(timezone.utc)
     d0, d1 = (now - timedelta(days=731)).date(), (now + timedelta(days=1)).date()
-    cut = compacted_through()
-    fresh0 = max(d0, cut + timedelta(days=1)) if cut else d0
+    pq, js = split(d0, d1, compacted_until())
     parts = []
-    if cut and cut >= d0:
-        parts.append(f"SELECT serial, min(dt) dt FROM reports_pq WHERE dt BETWEEN '{d0}' AND '{min(cut, d1)}' GROUP BY 1")
-    parts.append(f"SELECT serial, min(dt) dt FROM reports WHERE dt BETWEEN '{fresh0}' AND '{d1}' GROUP BY 1")
+    if pq:
+        parts.append(f"SELECT serial, min(dt) dt FROM reports_pq WHERE dt BETWEEN '{pq[0]}' AND '{pq[1]}' GROUP BY 1")
+    parts.append(f"SELECT serial, min(dt) dt FROM reports WHERE {js} GROUP BY 1")
     return {"first": f"""
 WITH f AS (SELECT serial, min(dt) dt FROM ({" UNION ALL ".join(parts)}) GROUP BY 1),
 dir AS (SELECT serial, max(person) person FROM directory GROUP BY serial)
@@ -617,40 +838,65 @@ FROM s GROUP BY 1""",
     }
 
 
-def run(sql):
-    qid = athena.start_query_execution(
-        QueryString=sql, QueryExecutionContext={"Database": DATABASE}, WorkGroup=WORKGROUP,
-        ResultReuseConfiguration={"ResultReuseByAgeConfiguration": {"Enabled": True, "MaxAgeInMinutes": 10}},
-    )["QueryExecutionId"]
-    delay = 0.2
+def start(sql):
+    """The query's id; None if Athena is busy. It runs 20 queries at once per account (a page sends
+    up to 11), and refuses more for a moment: the console asks again and the rest start then."""
+    try:
+        return athena.start_query_execution(
+            QueryString=sql, QueryExecutionContext={"Database": DATABASE}, WorkGroup=WORKGROUP,
+            ResultReuseConfiguration={"ResultReuseByAgeConfiguration": {"Enabled": True, "MaxAgeInMinutes": 10}},
+        )["QueryExecutionId"]
+    except athena.exceptions.TooManyRequestsException:
+        return None
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in ("ThrottlingException", "TooManyRequestsException"):
+            return None
+        raise
+
+
+def wait(qids, until):
+    """The queries' results file (s3://...csv) each, once all have finished; None if `until` (a
+    time.time()) comes first. A query that failed raises."""
+    delay, left = 0.2, dict(qids)
     while True:
-        st = athena.get_query_execution(QueryExecutionId=qid)["QueryExecution"]["Status"]
-        if st["State"] == "SUCCEEDED":
-            break
-        if st["State"] in ("FAILED", "CANCELLED"):
-            raise RuntimeError(st.get("StateChangeReason", st["State"]))
+        for name, qid in list(left.items()):
+            e = athena.get_query_execution(QueryExecutionId=qid)["QueryExecution"]
+            st = e["Status"]
+            if st["State"] == "SUCCEEDED":
+                left.pop(name)
+                qids = {**qids, name: e["ResultConfiguration"]["OutputLocation"]}
+            elif st["State"] in ("FAILED", "CANCELLED"):
+                raise RuntimeError(st.get("StateChangeReason", st["State"]))
+        if not left:
+            return qids
+        if time.time() + delay > until:
+            return None
         time.sleep(delay)
         delay = min(delay * 1.5, 1.0)
-    rows, cols, token = [], None, None
-    while True:
-        kw = {"QueryExecutionId": qid, "MaxResults": 1000}
-        if token:
-            kw["NextToken"] = token
-        r = athena.get_query_results(**kw)
-        for row in r["ResultSet"]["Rows"]:
-            vals = [c.get("VarCharValue") for c in row["Data"]]
-            if cols is None:
-                cols = vals
-                continue
-            rows.append(dict(zip(cols, vals)))
-        token = r.get("NextToken")
-        if not token:
-            return rows
+
+
+def rows(location):
+    """A query's answer, read from its results file in one go (GetQueryResults gives 1,000 rows a
+    call: 20 seconds for a 20,000 Mac fleet's one row per Mac). Unquoted empty is NULL, as there."""
+    bucket, key = location[5:].split("/", 1)
+    body = s3.get_object(Bucket=bucket, Key=key)["Body"].read().decode()
+    r = csv.reader(io.StringIO(body), quoting=csv.QUOTE_NOTNULL)
+    cols = next(r, [])
+    return [dict(zip(cols, v)) for v in r]
+
+
+SITE_BUCKET = os.environ.get("SITE_BUCKET", "")
+BIG = 1_000_000  # bytes: a reply bigger than this goes by r/
 
 
 def reply(code, body):
-    return {"statusCode": code, "headers": {"content-type": "application/json", "cache-control": "no-store"},
-            "body": json.dumps(body, separators=(",", ":"))}
+    text = json.dumps(body, separators=(",", ":"))
+    if code == 200 and len(text) > BIG and SITE_BUCKET:
+        name = f"r/{base64.urlsafe_b64encode(os.urandom(18)).decode()}.json"
+        s3.put_object(Bucket=SITE_BUCKET, Key=name, Body=gzip.compress(text.encode(), 6), ContentType="application/json",
+                      ContentEncoding="gzip", CacheControl="private, max-age=86400")
+        text = json.dumps({"url": "/" + name, "meta": body.get("meta")}, separators=(",", ":"))
+    return {"statusCode": code, "headers": {"content-type": "application/json", "cache-control": "no-store"}, "body": text}
 
 
 _secret = None
@@ -676,6 +922,7 @@ def signed_in(event):
 
 # ---- Saved answers: whole responses in S3 (cache/, kept a day), and in this Lambda's memory ----
 CACHE_TTL = 600
+CACHE_PREFIX = "cache/"
 _mem = {}
 
 
@@ -699,10 +946,21 @@ def cache_put(key, out):
         _mem.clear()
     _mem[key] = (time.time(), out)
     try:
-        s3.put_object(Bucket=BUCKET, Key=key, Body=gzip.compress(json.dumps(out).encode()),
+        s3.put_object(Bucket=BUCKET, Key=key, Body=gzip.compress(json.dumps(out).encode(), 1),
                       ContentType="application/json", ContentEncoding="gzip")
     except Exception as e:  # noqa: BLE001 - the answer still goes back
         print(json.dumps({"cache_put": str(e)[:200]}))
+
+
+def job_get(key):
+    """The queries already started for this answer, if any (started in the last 10 minutes)."""
+    try:
+        o = s3.get_object(Bucket=BUCKET, Key=key + ".job")
+        if time.time() - o["LastModified"].timestamp() < 600:
+            return json.loads(o["Body"].read())
+    except Exception:  # noqa: BLE001 - none
+        pass
+    return None
 
 
 def handler(event, context):
@@ -778,16 +1036,33 @@ def handler(event, context):
     started = time.time()
     # The same questions (the SQL is rounded to 10 minutes) get the saved answer for a while.
     ttl = 120 if path == "urgent" else CACHE_TTL
-    key = "cache/" + hashlib.sha256(json.dumps(queries, sort_keys=True).encode()).hexdigest() + ".json.gz"
+    key = CACHE_PREFIX + hashlib.sha256(json.dumps(queries, sort_keys=True).encode()).hexdigest() + ".json.gz"
     out = cache_get(key, ttl)
     if out is None:
+        # Wait while there is time to read and send the answer too (API Gateway gives up at 30 s).
+        until = time.time() + min(20, (context.get_remaining_time_in_millis() / 1000 - 8) if context else 20)
         try:
-            with ThreadPoolExecutor(len(queries)) as pool:
-                out = dict(zip(queries, pool.map(run, queries.values())))
+            qids = job_get(key) or {}
+            todo = [n for n in queries if not qids.get(n)]
+            if todo:
+                with ThreadPoolExecutor(len(todo)) as pool:
+                    qids.update(zip(todo, pool.map(start, (queries[n] for n in todo))))
+                s3.put_object(Bucket=BUCKET, Key=key + ".job", Body=json.dumps(qids).encode(), ContentType="application/json")
+                if not all(qids.values()):  # Athena busy: start the rest when the console asks again
+                    return reply(202, {"pending": True})
+            done = wait(qids, until)
+            # Not done yet, or done too late to read a big answer (40,000 rows at 20,000 Macs) in
+            # the time left: the console asks again, and the next call reads it with time to spare.
+            if done is None or (context and context.get_remaining_time_in_millis() < 15_000):
+                return reply(202, {"pending": True})
+            with ThreadPoolExecutor(len(done)) as pool:
+                out = dict(zip(done, pool.map(rows, done.values())))
         except Exception as e:  # noqa: BLE001 - shown to the signed-in admin as is
             print(json.dumps({"path": path, "error": str(e)}))
+            s3.delete_object(Bucket=BUCKET, Key=key + ".job")
             return reply(500, {"error": str(e)})
         cache_put(key, out)
+        s3.delete_object(Bucket=BUCKET, Key=key + ".job")
     if path == "security":
         out["custom"] = custom
     out["meta"] = {"days": days, "by": by, "timeZone": TZ, "seconds": round(time.time() - started, 1),

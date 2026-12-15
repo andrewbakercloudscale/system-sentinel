@@ -131,6 +131,8 @@ if [[ $SITEONLY == 0 ]]; then
         echo "== made $DEPLOY for the job code"
     fi
     T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+    # Python's caches (from running the code locally) would go into the zips too.
+    find lambda -name __pycache__ -type d -prune -exec rm -rf {} +
     aws cloudformation package --template-file template.yaml --s3-bucket "$DEPLOY" --s3-prefix "$STACK" \
         --output-template-file "$T/packaged.yaml" >/dev/null
     params=("MailFrom=$MAILFROM" "TimeZone=$TZ_" "ConsoleDomain=$DOMAIN" "CertificateArn=$CERTARN")
@@ -148,7 +150,7 @@ SITE=$(out SiteBucketName); DIST=$(out DistributionId)
 cat > console/config.json <<EOF
 {"region": "$(out Region)", "url": "$(out ConsoleURL)"}
 EOF
-aws s3 sync console/ "s3://$SITE/" --delete --only-show-errors --cache-control "no-cache"
+aws s3 sync console/ "s3://$SITE/" --delete --exclude "r/*" --only-show-errors --cache-control "no-cache"
 rm -f console/config.json
 aws cloudfront create-invalidation --distribution-id "$DIST" --paths "/*" >/dev/null
 echo "== console files uploaded"
