@@ -4,6 +4,8 @@ Installing it in your own AWS account, step by step: [INSTALL-AWS.md](INSTALL-AW
 
 ![System Sentinel Fleet architecture](docs/architecture.svg)
 
+![A report's journey, and three ways to set it up](docs/data-flow.svg)
+
 Status: works against AWS (af-south-1, 12 December 2026) with RSA and EC certificates from a
 throwaway authority. A certificate from another authority with the same names is refused. Not
 yet run with a certificate from an MDM. Not part of the app.
@@ -21,6 +23,7 @@ the metrics bucket. It cannot read, list, delete, or write as another Mac.
 | `metrics/mock-aws.py` | The local stand-in |
 | `metrics/COLLECTOR.md` | What each 2 minute report holds, network use, and what is never sent. What is collected, anonymous IDs, upload interval and retention are set by MDM: docs/ENTERPRISE.md, "Data collection controls" |
 | `metrics/fake-fleet.py` | Made-up reports from 50 Macs (IDs ZZTEST*) to see the console; `--delete` removes them |
+| `metrics/terraform/` | The same stack with Terraform: zips the functions, deploys `template.yaml` as a stack, uploads the console (`terraform apply -var region=R -var ca_cert_file=CA.pem`). Tested 15 December 2026: apply, a second plan with no changes, destroy |
 | `metrics/setup-aws.sh` | The whole thing in a company's own AWS account: bucket, sign-in, merge job, Athena, console with passkeys (see CONSOLE.md) |
 | `metrics/lambda/`, `metrics/console/` | The merge job, the console's API and the console |
 | `metrics/make-setup.sh` | Setup files: the settings profile, per-Mac certificate profiles for the pilot, or MDM steps (Jamf, Intune, Kandji/Iru, Mosyle, Workspace ONE) |

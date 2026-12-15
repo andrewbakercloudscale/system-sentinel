@@ -84,7 +84,7 @@ resource "aws_cloudformation_stack" "sentinel" {
   capabilities = ["CAPABILITY_IAM"]
   template_url = "https://${aws_s3_bucket.deploy.id}.s3.${var.region}.amazonaws.com/${aws_s3_object.template.key}"
   parameters = {
-    CACertificate  = file(var.ca_cert_file)
+    CACertificate  = trimspace(file(var.ca_cert_file)) # CloudFormation drops the final newline
     MailFrom       = var.mail_from
     ConsoleDomain  = var.console_domain
     CertificateArn = var.certificate_arn
