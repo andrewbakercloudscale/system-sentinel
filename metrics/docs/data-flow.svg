@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 720" width="1240" height="720" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" role="img" aria-label="A report's journey, and three ways to set it up">
+<title>System Sentinel Fleet: a report's journey, and three ways to set it up</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker>
+<style>.title{font-size:20px;font-weight:700;fill:#0f172a}.h{font-size:13px;font-weight:700;fill:#0f766e;letter-spacing:.04em;text-transform:uppercase}.t{font-size:15px;font-weight:700;fill:#0f172a}.s{font-size:12.5px;fill:#475569}.k{font-size:12px;fill:#92400e;font-family:Menlo,Consolas,monospace}.l{font-size:12px;font-weight:600;fill:#1e293b}.when{font-size:12px;font-weight:700;fill:#1d4ed8}</style></defs>
+<rect width="1240" height="720" fill="#f8fafc"/>
+<text x="20" y="34" class="title">A report's journey: from a Mac to the console</text>
+
+<!-- Row 1: collect and store -->
+<text x="20" y="72" class="h">Every 2 minutes, on every Mac</text>
+<rect x="20" y="84" width="210" height="150" rx="10" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.5"/>
+<text x="34" y="108" class="t">Mac</text>
+<text x="34" y="130" class="s">Seals a 2-minute report:</text>
+<text x="34" y="147" class="s">score, network, memory,</text>
+<text x="34" y="164" class="s">processor, apps, battery.</text>
+<text x="34" y="190" class="s">Waits its own 0-90 s so a</text>
+<text x="34" y="207" class="s">big fleet arrives spread out.</text>
+
+<rect x="290" y="84" width="280" height="150" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="304" y="108" class="t">raw/ · one file per Mac</text>
+<text x="304" y="132" class="k">raw/2026-12-15/0914/</text>
+<text x="304" y="148" class="k">    C02XYZ123.json.gz</text>
+<text x="304" y="174" class="s">About 1 KB. The Mac can write only</text>
+<text x="304" y="191" class="s">its own name; it cannot read or list.</text>
+<text x="304" y="215" class="s">Kept 7 days.</text>
+
+<rect x="630" y="84" width="280" height="150" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="644" y="108" class="t">merged/ · today</text>
+<text x="644" y="132" class="k">merged/dt=2026-12-15/</text>
+<text x="644" y="148" class="k">    0910-fleet.json.gz</text>
+<text x="644" y="174" class="s">Every Mac's reports for a 10-minute</text>
+<text x="644" y="191" class="s">window in one file, so Athena reads</text>
+<text x="644" y="208" class="s">a few files, not thousands.</text>
+
+<rect x="970" y="84" width="250" height="150" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="984" y="108" class="t">pq/ · past days</text>
+<text x="984" y="132" class="k">pq/dt=2026-12-14/</text>
+<text x="984" y="148" class="k">    g=fleet/*.parquet</text>
+<text x="984" y="174" class="s">Columns, sorted by Mac and time.</text>
+<text x="984" y="191" class="s">A week of queries reads about</text>
+<text x="984" y="208" class="s">20 times less data than JSON.</text>
+
+<line x1="230" y1="159" x2="288" y2="159" stroke="#334155" stroke-width="2" marker-end="url(#a)"/>
+<line x1="570" y1="159" x2="628" y2="159" stroke="#334155" stroke-width="2" marker-end="url(#a)"/>
+<line x1="910" y1="159" x2="968" y2="159" stroke="#334155" stroke-width="2" marker-end="url(#a)"/>
+<text x="234" y="150" class="when">upload</text>
+<text x="574" y="150" class="when">every</text><text x="574" y="182" class="when">5 min</text>
+<text x="914" y="150" class="when">each</text><text x="914" y="182" class="when">night</text>
+
+<!-- Row 2: read -->
+<text x="20" y="290" class="h">When someone opens a page</text>
+<rect x="20" y="302" width="210" height="120" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.5"/>
+<text x="34" y="326" class="t">Console</text>
+<text x="34" y="348" class="s">A web page from CloudFront.</text>
+<text x="34" y="365" class="s">Passkey or emailed code;</text>
+<text x="34" y="382" class="s">invited people only.</text>
+
+<rect x="290" y="302" width="280" height="120" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="304" y="326" class="t">Console API · Lambda</text>
+<text x="304" y="348" class="s">A fixed set of questions per page.</text>
+<text x="304" y="365" class="s">The same page asked again within</text>
+<text x="304" y="382" class="s">10 minutes is answered from cache/</text>
+<text x="304" y="399" class="s">(2 minutes for Urgent Attention).</text>
+
+<rect x="630" y="302" width="280" height="120" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="644" y="326" class="t">Athena</text>
+<text x="644" y="348" class="s">One query reads today's merged/</text>
+<text x="644" y="365" class="s">plus the pq/ days asked for, and</text>
+<text x="644" y="382" class="s">joins the people list (directory/).</text>
+<text x="644" y="399" class="s">Pay per data read; no server.</text>
+
+<line x1="230" y1="362" x2="288" y2="362" stroke="#334155" stroke-width="2" marker-start="url(#a)" marker-end="url(#a)"/>
+<line x1="570" y1="362" x2="628" y2="362" stroke="#334155" stroke-width="2" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M770,302 L770,258 M910,280 L1095,280 L1095,236" stroke="#334155" stroke-width="2" fill="none" marker-end="url(#a)"/>
+<line x1="770" y1="280" x2="910" y2="280" stroke="#334155" stroke-width="2"/>
+<line x1="770" y1="280" x2="770" y2="238" stroke="#334155" stroke-width="2" marker-end="url(#a)"/>
+<text x="970" y="322" class="l">A week, whole fleet:</text>
+<text x="970" y="342" class="s">about 2 s and 18 MB read</text>
+<text x="970" y="359" class="s">(measured, 50 test Macs).</text>
+<text x="970" y="384" class="s">Repeat visits: from cache.</text>
+
+<!-- Row 3: set up -->
+<text x="20" y="478" class="h">Three ways to set it up: all build the same CloudFormation stack</text>
+<rect x="20" y="492" width="360" height="128" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
+<text x="34" y="518" class="t">1 · Bash (easiest)</text>
+<text x="34" y="542" class="k">metrics/setup-aws.sh</text>
+<text x="34" y="566" class="s">Deploys, uploads the console, asks ACM for</text>
+<text x="34" y="583" class="s">your address, prints the DNS records, and</text>
+<text x="34" y="600" class="s">invites people. Run again to update.</text>
+
+<rect x="440" y="492" width="360" height="128" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
+<text x="454" y="518" class="t">2 · CloudFormation</text>
+<text x="454" y="542" class="k">metrics/template.yaml</text>
+<text x="454" y="566" class="s">aws cloudformation package, then deploy.</text>
+<text x="454" y="583" class="s">Upload the console folder to the site</text>
+<text x="454" y="600" class="s">bucket the stack outputs.</text>
+
+<rect x="860" y="492" width="360" height="128" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
+<text x="874" y="518" class="t">3 · Terraform</text>
+<text x="874" y="542" class="k">metrics/terraform/</text>
+<text x="874" y="566" class="s">terraform apply. Zips the Lambdas, deploys</text>
+<text x="874" y="583" class="s">the same template as a stack, uploads the</text>
+<text x="874" y="600" class="s">console. Fits an existing Terraform estate.</text>
+
+<rect x="20" y="640" width="1200" height="60" rx="10" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.5"/>
+<text x="34" y="666" class="l">Then: point MDM at it.</text>
+<text x="34" y="686" class="s">metrics/make-setup.sh writes the settings profile and the certificate steps for Jamf, Intune, Kandji, Mosyle or Workspace ONE. Everything stays in your AWS account.</text>
+</svg>

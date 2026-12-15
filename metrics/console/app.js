@@ -248,7 +248,7 @@ function lineChart(el, series, opts = {}) {
   const dayOf = t => new Date(t).toLocaleDateString("en-CA", { timeZone: zone });
   let svg = `<svg viewBox="0 0 ${W} ${H}" height="${H}">`;
   for (let i = 0; i <= 4; i++) { const v = lo + (hi - lo) * i / 4; svg += `<line class="gridline" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v)}</text>`; }
-  const span = t1 - t0, ticks = 6;
+  const span = t1 - t0, ticks = Math.max(1, Math.min(6, Math.floor((W - L - R) / 64)));  // small charts get fewer dates, so they never overlap
   if (compact) {
     const starts = times.filter((t, i) => !i || dayOf(t) !== dayOf(times[i - 1]) || t - times[i - 1] >= gap);
     const every = Math.ceil(starts.length / 8);

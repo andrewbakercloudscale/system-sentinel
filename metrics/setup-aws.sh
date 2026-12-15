@@ -32,8 +32,9 @@
 # Passkeys belong to the console's address. Moving to a new --domain means each person
 # adds a passkey again there (sign in with a code or an invite link first).
 #
-# What it costs at 2,000 Macs (af-south-1, rough): S3 requests and storage ~$15/month, the merge
-# job ~$5, Athena a few dollars, sign-in (Lambda, DynamoDB, SES) pennies, CloudFront pennies.
+# What it costs at 2,000 Macs (af-south-1, rough): S3 requests are most of it, about 400,000 uploads
+# a day, ~$75/month at the 2-minute default (MetricsUploadMinutes 10 is a fifth of that). The merge
+# job, Athena, sign-in (Lambda, DynamoDB, SES) and CloudFront add a few dollars.
 # Needs: aws CLI v2, signed in with rights to create IAM roles, S3, Lambda, Glue, Athena,
 # DynamoDB, Secrets Manager, SES, API Gateway, CloudFront, ACM and Roles Anywhere.
 set -euo pipefail

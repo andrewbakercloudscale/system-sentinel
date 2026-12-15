@@ -571,4 +571,4 @@ Outputs:
     Condition: HasMail
     Description: Three CNAME records (name=value) that let SES send the codes
     Value: !Join [" ", [!Sub "${MailIdentity.DkimDNSTokenName1}=${MailIdentity.DkimDNSTokenValue1}", !Sub "${MailIdentity.DkimDNSTokenName2}=${MailIdentity.DkimDNSTokenValue2}", !Sub "${MailIdentity.DkimDNSTokenName3}=${MailIdentity.DkimDNSTokenValue3}"]]
-  Region: {Value: !Ref AWS::Region}
+  Region: {Value: !Ref "AWS::Region"}
