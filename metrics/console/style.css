@@ -586,6 +586,7 @@ tbody tr:hover td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
   border: 1px solid color-mix(in srgb, var(--c) 30%, var(--line)); transition: transform .15s, box-shadow .15s; }
 .tile:hover { transform: translateY(-3px); box-shadow: 0 10px 24px color-mix(in srgb, var(--c) 25%, transparent); text-decoration: none; }
 .tile .big { font-size: 30px; font-weight: 800; color: var(--c); line-height: 1.1; letter-spacing: -.02em; }
+.tile .big .of { font-size: 15px; font-weight: 700; font-style: normal; letter-spacing: 0; margin-left: 8px; color: var(--c); }
 .tile b { font-size: 16px; }
 .tile > span:last-child { color: var(--muted); font-size: 14px; }
 .watch .card:nth-child(6n+1) { --c: var(--mem); } .watch .card:nth-child(6n+2) { --c: var(--heat); } .watch .card:nth-child(6n+3) { --c: var(--lan); }
@@ -882,3 +883,22 @@ select:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 40%, 
 .fold-head em { font-style: normal; font-weight: 600; font-size: 14px; }
 .fold-head em:not(.good):not(.warn):not(.bad) { color: var(--muted); }
 @media print { .fold { break-inside: avoid; } }
+
+/* Drill-down drawer: a Mac can have several issue chips. The name keeps its room and the chips
+   wrap onto as many lines as they need, under or beside it, instead of running over it. */
+.person .who { min-width: 120px; }
+#drawer .person { flex-wrap: wrap; row-gap: 6px; }
+#drawer .person .who { flex: 1 1 160px; }
+#drawer .person .val { flex: 0 1 auto; max-width: 100%; white-space: normal; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
+#drawer .person .val > * { white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.more-bar { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.more-bar .more-btn { margin: 10px 0 0; }
+.more-bar .more-btn[hidden] { display: none; }
+
+/* Order forecast: new joiners (growth) are striped, so they never read as replacements. */
+.fc-new { background: repeating-linear-gradient(135deg, var(--accent) 0 5px, color-mix(in srgb, var(--accent) 45%, var(--panel)) 5px 10px) !important; }
+.fc-col .fc-split { color: var(--muted); font-size: 13px; font-weight: 600; }
+.forecast .fc-conf { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 10px; }
+.forecast .fc-conf > span { font-weight: 700; }
+.forecast .fc-conf small { color: var(--muted); font-size: 14px; }
+.fc-newrow td { background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }

@@ -7,7 +7,7 @@ const REPORT_TABS = [
   ["overview", "Overview", () => overview()],
   ["urgent", "Urgent Attention", () => urgentView()],
   ["calls", "Call list", () => callsView()],
-  ["refresh", "Refresh", () => refreshView()],
+  ["refresh", "Inventory and ordering", () => refreshView()],
   ["issues", "Issues", () => issuesView()],
   ["network", "Network", () => networkView()],
   ["apps", "Apps", () => { appsTab = "usage"; return appsView(); }],

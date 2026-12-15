@@ -123,15 +123,19 @@ function paginate(root = document) {
     if (items.length <= n) return;
     list.dataset.paged = "1";
     let shown = n;
-    const btn = document.createElement("button");
-    btn.className = "more-btn";
+    // "Show more" and "Show fewer" sit side by side: fewer appears as soon as anything extra is open.
+    const bar = document.createElement("div"); bar.className = "more-bar";
+    const btn = document.createElement("button"), less = document.createElement("button");
+    btn.className = less.className = "more-btn"; less.textContent = "Show fewer";
     const draw = () => {
       items.forEach((li, i) => { li.hidden = i >= shown; if (i >= n && i < shown) li.classList.add("reveal"); });
       const left = items.length - shown;
-      btn.textContent = left > 0 ? `Show ${Math.min(left, 10)} more (${left} left)` : "Show fewer";
+      btn.textContent = `Show ${Math.min(left, 10)} more (${left} left)`;
+      btn.hidden = left <= 0; less.hidden = shown <= n;
     };
-    btn.onclick = () => { shown = shown >= items.length ? n : Math.min(items.length, shown + 10); draw(); };
-    list.after(btn); draw();
+    btn.onclick = () => { shown = Math.min(items.length, shown + 10); draw(); };
+    less.onclick = () => { shown = n; draw(); list.scrollIntoView({ block: "nearest", behavior: "smooth" }); };
+    bar.append(btn, less); list.after(bar); draw();
   });
 }
 // Numbers count up when a page opens.
@@ -648,29 +652,30 @@ function loader() {
 
 // ---------------- Overview: what stands out, in plain words ----------------
 function insightTiles(macs, parts, ctx) {
-  const out = [], add = (color, big, title, text, href, ms, val) => out.push({ color, big, title, text, href, ms, val });
+  // `of` says what the big figure counts: a share of the fleet, of points lost, or Macs.
+  const out = [], add = (color, big, of, title, text, href, ms, val) => out.push({ color, big, of, title, text, href, ms, val });
   const n = macs.length || 1, lost = CK.reduce((a, k) => a + (parts[k] || 0), 0) || 1;
   const top = CK.reduce((a, k) => (parts[k] > parts[a] ? k : a), CK[0]);
-  if (parts[top] > 0.3) add(`--${top}`, `${f0(parts[top] / lost * 100)}%`, `${CAUSES[top].name} is the biggest drag`, `of all points lost across the fleet. ${CAUSES[top].what}`, "#issues");
+  if (parts[top] > 0.3) add(`--${top}`, `${f0(parts[top] / lost * 100)}%`, "of the points lost", `${CAUSES[top].name} is the biggest drag`, `Of every point the fleet lost this period, this share was ${CAUSES[top].name.toLowerCase()}. ${CAUSES[top].what}`, "#issues");
   const grp = new Map(); for (const m of macs) { const g = m[state.by] || m.office; if (!grp.has(g)) grp.set(g, []); grp.get(g).push(m); }
   const gs = [...grp.entries()].filter(([, ms]) => ms.length >= 3).map(([g, ms]) => ({ g, s: fleetScore(ms), n: ms.length })).sort((a, b) => a.s - b.s);
   if (gs.length >= 2 && gs[gs.length - 1].s - gs[0].s >= 2) add("--net", `−${f0(gs[gs.length - 1].s - gs[0].s)}`, `${gs[0].g} trails`, `scores ${f0(gs[0].s)} against ${f0(gs[gs.length - 1].s)} in ${gs[gs.length - 1].g}, ${gs[0].n} Macs.`, "#heat");
   const gens = new Map(); for (const m of macs) { const g = chipGen(m.chip); if (!gens.has(g)) gens.set(g, []); gens.get(g).push(m); }
   const gl = [...gens.entries()].filter(([, ms]) => ms.length >= 2).map(([g, ms]) => ({ g, s: fleetScore(ms), n: ms.length })).sort((a, b) => a.s - b.s);
-  if (gl.length >= 2 && gl[gl.length - 1].s - gl[0].s >= 3) add("--cpu", `−${f0(gl[gl.length - 1].s - gl[0].s)}`, `${gl[0].g} Macs fall behind`, `${gl[0].n} ${gl[0].g} Macs score ${f0(gl[0].s)}; ${gl[gl.length - 1].g} scores ${f0(gl[gl.length - 1].s)}. That gap is the case for the refresh.`, "#hardware");
+  if (gl.length >= 2 && gl[gl.length - 1].s - gl[0].s >= 3) add("--cpu", `−${f0(gl[gl.length - 1].s - gl[0].s)}`, "points", `${gl[0].g} Macs fall behind`, `${gl[0].n} ${gl[0].g} Macs score ${f0(gl[0].s)}; ${gl[gl.length - 1].g} scores ${f0(gl[gl.length - 1].s)}. That gap is the case for the refresh.`, "#hardware");
   const starved = macs.filter(m => m.memgb <= 8 && m.res.mem < 85);
-  if (starved.length) add("--mem", `${f0(starved.length / n * 100)}%`, "Short of memory", `${starved.length} Macs with 8 GB are swapping to disk. 16 GB would fix most of it.`, "#refresh", starved, m => `memory ${badge(m.res.mem)}`);
+  if (starved.length) add("--mem", `${f0(starved.length / n * 100)}%`, `of the fleet: ${starved.length} of ${macs.length} Macs`, "Short of memory", `${starved.length} Macs with 8 GB are swapping to disk. 16 GB would fix most of it.`, "#refresh", starved, m => `memory ${badge(m.res.mem)}`);
   const due = macs.filter(m => (replaceIn(m).bucket ?? 99) === 0);
-  if (due.length) add("--bad", `${f0(due.length / n * 100)}%`, "Due for replacement now", `${due.length} Macs already hold their people back. ${macs.filter(m => (replaceIn(m).bucket ?? 99) <= 12).length} by twelve months.`, "#refresh", due, m => `<span class="muted">${esc(replaceIn(m).why)}</span>`);
-  for (const a of [...(ctx.crashWide || [])].slice(0, 1)) { const k = macs.filter(m => (m.crashBy || {})[a] >= 3).length; add("--heat", `${k}`, `${a} crashing fleet-wide`, `Macs crashing 3+ times. Fix once: update or roll back through MDM.`, "#apps/crashes", macs.filter(m => (m.crashBy || {})[a] >= 3), m => `${esc(a)} ${f0(m.crashBy[a])}×`); }
+  if (due.length) add("--bad", `${f0(due.length / n * 100)}%`, `of the fleet: ${due.length} of ${macs.length} Macs`, "Due for replacement now", `${due.length} Macs already hold their people back. ${macs.filter(m => (replaceIn(m).bucket ?? 99) <= 12).length} by twelve months.`, "#refresh", due, m => `<span class="muted">${esc(replaceIn(m).why)}</span>`);
+  for (const a of [...(ctx.crashWide || [])].slice(0, 1)) { const k = macs.filter(m => (m.crashBy || {})[a] >= 3).length; add("--heat", `${k}`, k === 1 ? "Mac" : "Macs", `${a} crashing fleet-wide`, `Each crashed 3+ times this period. Fix once: update or roll back through MDM.`, "#apps/crashes", macs.filter(m => (m.crashBy || {})[a] >= 3), m => `${esc(a)} ${f0(m.crashBy[a])}×`); }
   const dbl = macs.filter(m => m.sec_double);
   if (dbl.length) add("--bad", `${dbl.length}`, "Macs with two virus scanners", `They check each other's every file. ${f0(avgOf(dbl.map(m => m.sec_cpu)))}% of a core on security tools on those Macs.`, "#security", dbl, m => `${m.security.filter(t => t.kind === "edr").map(t => esc(t.product)).join(" + ")}`);
   const st = macs.filter(m => typeof stormy === "function" && stormy(m));
-  if (st.length) add("--wifi", `${st.length}`, "Macs in process storms", `Something keeps starting processes: ${esc(((st[0].starters || [])[0] || {}).name || "a script or agent")} and others.`, "#processes", st, m => `${esc(((m.starters || [])[0] || {}).name || "")} ${f1(m.start_rate)}/s`);
+  if (st.length) add("--wifi", `${st.length}`, st.length === 1 ? "Mac" : "Macs", "In process storms", `Something keeps starting processes: ${esc(((st[0].starters || [])[0] || {}).name || "a script or agent")} and others.`, "#processes", st, m => `${esc(((m.starters || [])[0] || {}).name || "")} ${f1(m.start_rate)}/s`);
   if (!out.length) return "";
   return `<div class="card insights" style="--c:var(--accent)">${cardHead("What stands out", "The few things worth knowing about the fleet this period, worked out from every Mac's reports. Click one to see the detail.")}
-    <div class="tiles">${out.slice(0, 8).map(t => t.ms ? `<div class="tile" ${drill(t.title, t.ms, t.val, t.text, [t.href, "Open the full view"])} style="--c:var(${t.color})"><span class="big">${esc(t.big)}</span><b>${esc(t.title)}</b><span>${t.text} <u>Show who</u></span></div>`
-      : `<a class="tile" href="${t.href}" style="--c:var(${t.color})"><span class="big">${esc(t.big)}</span><b>${esc(t.title)}</b><span>${t.text}</span></a>`).join("")}</div></div>`;
+    <div class="tiles">${out.slice(0, 8).map(t => t.ms ? `<div class="tile" ${drill(t.title, t.ms, t.val, t.text, [t.href, "Open the full view"])} style="--c:var(${t.color})"><span class="big">${esc(t.big)}<em class="of">${esc(t.of)}</em></span><b>${esc(t.title)}</b><span>${t.text} <u>Show who</u></span></div>`
+      : `<a class="tile" href="${t.href}" style="--c:var(${t.color})"><span class="big">${esc(t.big)}<em class="of">${esc(t.of)}</em></span><b>${esc(t.title)}</b><span>${t.text}</span></a>`).join("")}</div></div>`;
 }
 
 // ---------------- drill-down: every summary number opens the Macs behind it ----------------

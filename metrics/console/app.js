@@ -374,8 +374,9 @@ function table(el, rows, cols, opts = {}) {
     el.innerHTML = `<label class="sortby">Sort by <select>${cols.map(c => `<option value="${c.key}" ${c.key === sortKey ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select></label><div class="scroll"><table class="${opts.keep ? "keep" : ""}"><thead><tr>${cols.map(c => `<th class="${c.num ? "num" : ""}" data-k="${c.key}">${c.label}${c.key === sortKey ? (dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead><tbody>${shown.map((r, i) => `<tr class="${opts.click ? "click" : ""}" data-i="${i}">${cols.map((c, ci) => { const h = c.fmt ? c.fmt(r) : esc(r[c.key]); const v = barVal(c, r), mx = maxes[ci];
       const bar = mx && v != null && !/badge|fpill/.test(h);
       // A thin bar under the number (share of the column's largest), not a filled cell.
-      return `<td class="${c.num ? "num" : ""}" data-l="${esc(c.label)}">${h}${bar ? `<span class="dbar"><i style="width:${Math.max(2, Math.min(100, v / mx * 100)).toFixed(0)}%"></i></span>` : ""}</td>`; }).join("")}</tr>`).join("") || `<tr><td colspan="${cols.length}" class="empty">Nothing here for this period.</td></tr>`}</tbody></table></div>${sorted.length > shown.length ? `<button class="more-btn">Show ${Math.min(page, sorted.length - shown.length)} more (${sorted.length - shown.length} left)</button>` : ""}`;
-    const mb2 = el.querySelector(".more-btn"); if (mb2) mb2.onclick = () => { el._shown = shown.length + page; draw(); };
+      return `<td class="${c.num ? "num" : ""}" data-l="${esc(c.label)}">${h}${bar ? `<span class="dbar"><i style="width:${Math.max(2, Math.min(100, v / mx * 100)).toFixed(0)}%"></i></span>` : ""}</td>`; }).join("")}</tr>`).join("") || `<tr><td colspan="${cols.length}" class="empty">Nothing here for this period.</td></tr>`}</tbody></table></div><div class="more-bar">${sorted.length > shown.length ? `<button class="more-btn">Show ${Math.min(page, sorted.length - shown.length)} more (${sorted.length - shown.length} left)</button>` : ""}${shown.length > page ? `<button class="more-btn less-btn">Show fewer</button>` : ""}</div>`;
+    const mb2 = el.querySelector(".more-btn:not(.less-btn)"); if (mb2) mb2.onclick = () => { el._shown = shown.length + page; draw(); };
+    const lb2 = el.querySelector(".less-btn"); if (lb2) lb2.onclick = () => { el._shown = page; draw(); el.scrollIntoView({ block: "nearest", behavior: "smooth" }); };
     el.querySelector(".sortby select").onchange = e => { sortKey = e.target.value; dir = cols.find(c => c.key === sortKey).num ? -1 : 1; draw(); };
     el.querySelectorAll("th").forEach(th => th.onclick = () => { const k = th.dataset.k; if (k === sortKey) dir = -dir; else { sortKey = k; dir = cols.find(c => c.key === k).num ? -1 : 1; } draw(); });
     if (opts.click) el.querySelectorAll("tbody tr[data-i]").forEach(tr => tr.onclick = () => opts.click(shown[+tr.dataset.i]));
@@ -440,7 +441,7 @@ async function overview() {
   const desk = [
     { l: "To call", ms: macs.filter(m => needsCall(m, m.fs)), s: "Struggling, or a problem a call can fix", h: ["#calls", "Open the call list"], val: m => m.fs.filter(x => x.how === "call").slice(0, 2).map(sevPill).join(" ") || badge(m.score) },
     { l: "Fix remotely", ms: macs.filter(m => m.fs.some(x => x.how === "remote")), s: "Updates and settings to push through MDM", h: ["#calls", "Open the call list"], val: m => m.fs.filter(x => x.how === "remote").slice(0, 2).map(sevPill).join(" ") },
-    { l: "Needs new hardware", ms: hardwarePlan(macs).all, s: "Replace, a Mac with more memory, or a battery", h: ["#refresh", "Open the refresh plan"], val: m => m.fs.filter(x => x.how === "plan").slice(0, 2).map(sevPill).join(" ") },
+    { l: "Needs new hardware", ms: hardwarePlan(macs).all, s: "Replace, a Mac with more memory, or a battery", h: ["#refresh", "Open inventory and ordering"], val: m => m.fs.filter(x => x.how === "plan").slice(0, 2).map(sevPill).join(" ") },
     { l: "Got worse", ms: macs.filter(m => m.delta <= -8), s: "Down 8+ points on the period before", h: ["#macs", "Open People"], val: m => `<span class="delta down">▼ ${f0(-m.delta)}</span>` },
   ];
   const lists = [

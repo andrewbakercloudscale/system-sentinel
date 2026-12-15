@@ -575,6 +575,24 @@ GROUP BY 1, 2, 3, 4""",
     }
 
 
+def q_joiners():
+    """For the order forecast: the day each Mac first reported, over up to 24 months, with its person.
+    The console counts new people per month (a person's first Mac, not a replacement) to forecast joiners.
+    Reads only serial and dt, so it costs little even at 20,000 Macs."""
+    now = datetime.now(timezone.utc)
+    d0, d1 = (now - timedelta(days=731)).date(), (now + timedelta(days=1)).date()
+    cut = compacted_through()
+    fresh0 = max(d0, cut + timedelta(days=1)) if cut else d0
+    parts = []
+    if cut and cut >= d0:
+        parts.append(f"SELECT serial, min(dt) dt FROM reports_pq WHERE dt BETWEEN '{d0}' AND '{min(cut, d1)}' GROUP BY 1")
+    parts.append(f"SELECT serial, min(dt) dt FROM reports WHERE dt BETWEEN '{fresh0}' AND '{d1}' GROUP BY 1")
+    return {"first": f"""
+WITH f AS (SELECT serial, min(dt) dt FROM ({" UNION ALL ".join(parts)}) GROUP BY 1),
+dir AS (SELECT serial, max(person) person FROM directory GROUP BY serial)
+SELECT f.serial, coalesce(nullif(d.person, ''), f.serial) person, f.dt first FROM f LEFT JOIN dir d ON d.serial = f.serial"""}
+
+
 def q_urgent(minutes):
     """What needs attention now: each Mac and each office over the last `minutes`, the crashes in
     that time, and each Mac's usual score over the 7 days before, to tell a bad hour from a bad Mac."""
@@ -733,6 +751,8 @@ def handler(event, context):
         except ValueError:
             months = 12
         queries = q_hardware(days, months)
+    elif path == "joiners":
+        queries = q_joiners()
     elif path == "trends":
         try:
             months = min(24, max(1, int(q.get("months", "12"))))

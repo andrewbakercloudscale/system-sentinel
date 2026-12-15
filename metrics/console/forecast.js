@@ -1,4 +1,4 @@
-// System Sentinel Fleet: the order forecast on the Refresh page.
+// System Sentinel Fleet: the order forecast on the Inventory and ordering page.
 // For every Mac falling due in the next three years: which Mac to buy in its place (model, chip,
 // memory, storage), sized from how its person actually uses it, and in which quarter to order it.
 // The line-up and prices match the app's Next Mac advice (DeviceAdvisor.swift): Apple US prices
@@ -18,7 +18,49 @@ const LINEUP = [
 const LEAD_MONTHS = 1;            // order a month before the Mac falls due
 const HORIZONS = [[6, "6 months"], [12, "12 months"], [24, "2 years"], [36, "3 years"]];
 const FC_PAL = ["--accent", "--cpu", "--mem", "--heat", "--wifi", "--net", "--lan", "--good", "--warn", "--dns"];
-let fcH = 12, fcQ = 0;
+let fcH = 12, fcQ = 0, fcConf = 95;
+const CONFS = [[50, "50%"], [80, "80%"], [90, "90%"], [95, "95%"], [99, "99%"]];
+const Z = { 50: 0, 80: 0.8416, 90: 1.2816, 95: 1.6449, 99: 2.3263 };
+
+// ---------------- new joiners: growth, not replacements ----------------
+// From the day each Mac first reported: a person's first Mac is a new joiner (a new hire, or someone
+// moving to a Mac). A person's second Mac is a replacement and is left out. The first 45 days of data
+// are the roll-out (everyone appears at once), so they are left out too. Complete months only.
+function joinerHistory(first) {
+  if (!first || !first.length) return null;
+  const day = s => new Date(s + "T00:00:00");
+  const start = new Date(Math.min(...first.map(r => +day(r.first))) + 45 * 864e5);
+  const now = new Date(), end = new Date(now.getFullYear(), now.getMonth(), 1);
+  const m0 = new Date(start.getFullYear(), start.getMonth() + (start.getDate() > 1 ? 1 : 0), 1);
+  const months = [];
+  for (let d = new Date(m0); d < end; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) months.push(d);
+  const byPerson = new Map();
+  for (const r of first) { const k = r.person || r.serial; if (!byPerson.has(k)) byPerson.set(k, []); byPerson.get(k).push(day(r.first)); }
+  const counts = months.map(() => 0);
+  let replaced = 0;
+  for (const ds of byPerson.values()) {
+    ds.sort((a, b) => a - b);
+    replaced += ds.filter(d => d >= m0 && d < end).length - (ds[0] >= m0 && ds[0] < end ? 1 : 0);
+    const i = months.findIndex((m, k) => ds[0] >= m && (k === months.length - 1 ? ds[0] < end : ds[0] < months[k + 1]));
+    if (i >= 0) counts[i]++;
+  }
+  const n = counts.length, mean = n ? counts.reduce((a, b) => a + b, 0) / n : 0;
+  const v = n > 1 ? counts.reduce((a, c) => a + (c - mean) ** 2, 0) / (n - 1) : mean;
+  return { months, counts, n, mean, varr: Math.max(mean, v), total: counts.reduce((a, b) => a + b, 0), replaced };
+}
+// Joiners to stock for `months` months, at the chosen confidence: a Poisson count while the history
+// looks like one, otherwise a normal spread from the months' own variation (busy hiring months).
+function joinersAt(h, months, conf = fcConf) {
+  if (!h || h.n < 2 || months <= 0) return 0;
+  const lam = h.mean * months, p = conf / 100;
+  if (lam <= 0) return 0;
+  if (h.varr <= h.mean * 1.2 && lam < 500) {
+    let k = 0, pk = Math.exp(-lam), c = pk;
+    while (c < p && k < 100000) { k++; pk *= lam / k; c += pk; }
+    return k;
+  }
+  return Math.max(0, Math.ceil(lam + Z[conf] * Math.sqrt(h.varr * months)));
+}
 const usd = v => "$" + Math.round(v).toLocaleString();
 const gbTxt = g => (g >= 1024 ? `${g / 1024} TB` : `${g} GB`);
 
@@ -103,29 +145,48 @@ function tally(rows, key, colorOf) {
 }
 
 // Quarterly columns, stacked by model, with the budget on top.
-function quarterChart(qs, rows) {
+function quarterChart(qs, rows, jSpec) {
   const models = LINEUP.filter(x => rows.some(r => r.spec.model === x));
-  const maxN = Math.max(1, ...qs.map(q => q.rows.length));
+  const maxN = Math.max(1, ...qs.map(q => q.rows.length + (q.joiners || 0)));
   return `<div class="fc-cols" style="--n:${qs.length}">${qs.map(q => {
-    const segs = models.map(x => { const n = q.rows.filter(r => r.spec.model === x).length; return n ? `<i style="height:${(n / maxN * 100).toFixed(1)}%;background:var(${x.color})" data-tip="${esc(`<b>${x.name} ${x.chip}</b><div>${n} in ${q.name}</div>`)}"></i>` : ""; }).join("");
-    const spend = q.rows.reduce((a, r) => a + r.spec.price, 0);
+    const segs = models.map(x => { const n = q.rows.filter(r => r.spec.model === x).length; return n ? `<i style="height:${(n / maxN * 100).toFixed(1)}%;background:var(${x.color})" data-tip="${esc(`<b>Replacing: ${x.name} ${x.chip}</b><div>${n} in ${q.name}</div>`)}"></i>` : ""; }).join("");
+    const j = q.joiners || 0, total = q.rows.length + j;
+    const jseg = j ? `<i class="fc-new" style="height:${(j / maxN * 100).toFixed(1)}%" data-tip="${esc(`<b>New joiners: ${j}</b><div>Growth, not replacements: new hires or people moving to a Mac. Enough stock ${fcConf}% of the time.</div>`)}"></i>` : "";
+    const spend = q.rows.reduce((a, r) => a + r.spec.price, 0) + j * (jSpec ? jSpec.price : 0);
     return `<button class="fc-col ${q.i === fcQ ? "on" : ""}" data-fcq="${q.i}">
-      <span class="fc-n">${q.rows.length}</span><span class="fc-spend">${q.rows.length ? usd(spend) : "–"}</span>
-      <span class="fc-bar">${segs}</span>
-      <b>${q.i === 0 ? "This quarter" : q.name}</b><span class="sub">${q.rows.length ? (q.i === 0 ? "order now" : `order from ${monthName(q.start)}`) : "nothing to order"}</span></button>`;
+      <span class="fc-n">${total}</span><span class="fc-spend">${total ? usd(spend) : "–"}</span>
+      <span class="fc-split">${q.rows.length} replace · ${j} new</span>
+      <span class="fc-bar">${segs}${jseg}</span>
+      <b>${q.i === 0 ? "This quarter" : q.name}</b><span class="sub">${total ? (q.i === 0 ? "order now" : `order from ${monthName(q.start)}`) : "nothing to order"}</span></button>`;
   }).join("")}</div>
-  <div class="due-legend">${models.map(x => `<span class="cause"><i style="background:var(${x.color})"></i>${x.name} ${x.chip}</span>`).join("")}</div>`;
+  <div class="due-legend">${models.map(x => `<span class="cause"><i style="background:var(${x.color})"></i>Replacing: ${x.name} ${x.chip}</span>`).join("")}${qs.some(q => q.joiners) ? `<span class="cause"><i class="fc-new"></i>New joiners (growth)</span>` : ""}</div>`;
 }
 
-function forecastCard(macs) {
+// The Mac a new joiner gets: what recent joiners needed most often, else the standard MacBook Air.
+function joinerSpec(macs, first) {
+  const recent = new Set((first || []).slice().sort((a, b) => (a.first < b.first ? 1 : -1)).slice(0, 50).map(r => r.serial));
+  const g = new Map();
+  for (const m of macs.filter(m => recent.has(m.serial))) { const sp = orderSpec(m); if (!g.has(sp.config)) g.set(sp.config, []); g.get(sp.config).push(sp); }
+  const top = [...g.values()].sort((a, b) => b.length - a.length)[0];
+  if (top) return top[0];
+  const mdl = LINEUP[1];
+  return { model: mdl, label: `${mdl.name} ${mdl.chip}`, mem: mdl.mem[0][0], disk: mdl.disk[0][0], price: mdl.base, config: `${mdl.name} ${mdl.chip} · ${mdl.mem[0][0]} GB · ${gbTxt(mdl.disk[0][0])}` };
+}
+
+function forecastCard(macs, first) {
   const all = forecastRows(macs);
+  const hist = joinerHistory(first), jSpec = joinerSpec(macs, first);
   const rows = all.filter(r => r.order < fcH);
   const qs = quarters(fcH).map(q => ({ ...q, rows: [] }));
   // Each Mac goes in the quarter its order month falls in.
-  qs.forEach((q, k) => { const nxt = qs[k + 1]; q.rows = rows.filter(r => r.order >= (k ? q.from : 0) && (!nxt || r.order < nxt.from)); });
+  qs.forEach((q, k) => { const nxt = qs[k + 1]; q.rows = rows.filter(r => r.order >= (k ? q.from : 0) && (!nxt || r.order < nxt.from));
+    // Months of this quarter inside the horizon (the first is only what is left of this quarter).
+    q.months = Math.max(0, Math.min(nxt ? nxt.from : fcH, fcH) - (k ? q.from : 0)) || (k ? 0 : Math.max(1, 3 - new Date().getMonth() % 3));
+    q.joiners = joinersAt(hist, q.months); });
+  const jH = joinersAt(hist, fcH), jMean = hist ? hist.mean * fcH : 0;
   if (!qs.some(q => q.i === fcQ)) fcQ = 0;
   const sel = qs.find(q => q.i === fcQ) || qs[0];
-  const spend = rows.reduce((a, r) => a + r.spec.price, 0);
+  const spend = rows.reduce((a, r) => a + r.spec.price, 0), jSpend = jH * jSpec.price;
   const in12 = all.filter(r => r.order < 12), now = qs[0] ? qs[0].rows : [];
   const neo = rows.filter(r => r.spec.model.rung === -1).length;
   const configs = list => { const g = new Map(); for (const r of list) { if (!g.has(r.spec.config)) g.set(r.spec.config, []); g.get(r.spec.config).push(r); } return [...g.entries()].sort((a, b) => b[1].length - a[1].length); };
@@ -146,20 +207,27 @@ function forecastCard(macs) {
   const offices = [...new Set(rows.map(r => r.m.office || "Unknown"))].sort();
   const cell = (o, q) => { const n = q.rows.filter(r => (r.m.office || "Unknown") === o).length; return `<td class="${n ? "on" : ""}" style="--a:${n ? 0.15 + 0.85 * n / Math.max(1, ...qs.map(x => x.rows.length)) : 0}">${n || ""}</td>`; };
 
-  return `<div class="card accent forecast" style="--c:var(--accent)">${cardHead("Order forecast", `Which Macs to order, and when, for the next ${HORIZONS.find(h => h[0] === fcH)[1]}. Each Mac is sized from how its person really uses it today. Apple US prices before tax, ${LINEUP_DATE}.`, segBtns(HORIZONS, fcH, "fch"))}
+  const hName = HORIZONS.find(h => h[0] === fcH)[1], j0 = qs[0] ? qs[0].joiners : 0;
+  const jNote = !hist || hist.n < 2 ? `Not enough history yet to forecast new joiners: it needs two complete months after the roll-out.`
+    : `<b>New joiners</b> are growth: a person's first Mac, so new hires or people moving from Windows (the reports can't tell those two apart). Replacements are left out. From ${hist.total} joiners in the last ${hist.n} complete months, about ${hist.mean.toFixed(1)} a month. Stocking <b>${jH}</b> over ${hName} has enough on the shelf ${fcConf}% of the time; the average would be ${f0(jMean)}. Each quarter is stocked to ${fcConf}% on its own, so the quarters add up to a little more than that.`;
+  return `<div class="card accent forecast" style="--c:var(--accent)">${cardHead("Order forecast", `Which Macs to order, and when, for the next ${hName}: replacements for today's Macs, plus stock for new joiners. Each replacement is sized from how its person really uses their Mac today. Apple US prices before tax, ${LINEUP_DATE}.`, segBtns(HORIZONS, fcH, "fch"))}
+    <div class="fc-conf"><span>Stock for new joiners with confidence</span>${segBtns(CONFS, fcConf, "fcc")}<small>Higher means more spare stock and less chance of running out. 95% is the default.</small></div>
+    <div class="callout">${jNote}</div>
     <div class="fc-kpis">
-      <div><span>Order this quarter</span><b>${now.length}</b><small>${usd(now.reduce((a, r) => a + r.spec.price, 0))}</small></div>
-      <div><span>Next 12 months</span><b>${in12.length}</b><small>${usd(in12.reduce((a, r) => a + r.spec.price, 0))} · ${f0(in12.length / Math.max(1, macs.length) * 100)}% of the fleet</small></div>
-      <div><span>In the next ${HORIZONS.find(h => h[0] === fcH)[1]}</span><b>${rows.length}</b><small>${usd(spend)} · average ${usd(rows.length ? spend / rows.length : 0)}</small></div>
+      <div><span>Order this quarter</span><b>${now.length + j0}</b><small>${now.length} replace + ${j0} new joiners · ${usd(now.reduce((a, r) => a + r.spec.price, 0) + j0 * jSpec.price)}</small></div>
+      <div><span>Replacements, ${hName}</span><b>${rows.length}</b><small>${usd(spend)} · ${f0(rows.length / Math.max(1, macs.length) * 100)}% of the fleet</small></div>
+      <div><span>New joiners (growth), ${hName}</span><b>${jH}</b><small>${fcConf}% confidence · ${usd(jSpend)} · each a ${esc(jSpec.config)}</small></div>
+      <div><span>Total, ${hName}</span><b>${rows.length + jH}</b><small>${usd(spend + jSpend)}</small></div>
       <div><span>Most ordered</span><b class="fc-txt">${top ? esc(top[0]) : "–"}</b><small>${top ? `${top[1].length} of ${rows.length}` : ""}</small></div>
       <div><span>MacBook Neo is enough</span><b>${neo}</b><small>light users who fit in 8 GB</small></div>
     </div>
     <h3 class="fc-h">When to order: Macs and spend per quarter</h3>
-    <p class="muted">Ordered a month before each Mac falls due. Click a quarter for its shopping list.</p>
-    ${quarterChart(qs, rows)}
+    <p class="muted">Replacements are ordered a month before each Mac falls due; new joiners are stock for that quarter. Click a quarter for its shopping list.</p>
+    ${quarterChart(qs, rows, jSpec)}
     <div class="fc-shop">
-      <h3 class="fc-h">${sel.i === 0 ? "This quarter" : sel.name}: order ${sel.rows.length} Mac${sel.rows.length === 1 ? "" : "s"}, ${usd(sel.rows.reduce((a, r) => a + r.spec.price, 0))}</h3>
-      ${sel.rows.length ? `<table class="fc-table"><thead><tr><th>Qty</th><th>Mac to order</th><th>Each</th><th>Total</th><th>Replacing</th></tr></thead><tbody>
+      <h3 class="fc-h">${sel.i === 0 ? "This quarter" : sel.name}: order ${sel.rows.length + sel.joiners} Mac${sel.rows.length + sel.joiners === 1 ? "" : "s"}, ${usd(sel.rows.reduce((a, r) => a + r.spec.price, 0) + sel.joiners * jSpec.price)}</h3>
+      ${sel.rows.length || sel.joiners ? `<table class="fc-table"><thead><tr><th>Qty</th><th>Mac to order</th><th>Each</th><th>Total</th><th>For</th></tr></thead><tbody>
+        ${sel.joiners ? `<tr class="fc-newrow"><td><b class="fc-qty">${sel.joiners}×</b></td><td><span class="fc-dot fc-new"></span><b>${esc(jSpec.config)}</b></td><td>${usd(jSpec.price)}</td><td><b>${usd(jSpec.price * sel.joiners)}</b></td><td><b>New joiners (growth)</b><div class="sub">Stock for new hires or people moving to a Mac, ${fcConf}% confidence. Not named yet.</div></td></tr>` : ""}
         ${configs(sel.rows).map(([c, rs]) => `<tr><td><b class="fc-qty">${rs.length}×</b></td><td><span class="fc-dot" style="background:var(${rs[0].spec.model.color})"></span><b>${esc(c)}</b></td><td>${usd(rs[0].spec.price)}</td><td><b>${usd(rs[0].spec.price * rs.length)}</b></td>
           <td><details><summary>${rs.length} ${rs.length === 1 ? "person" : "people"}</summary><ul class="fc-who">${rs.map(r => `<li><a href="#mac/${esc(r.m.serial)}"><b>${esc(r.m.person)}</b></a> <span class="muted">${esc(r.m.department || "")}, ${esc(r.m.office || "")} · now ${esc(chipGen(r.m.chip))} ${f0(r.m.memgb)} GB / ${gbTxt(r.m.total_gb || r.m.diskgb || 0)} · ${r.due ? `due in ${r.due} months` : "due now"}</span><div class="sub">Why replace: ${esc(r.reason)}. Why this Mac: ${esc(r.spec.why)}.</div></li>`).join("")}</ul></details></td></tr>`).join("")}
       </tbody></table>` : `<p class="empty">Nothing to order this quarter.</p>`}
@@ -186,20 +254,26 @@ function forecastCard(macs) {
   </div>`;
 }
 
-function wireForecast(macs, redraw) {
+function wireForecast(macs, redraw, first) {
   const v = view();
+  v.querySelectorAll("[data-fcc]").forEach(b => b.onclick = () => { fcConf = +b.dataset.fcc; redraw(); });
   v.querySelectorAll("[data-fch]").forEach(b => b.onclick = () => { fcH = +b.dataset.fch; fcQ = 0; redraw(); });
   v.querySelectorAll("[data-fcq]").forEach(b => b.onclick = () => { fcQ = +b.dataset.fcq; redraw(); });
   v.querySelectorAll(".forecast [data-tip]").forEach(el => { el.onmousemove = e => showTip(e, el.dataset.tip); el.onmouseleave = hideTip; });
   const c = $("#fccsv");
   if (c) c.onclick = () => {
     const rows = forecastRows(macs).filter(r => r.order < fcH), qs = quarters(fcH);
+    const hist = joinerHistory(first), js = joinerSpec(macs, first);
     const qOf = r => { let q = qs[0]; for (const x of qs) if (r.order >= x.from) q = x; return q.i === 0 ? "This quarter" : q.name; };
     csvDownload(`order-forecast-${new Date().toISOString().slice(0, 10)}.csv`, [
       ["Order in", "Order by month", "Due in (months)", "Person", "Serial", "Department", "Office", "Mac now", "Chip now", "Memory now GB", "Disk now GB", "Score",
         "Order model", "Order chip", "Order memory GB", "Order storage GB", "Price USD", "Why replace", "Why this Mac"],
       ...rows.map(r => { const d = new Date(); d.setMonth(d.getMonth() + r.order);
         return [qOf(r), monthName(d), r.due, r.m.person, r.m.serial, r.m.department, r.m.office, macName(r.m.model, r.m.chip), r.m.chip, r.m.memgb, r.m.total_gb || r.m.diskgb, f0(r.m.score),
-          r.spec.model.name, r.spec.model.chip, r.spec.mem, r.spec.disk, r.spec.price, r.reason, r.spec.why]; })]);
+          r.spec.model.name, r.spec.model.chip, r.spec.mem, r.spec.disk, r.spec.price, r.reason, r.spec.why]; }),
+      // New joiners: one line per quarter, unnamed stock at the chosen confidence.
+      ...qs.map((q, k) => { const nxt = qs[k + 1]; const mo = Math.max(0, Math.min(nxt ? nxt.from : fcH, fcH) - (k ? q.from : 0)) || (k ? 0 : Math.max(1, 3 - new Date().getMonth() % 3));
+        const n = joinersAt(hist, mo); return n ? [k === 0 ? "This quarter" : q.name, monthName(q.start), "", `New joiners ×${n}`, "", "", "", "", "", "", "", "", "",
+          js.model.name, js.model.chip, js.mem, js.disk, js.price * n, `Growth: new hires or people moving to a Mac, ${fcConf}% confidence`, "What recent joiners needed most often"] : null; }).filter(Boolean)]);
   };
 }
