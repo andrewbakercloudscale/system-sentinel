@@ -840,3 +840,36 @@ select:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 40%, 
 .sd-check b { display: block; font-size: 15px; }
 .sd-check span { font-size: 14px; }
 .sd-check p { margin: 3px 0 0; color: var(--muted); font-size: 14px; line-height: 1.45; }
+
+/* Investigate a person: the score explained, facts coloured by how they stand. */
+.score-head { display: flex; align-items: center; gap: 16px; flex: 2 1 420px; min-width: 0; }
+.score-head h3 { font-size: 16px; margin-bottom: 4px; }
+.score-head p { color: var(--muted); line-height: 1.45; }
+.score-head p b { color: var(--text); }
+.pdf-mac { font: inherit; font-weight: 600; color: var(--accent); background: var(--panel-2); border: 1px solid var(--line); border-radius: 99px; padding: 8px 16px; cursor: pointer; white-space: nowrap; align-self: flex-start; }
+.pdf-mac:hover { background: var(--chip); }
+.score-why { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-top: 18px; }
+.score-why > div { padding: 12px 14px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line-2); border-left: 4px solid var(--line); }
+.score-why .sw-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.score-why p { color: var(--muted); line-height: 1.45; }
+.score-why p b { color: var(--text); }
+.score-why > .good, .facts > .good { border-left: 4px solid var(--good); background: color-mix(in srgb, var(--good-bg) 45%, var(--panel-2)); }
+.score-why > .warn, .facts > .warn { border-left: 4px solid var(--warn); background: color-mix(in srgb, var(--warn-bg) 55%, var(--panel-2)); }
+.score-why > .bad, .facts > .bad { border-left: 4px solid var(--bad); background: color-mix(in srgb, var(--bad-bg) 55%, var(--panel-2)); }
+
+/* Tabs: each item set apart, and the groups (act now · plan · explore · one person) spaced out. */
+#tabs { gap: 4px; }
+#tabs a { position: relative; }
+#tabs a + a::before { content: ""; position: absolute; left: -3px; top: 22%; height: 56%; width: 1px; background: var(--line); }
+#tabs a.gs { margin-left: 12px; }
+#tabs a.gs::before { left: -9px; top: 12%; height: 76%; width: 2px; border-radius: 2px; background: var(--muted); opacity: .45; }
+#tabs a.on::before, #tabs a.on + a::before { visibility: hidden; }
+
+/* Printing a person's page (Export to PDF): just the page, colours kept, cards whole. */
+@media print {
+  header.top, .foot, .seg, .more-btn, .pdf-mac, .pdf-menu, #tip, .tip { display: none !important; }
+  body { background: #fff; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .card { box-shadow: none; break-inside: avoid; page-break-inside: avoid; }
+  main#view { padding: 0; max-width: none; }
+}

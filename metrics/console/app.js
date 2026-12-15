@@ -1139,6 +1139,7 @@ async function macView(serial) {
   if (!i.last_seen) { view().innerHTML = pageHead(esc(serial), "No reports from this Mac in the period.", `<a href="#macs">All Macs</a>`); return; }
   const lc = o => (o ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k.toLowerCase(), v])) : null);
   const dev = lc(JSON.parse(i.device || "{}")), sto = lc(JSON.parse(i.storage || "{}")), scan = lc(i.scan ? JSON.parse(i.scan) : null);
+  const diskTotal = num(sto.totalgb) || num(dev.diskgb) || null;
   const me = macs.find(m => m.serial === serial);
   const parts = Object.fromEntries(CK.map(k => [k, num(i["p_" + k])]));
   const score = num(i.score);
@@ -1152,32 +1153,66 @@ async function macView(serial) {
     else change = "About the same as the period before.";
   }
   const top = CK.reduce((a, k) => (parts[k] > (parts[a] || 0) ? k : a), CK[0]);
-  const rb = (name, s, txt) => `<div class="res-badge"><span>${name}</span>${badge(s, txt)}</div>`;
-  const bat = i.battery == null ? null : num(i.battery);
+  const bat = i.battery == null ? null : num(i.battery), cycles = i.cycles == null ? null : num(i.cycles);
+  // Why it scores what it scores: each part, in plain words, with the numbers behind it.
+  const M = me || {}, aw = Math.max(num(M.awake_min) || 0, 1);
+  const lostOf = k => RES[k].parts.reduce((a, p) => a + (parts[p] || 0), 0);
+  const lname = n => n.toLowerCase().replace("wi-fi", "Wi-Fi").replace("zscaler", "Zscaler");
+  const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
+  const pts = v => v >= 0.5 ? `Costs <b>${f1(v)}</b> point${f1(v) === "1.0" ? "" : "s"} a report.` : "Costs nothing.";
+  const netBits = [], biggestNet = RES.net.parts.reduce((a, p) => ((parts[p] || 0) > (parts[a] || 0) ? p : a), "net");
+  if (M.lat != null) netBits.push(`internet round trip <b>${f0(M.lat)} ms</b>${M.loss >= 0.5 ? `, ${f1(M.loss)}% lost` : ""}`);
+  if (M.lan != null) netBits.push(`router <b>${f0(M.lan)} ms</b>`);
+  if (M.rssi != null) netBits.push(`Wi-Fi <b>${f0(M.rssi)} dBm</b>${M.weak_pct >= 5 ? `, weak ${f0(M.weak_pct)}% of the time` : ""}`);
+  if (M.dnsfail) netBits.push(`<b>${f0(M.dnsfail)}</b> failed name lookups`);
+  const swapH = M.swapin_mb != null ? M.swapin_mb / (aw / 60) : null, pressPct = M.crit_min != null ? M.crit_min / aw * 100 : null;
+  const freePct = diskTotal && sto.freegb != null ? num(sto.freegb) / diskTotal * 100 : null;
+  const why = [
+    ["Network", res.net, `${lostOf("net") >= 0.5 ? `Mostly ${lname(CAUSES[biggestNet].name)}. ` : ""}${netBits.length ? cap(netBits.join(", ")) + "." : ""} ${pts(lostOf("net"))}`],
+    ["Memory", res.mem, `${M.mem_used != null ? `<b>${f0(M.mem_used)}%</b> full on average` : ""}${pressPct != null ? `, under pressure <b>${f0(pressPct)}%</b> of the time` : ""}${swapH != null ? `, <b>${f0(swapH)} MB</b> an hour read back from swap` : ""}${num(dev.memorygb) <= 8 ? ` on only ${f0(dev.memorygb)} GB` : ""}. ${pts(lostOf("mem"))}`],
+    ["Processor", res.cpu, `${M.cpu_avg != null ? `<b>${f0(M.cpu_avg)}%</b> busy on average` : ""}${M.cpu_p95 != null ? `, <b>${f0(M.cpu_p95)}%</b> at its busiest` : ""}${M.hot_min >= 1 ? `, hot for <b>${f0(M.hot_min)} min</b>` : ""}. ${pts(lostOf("cpu"))}`],
+    ["Storage", res.disk, sto.freegb == null ? "No storage reading yet." : `<b>${f0(sto.freegb)} GB</b> free of ${f0(diskTotal)} GB (${f0(freePct)}%). ${sto.daysuntilfull != null ? `At this rate it is full in <b>${f0(sto.daysuntilfull)} days</b>.` : "Not filling up."}${res.disk >= 85 ? "" : " Under about 10% free, macOS slows down."}`],
+    ["Battery", bat == null ? null : bat >= 80 ? 90 : bat >= 70 ? 75 : 50, bat == null ? "No battery reading (a desktop, or not reported yet)." : `Holds <b>${f0(bat)}%</b> of its charge when new${cycles != null ? `, <b>${f0(cycles)}</b> charge cycles` : ""}. ${bat >= 80 ? "Healthy." : bat >= 70 ? "Wearing: plan a battery service." : "Worn out: replace the battery."}`, bat == null ? "–" : `${f0(bat)}%`],
+  ];
+  const lostAll = CK.map(k => [k, parts[k] || 0]).filter(([, v]) => v >= 0.5).sort((a, b) => b[1] - a[1]);
+  const headline = score == null ? "" : lostAll.length
+    ? `Out of 100, it loses <b>${f0(100 - score)}</b> points on average: ${lostAll.map(([k, v]) => `${lname(CAUSES[k].name)} <b>${f1(v)}</b>`).join(", ")}.`
+    : "Nothing got in the way: it keeps all 100 points.";
+  // The facts, each coloured by how it stands.
+  const yr = chipYear(dev.chip), age = yr ? new Date().getFullYear() - yr : null;
+  const major = v => parseInt(String(v || "").split(".")[0]) || 0;
+  const verCmp = (a, b) => { const x = String(a || "").split(".").map(Number), y = String(b || "").split(".").map(Number); for (let k = 0; k < 3; k++) { if ((x[k] || 0) !== (y[k] || 0)) return (x[k] || 0) - (y[k] || 0); } return 0; };
+  const newestOS = Math.max(0, ...macs.map(m => major(m.macos))), newestApp = macs.map(m => m.app).filter(Boolean).sort(verCmp).pop();
+  const osBehind = newestOS && major(dev.macos) ? newestOS - major(dev.macos) : 0, appOld = newestApp && dev.app && verCmp(dev.app, newestApp) < 0;
+  const seenH = (Date.now() - new Date(i.last_seen)) / 3600000;
+  const worst = (...c) => c.includes("bad") ? "bad" : c.includes("warn") ? "warn" : "good";
+  const facts = [
+    [age == null ? "" : age >= 5 ? "bad" : age >= 4 ? "warn" : "good", esc(dev.chip), `${esc(macType(dev.model, dev.chip).name)}${yr ? ` · chip from ${yr}${age >= 4 ? `, ${age} years old` : ""}` : ""}`],
+    [num(dev.memorygb) <= 8 ? worst(scoreClass(res.mem), "warn") : scoreClass(res.mem), `${f0(dev.memorygb)} GB memory`, `${f0(dev.diskgb)} GB disk${num(dev.memorygb) <= 8 ? " · little headroom" : ""}`],
+    [worst(osBehind >= 2 ? "bad" : osBehind === 1 ? "warn" : "good", appOld ? "warn" : "good"), `macOS ${esc(dev.macos)}${osBehind ? ` · ${osBehind} behind` : ""}`, `System Sentinel ${esc(dev.app)}${appOld ? ` · ${esc(newestApp)} is out` : ""}`],
+    [scoreClass(res.disk), `${f0(sto.freegb)} GB free`, sto.daysuntilfull != null ? `full in ${f0(sto.daysuntilfull)} days` : "not filling up"],
+    [bat == null ? "" : worst(bat >= 80 ? "good" : bat >= 70 ? "warn" : "bad", cycles >= 1000 ? "warn" : "good"), `Battery ${bat == null ? "–" : f0(bat) + "%"}`, cycles == null ? "" : `${f0(cycles)} cycles${cycles >= 1000 ? " · past Apple's 1,000" : ""}`],
+    [seenH < 24 ? "good" : seenH < 24 * 7 ? "warn" : "bad", `Last seen ${esc(ago(i.last_seen))}`, esc(when(i.last_seen))],
+  ];
   view().innerHTML = `
     <div class="card"><div class="profile">
       <div class="id">${avatar(i.person, true)}<div><h1>${esc(i.person)}</h1><p>${esc(serial)} · ${esc(i.office)} · ${esc(i.department)}</p></div></div>
-      ${ring(score, 96)}
-      <div class="res-badges">${RK.map(k => rb(RES[k].name, res[k])).join("")}${rb("Storage", res.disk)}${rb("Battery", bat == null ? null : bat >= 80 ? 90 : bat >= 70 ? 75 : 50, bat == null ? "–" : `${f0(bat)}%`)}</div>
+      <div class="score-head">${ring(score, 96)}<div><h3>Experience score ${f0(score)}</h3><p>${headline}</p></div></div>
+      <button class="pdf-mac" data-pdf="mac">Export to PDF</button>
     </div>
-      <div class="facts">
-        <div><b>${esc(dev.chip)}</b>${esc(macType(dev.model, dev.chip).name)}</div><div><b>${f0(dev.memorygb)} GB memory</b>${f0(dev.diskgb)} GB disk</div>
-        <div><b>macOS ${esc(dev.macos)}</b>System Sentinel ${esc(dev.app)}</div>
-        <div><b>${f0(sto.freegb)} GB free</b>${sto.daysuntilfull != null ? `full in ${f0(sto.daysuntilfull)} days` : "not filling up"}</div>
-        <div><b>Battery ${bat == null ? "–" : f0(bat) + "%"}</b>${i.cycles == null ? "" : f0(num(i.cycles)) + " cycles"}</div>
-        <div><b>Last seen ${esc(ago(i.last_seen))}</b>${esc(when(i.last_seen))}</div>
-      </div></div>
+      <div class="score-why">${why.map(([name, sc, txt, label]) => `<div class="${scoreClass(sc)}"><div class="sw-h"><b>${name}</b>${badge(sc, label)}</div><p>${txt}</p></div>`).join("")}</div>
+      <div class="facts">${facts.map(([c, b, sub]) => `<div class="${c}"><b>${b}</b>${sub}</div>`).join("")}</div></div>
     ${slowdownCard(j, me, tl)}
     <div class="card timeline">${cardHead("Over time", `Every measurement for ${periodText()}, ${state.days > 2 ? "one point an hour" : "one point every 10 minutes"}. Gaps are when the Mac was asleep or off. Hover any chart for the exact values.`, periodSeg())}
       <div class="tl-kpis">${[["Experience", avgOf(tl.map(r => num(r.score))), f0, ""], ["Processor", avgOf(tl.map(r => num(r.cpu))), f0, "%"], ["Graphics", avgOf(tl.map(r => num(r.gpu))), f0, "%"], ["Memory used", avgOf(tl.map(r => num(r.mem))), f0, "%"],
-        ["Free disk", num(sto.freegb), f0, " GB"], ["Power draw", avgOf(tl.map(r => num(r.watts))), f1, " W"], ["Internet delay", avgOf(tl.map(r => num(r.lat))), f0, " ms"], ["Wi-Fi signal", avgOf(tl.map(r => num(r.rssi))), f0, " dBm"]]
-        .map(([l, v, f, u]) => `<div><span>${l}</span><b>${v == null || isNaN(v) ? "–" : f(v) + u}</b><small>${l === "Free disk" ? "now" : l === "Experience" ? "average score" : "average"}</small></div>`).join("")}</div>
+        ["Storage used", diskTotal ? diskTotal - num(sto.freegb) : null, f0, " GB"], ["Power draw", avgOf(tl.map(r => num(r.watts))), f1, " W"], ["Internet delay", avgOf(tl.map(r => num(r.lat))), f0, " ms"], ["Wi-Fi signal", avgOf(tl.map(r => num(r.rssi))), f0, " dBm"]]
+        .map(([l, v, f, u]) => `<div><span>${l}</span><b>${v == null || isNaN(v) ? "–" : f(v) + u}</b><small>${l === "Storage used" ? (diskTotal ? `of ${f0(diskTotal)} GB, ${f0(num(sto.freegb))} GB free` : "now") : l === "Experience" ? "average score" : "average"}</small></div>`).join("")}</div>
       <div class="tl-grid">
         ${[["c-score", "Experience score", "100 means nothing got in the way. Hover for the main cause at each point."],
            ["c-cpu", "Processor", "How busy the processor was: average and peak, in percent."],
            ["c-gpu", "Graphics (GPU)", "How busy the graphics processor was, in percent."],
            ["c-mem", "Memory used", "How full memory was, in percent. Near 100% all the time means it needs more memory."],
-           ["c-disk", "Storage", "Free disk space in GB. A falling line means the disk is filling up."],
+           ["c-disk", "Storage", "Space used and free, in GB. A rising used line means the disk is filling up."],
            ["c-bat", "Battery and power", "Battery charge in percent and power draw in watts. A steep fall on battery means a heavy app."],
            ["c-net", "Network delay", "Round trip to the router and to the internet, in milliseconds. A gap between them is the internet path or Zscaler."],
            ["c-wifi", "Wi-Fi signal", "Signal strength in dBm. Closer to 0 is better; under -70 is weak."],
@@ -1206,7 +1241,8 @@ async function macView(serial) {
   lineChart($("#c-gpu"), [{ name: "Graphics", color: C("--lan"), unit: "%", points: S("gpu") }], { min: 0, max: 100, fmt: f0, height: H });
   lineChart($("#c-mem"), [{ name: "Memory used", color: C("--mem"), unit: "%", points: S("mem") }], { min: 0, max: 100, fmt: f0, height: H });
   lineChart($("#c-swap"), [{ name: "Swapped in", color: C("--bad"), unit: " MB", points: S("swapin") }], { min: 0, fmt: f0, height: H });
-  lineChart($("#c-disk"), [{ name: "Free", color: C("--good"), unit: " GB", points: S("free_gb") }], { min: 0, fmt: f0, height: H });
+  lineChart($("#c-disk"), [...(diskTotal ? [{ name: "Used", color: C("--heat"), unit: " GB", points: S("free_gb").map(([t, v]) => [t, v == null || isNaN(v) ? null : diskTotal - v]) }] : []),
+    { name: "Free", color: C("--good"), unit: " GB", points: S("free_gb") }], { min: 0, max: diskTotal || undefined, fmt: f0, height: H });
   lineChart($("#c-bat"), [{ name: "Battery", color: C("--good"), unit: "%", points: S("battery") }, { name: "Power", color: C("--heat"), unit: " W", points: S("watts") }], { min: 0, fmt: f0, height: H });
   lineChart($("#c-net"), [{ name: "Internet", color: C("--net"), unit: " ms", points: S("lat") }, { name: "Router", color: C("--lan"), unit: " ms", points: S("lan") }], { min: 0, fmt: f0, height: H,
     extra: t => { const r = tl.find(r => +r.t === t); return r ? `<div>${esc(r.link === "wifi" ? "Wi-Fi" : r.link || "")}${r.vpn ? " via " + esc(r.vpn) : ""}${num(r.loss) ? `, ${f1(num(r.loss))}% loss` : ""}</div>` : ""; } });

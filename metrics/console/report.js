@@ -391,6 +391,15 @@ async function exportPage() {
   printHtml(reportHtml([{ name, d }], `System Sentinel · ${name}`));
 }
 
+// A person's page prints as it is on screen, charts and colours included: every list opened up
+// first, then the browser's print dialog ("Save as PDF"). The title becomes the file name.
+function exportMac() {
+  view().querySelectorAll(".more-btn").forEach(b => { for (let k = 0; k < 20 && b.isConnected; k++) b.click(); });
+  const t = document.title, who = clean(view().querySelector(".profile h1")) || "Mac";
+  document.title = `System Sentinel · ${who} · ${new Date().toLocaleDateString("en-CA")}`;
+  setTimeout(() => { print(); document.title = t; }, 300);
+}
+
 // Print from a hidden frame on this page. The console stays in front the whole
 // time: a report built in a background tab stalls, because the browser pauses
 // hidden tabs. The print dialog's "Save as PDF" gives the file.
@@ -411,6 +420,7 @@ document.addEventListener("click", e => {
   const b = e.target.closest("[data-pdf]");
   document.querySelectorAll("details.pdf-menu[open]").forEach(d => { if (b || !d.contains(e.target)) d.open = false; });
   if (!b) return;
-  if (b.dataset.pdf === "all") { if (!exporting) exportReport(); } else exportPage();
+  if (b.dataset.pdf === "mac") exportMac();
+  else if (b.dataset.pdf === "all") { if (!exporting) exportReport(); } else exportPage();
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape") document.querySelectorAll("details.pdf-menu[open]").forEach(d => { d.open = false; }); });
