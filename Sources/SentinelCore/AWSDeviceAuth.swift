@@ -189,9 +189,23 @@ public enum AWSDeviceAuth {
         return "raw/\(String(c[0..<4]))-\(String(c[4..<6]))-\(String(c[6..<8]))/\(String(c[9..<13]))/\(device).json.gz"
     }
 
-    public static func gzip(_ d: Data) throws -> Data {
+    /// CRC-32 a byte at a time from a table (eight times fewer steps than bit by bit).
+    private static let crcTable: [UInt32] = (0..<256).map { n -> UInt32 in
+        var c = UInt32(n)
+        for _ in 0..<8 { c = (c >> 1) ^ (c & 1 == 1 ? 0xEDB8_8320 : 0) }
+        return c
+    }
+
+    public static func crc32(_ d: Data) -> UInt32 {
         var crc: UInt32 = 0xFFFF_FFFF
-        for b in d { crc ^= UInt32(b); for _ in 0..<8 { crc = (crc >> 1) ^ (crc & 1 == 1 ? 0xEDB8_8320 : 0) } }
+        crcTable.withUnsafeBufferPointer { t in
+            for b in d { crc = (crc >> 8) ^ t[Int((crc ^ UInt32(b)) & 0xFF)] }
+        }
+        return ~crc
+    }
+
+    public static func gzip(_ d: Data) throws -> Data {
+        let crc = ~crc32(d)
         func le(_ v: UInt32) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
         var out = Data([0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 0xFF])
         out += try (d as NSData).compressed(using: .zlib) as Data  // raw deflate, no zlib header

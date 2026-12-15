@@ -119,9 +119,9 @@ final class FleetStore: ObservableObject {
         sealIfDue(model, now: now)
         let usage = model.processUsage
         let processes = model.sentinel.latest.map { s -> FleetCollector.Process in
-            let key = Model.appKey(s.path)
+            let (key, name) = appOf(s.path)
             let u = usage[s.pid]
-            return .init(pid: s.pid, key: key, name: Model.appName(key), path: s.path, version: version(s.path),
+            return .init(pid: s.pid, key: key, name: name, path: s.path, version: version(s.path),
                          cpu: s.cpu, memory: u?.footprint ?? UInt64(s.rssKB) * 1024, pageins: u?.pageins, gpu: model.gpuShares[s.pid])
         }
         collector.observe(.init(at: now, cpu: model.machineLoad, memory: model.memory, gpu: model.gpu, battery: model.battery,
@@ -182,13 +182,14 @@ final class FleetStore: ObservableObject {
                 let policy = Managed.fleetPolicy
                 r = policy.apply(r)
                 r.device.id = Managed.metricsConfigured ? FleetUploader.serial.map(policy.deviceID) : nil
-                guard let data = try? FleetReport.encoder.encode(r) else { return }
                 self.last = r
-                self.lastBytes = (try? AWSDeviceAuth.gzip(data))?.count
                 self.count += 1
+                // Not set up: kept in memory for "See what would be sent", nothing encoded or written.
+                guard Managed.metricsConfigured, let data = try? FleetReport.encoder.encode(r) else { self.lastBytes = nil; return }
+                self.lastBytes = (try? AWSDeviceAuth.gzip(data))?.count
                 guard !self.readOnly else { return }
                 Diagnostics.write(data, to: self.saveURL, what: "fleet report")
-                guard Managed.metricsConfigured, !Managed.metricsPaused else { return }
+                guard !Managed.metricsPaused else { return }
                 self.uploader.add(r)
                 if let at = r.storage?.scan?.at { self.state.scanSent = at }
                 self.state.away = nil
@@ -200,6 +201,17 @@ final class FleetStore: ObservableObject {
     }
 
     // MARK: Readings
+
+    /// A program's app key and name, worked out once per path rather than on every tick.
+    private var apps: [String: (key: String, name: String)] = [:]
+    private func appOf(_ path: String) -> (key: String, name: String) {
+        if let a = apps[path] { return a }
+        if apps.count > 4000 { apps.removeAll() }
+        let key = Model.appKey(path)
+        let a = (key, Model.appName(key))
+        apps[path] = a
+        return a
+    }
 
     private func version(_ path: String) -> String? {
         guard let bundle = AppIdentity.bundlePath(of: path) else { return nil }
@@ -257,6 +269,8 @@ final class FleetStore: ObservableObject {
     nonisolated static func crashFiles(since: Date, until: Date = .distantFuture) -> [(path: String, name: String)] {
         crashDirs.flatMap { dir -> [(path: String, name: String)] in
             let url = URL(fileURLWithPath: dir)
+            // A new report changes the folder's date: nothing added since `since`, nothing to read.
+            if let m = (try? FileManager.default.attributesOfItem(atPath: dir))?[.modificationDate] as? Date, m < since { return [] }
             let items = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
             return items.compactMap { u in
                 guard let d = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,

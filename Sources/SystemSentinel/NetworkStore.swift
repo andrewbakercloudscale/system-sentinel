@@ -1,6 +1,8 @@
 import AppKit
 import CoreWLAN
+import IOKit.ps
 import SentinelCore
+import SystemConfiguration
 
 /// The Network tab's data: speed now and over the last hour, every connection and where it
 /// goes, which apps move the most, the link's quality, and connections that keep failing.
@@ -90,11 +92,17 @@ final class NetworkStore: ObservableObject {
         startDoctor()
         timers = [
             Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in Task { @MainActor in self?.sample() } },
-            Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in Task { @MainActor in self?.readTraffic() } },
+            // nettop is a whole program each time: every 10 s while the Network tab shows, every 20 s otherwise.
+            Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in Task { @MainActor in
+                guard let self, self.onScreen || Date().timeIntervalSince(self.lastTrafficRead) >= 19.5 else { return }
+                self.readTraffic()
+            } },
             Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in Task { @MainActor in self?.readLink() } },
-            // Every 3 minutes; every minute while fleet metrics are sending, for the per-minute network health.
+            // Every 3 minutes; once per 2 minute report while fleet metrics are sending (on power, not in Low Power Mode).
             Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in Task { @MainActor in
-                guard let self, self.fleetWantsTests() || Date().timeIntervalSince(self.lastAutoTest) >= 175 else { return }
+                guard let self else { return }
+                let often = self.fleetWantsTests() && !ProcessInfo.processInfo.isLowPowerModeEnabled && !Self.onBattery()
+                guard Date().timeIntervalSince(self.lastAutoTest) >= (often ? 115 : 175) else { return }
                 self.lastAutoTest = Date()
                 SelfGuard.when("network test") { self.test() }
             } },
@@ -134,7 +142,10 @@ final class NetworkStore: ObservableObject {
     }
 
     /// Every 10 s: per-process totals since each started, from nettop, and rates from them.
+    private var lastTrafficRead = Date.distantPast
+
     private func readTraffic() {
+        lastTrafficRead = Date()
         Task.detached(priority: .utility) {
             // Without -P: process totals plus each open connection, to tell local from internet.
             let out = sh("/usr/bin/nettop", ["-L", "1", "-n", "-x", "-J", "bytes_in,bytes_out,packets_in,packets_out,re-tx"], timeout: 8)
@@ -169,9 +180,12 @@ final class NetworkStore: ObservableObject {
             // At launch the first process sample is not in yet; without this the card said
             // "VPN or proxy: none seen" for the first 30 seconds with Zscaler running.
             let names = known.isEmpty ? ((try? ProcessSampler.sample()) ?? []).map(\.name) : known
-            let route = CheckParse.defaultRoute(sh("/sbin/route", ["-n", "get", "default"], timeout: 4))
-            let dns = NetParse.dnsServers(sh("/usr/sbin/scutil", ["--dns"], timeout: 4))
-            let address = route.interface.flatMap { i in
+            // From the system's network state, no programs run; the command line tools if it has nothing.
+            let st = Self.primaryState()
+            let route = st.map { (interface: Optional($0.interface), gateway: $0.router) }
+                ?? { let r = CheckParse.defaultRoute(sh("/sbin/route", ["-n", "get", "default"], timeout: 4)); return (interface: r.interface, gateway: r.gateway) }()
+            let dns = st.map(\.dns).flatMap { $0.isEmpty ? nil : $0 } ?? NetParse.dnsServers(sh("/usr/sbin/scutil", ["--dns"], timeout: 4))
+            let address = st?.address ?? route.interface.flatMap { i in
                 sh("/usr/sbin/ipconfig", ["getifaddr", i], timeout: 3).trimmingCharacters(in: .whitespacesAndNewlines)
             }
             let link = NetworkLink(interface: route.interface, gateway: route.gateway,
@@ -183,6 +197,24 @@ final class NetworkStore: ObservableObject {
                 self.refresh()
             }
         }
+    }
+
+    /// The primary interface, its router and address, and the DNS servers, as the system keeps them
+    /// (what `route get default`, `ipconfig getifaddr` and `scutil --dns` print). Nil without an IPv4 route.
+    nonisolated static func primaryState() -> (interface: String, router: String?, address: String?, dns: [String])? {
+        guard let store = SCDynamicStoreCreate(nil, "SystemSentinel" as CFString, nil, nil),
+              let v4 = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any],
+              let iface = v4["PrimaryInterface"] as? String else { return nil }
+        let ifv4 = SCDynamicStoreCopyValue(store, "State:/Network/Interface/\(iface)/IPv4" as CFString) as? [String: Any]
+        let dns = (SCDynamicStoreCopyValue(store, "State:/Network/Global/DNS" as CFString) as? [String: Any])?["ServerAddresses"] as? [String] ?? []
+        return (iface, v4["Router"] as? String, (ifv4?["Addresses"] as? [String])?.first, dns)
+    }
+
+    /// Running on battery now (IOKit's power source, no program run).
+    nonisolated static func onBattery() -> Bool {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let type = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String? else { return false }
+        return type == kIOPSBatteryPowerValue
     }
 
     nonisolated static func readWiFi() -> (interface: String, info: WiFiInfo)? {
