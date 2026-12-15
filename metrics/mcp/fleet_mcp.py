@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""System Sentinel Fleet MCP: lets an AI assistant (Claude Desktop, Claude Code, Cursor and others)
+ask your fleet console questions: how the fleet is doing, who is struggling and why, what needs
+attention now, one person's Mac, crashing apps, security tools and the network.
+
+Model Context Protocol over stdio, one JSON-RPC message a line. Python 3 standard library and the
+AWS CLI only: nothing to pip install.
+
+How it gets in: with your own AWS credentials, the same way the console's admins deploy it. It
+reads the session secret and calls the console's API function directly (lambda invoke), so there
+is no new web endpoint and no password. The AWS identity needs cloudformation:DescribeStackResource,
+secretsmanager:GetSecretValue on the session secret, and lambda:InvokeFunction on the API function.
+Read-only: the API only answers questions.
+
+  python3 fleet_mcp.py --profile sentinel-admin --region af-south-1 --stack system-sentinel
+  python3 fleet_mcp.py ... --call fleet_summary '{"days": 7}'     # one tool, for testing
+"""
+import argparse, base64, hashlib, hmac, json, os, subprocess, sys, tempfile, time
+
+CAUSES = {"p_mem": "memory", "p_cpu": "processor", "p_heat": "heat", "p_wifi": "Wi-Fi signal",
+          "p_lan": "office network", "p_net": "internet", "p_dns": "name lookups"}
+VERSION = "1.0"
+
+ap = argparse.ArgumentParser(description="System Sentinel Fleet MCP server")
+ap.add_argument("--profile", default=os.environ.get("AWS_PROFILE"))
+ap.add_argument("--region", default=os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION"))
+ap.add_argument("--stack", default=os.environ.get("SENTINEL_STACK", "system-sentinel"))
+ap.add_argument("--call", nargs="+", metavar=("TOOL", "JSON"), help="run one tool and print the answer")
+opt = ap.parse_args()
+
+
+def aws(*args):
+    cmd = ["aws", *args, "--output", "json"]
+    if opt.profile:
+        cmd += ["--profile", opt.profile]
+    if opt.region:
+        cmd += ["--region", opt.region]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip().splitlines()[-1] if r.stderr.strip() else f"aws {args[0]} failed")
+    return json.loads(r.stdout) if r.stdout.strip() else {}
+
+
+_res = {}
+
+
+def resource(logical):
+    if logical not in _res:
+        _res[logical] = aws("cloudformation", "describe-stack-resource", "--stack-name", opt.stack,
+                            "--logical-resource-id", logical)["StackResourceDetail"]["PhysicalResourceId"]
+    return _res[logical]
+
+
+_secret = None
+
+
+def cookie():
+    """A one-hour console session, signed with the console's own secret (as its sign-in does)."""
+    global _secret
+    if _secret is None:
+        _secret = aws("secretsmanager", "get-secret-value", "--secret-id", resource("SessionSecret"))["SecretString"].encode()
+    b = base64.urlsafe_b64encode(json.dumps({"e": "mcp@" + (opt.profile or "aws"), "x": int(time.time()) + 3600}).encode()).rstrip(b"=").decode()
+    sig = base64.urlsafe_b64encode(hmac.new(_secret, b.encode(), hashlib.sha256).digest()).rstrip(b"=").decode()
+    return f"__Host-sentinel={b}.{sig}"
+
+
+def api(path, **q):
+    q = {k: str(v) for k, v in q.items() if v is not None}
+    q.setdefault("days", "7")
+    q.setdefault("by", "office")
+    ev = {"rawPath": f"/api/{path}", "queryStringParameters": q, "cookies": [cookie()]}
+    with tempfile.TemporaryDirectory() as d:
+        with open(f"{d}/e.json", "w") as f:
+            json.dump(ev, f)
+        aws("lambda", "invoke", "--function-name", resource("ApiFunction"), "--cli-read-timeout", "60",
+            "--payload", f"fileb://{d}/e.json", f"{d}/o.json")
+        with open(f"{d}/o.json") as f:
+            r = json.load(f)
+    body = json.loads(r.get("body") or "{}")
+    if r.get("statusCode") != 200:
+        raise RuntimeError(body.get("error") or f"console API answered {r.get('statusCode')}")
+    return body
+
+
+def num(v, d=0.0):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return d
+
+
+def r1(v):
+    return round(num(v), 1)
+
+
+def main_cause(row):
+    c = max(CAUSES, key=lambda k: num(row.get(k)))
+    return CAUSES[c] if num(row.get(c)) >= 0.5 else "none"
+
+
+def mac_line(m):
+    return {"person": m.get("person"), "serial": m.get("serial"), "office": m.get("office"), "department": m.get("department"),
+            "score": r1(m.get("score")), "slow_percent_of_time": r1(m.get("slow_pct")), "main_cause": main_cause(m),
+            "mac": f"{m.get('chip', '')} {int(num(m.get('memgb')))} GB".strip(), "crashes": int(num(m.get("crashes")))}
+
+
+def days_arg(a, hi=90):
+    return max(1, min(hi, int(a.get("days", 7))))
+
+
+# ---------------- tools ----------------
+
+def fleet_summary(a):
+    days = days_arg(a)
+    d = api("fleet", days=days, by=a.get("by", "office"))
+    now = [m for m in d["macs"] if m.get("period") == "now"]
+    before = {m["serial"]: m for m in d["macs"] if m.get("period") == "before"}
+    if not now:
+        return {"days": days, "macs": 0, "note": "No Mac reported in this period."}
+    avg = lambda ms, k: sum(num(m.get(k)) for m in ms) / max(1, len(ms))
+    lost = {CAUSES[k]: r1(avg(now, k)) for k in CAUSES}
+    total_lost = sum(lost.values()) or 1
+    grp = a.get("by", "office")
+    groups = {}
+    for m in now:
+        groups.setdefault(m.get(grp) or "Unassigned", []).append(m)
+    prev = [before[m["serial"]] for m in now if m["serial"] in before]
+    return {
+        "days": days, "macs": len(now), "average_score": r1(avg(now, "score")),
+        "change_on_the_period_before": r1(avg(now, "score") - avg(prev, "score")) if prev else None,
+        "struggling_macs_under_70": sum(num(m.get("score")) < 70 for m in now),
+        "points_lost_by_cause": {k: {"points": v, "share_percent": r1(v / total_lost * 100)} for k, v in sorted(lost.items(), key=lambda x: -x[1])},
+        f"by_{grp}": sorted(({grp: g, "macs": len(ms), "average_score": r1(avg(ms, "score"))} for g, ms in groups.items()), key=lambda x: x["average_score"]),
+        "worst_10": [mac_line(m) for m in sorted(now, key=lambda m: num(m.get("score")))[:10]],
+        "note": "Each Mac scores its own experience out of 100 every 2 minutes in use and loses points for what got in the way.",
+    }
+
+
+def struggling(a):
+    days, limit = days_arg(a), max(1, min(100, int(a.get("limit", 20))))
+    d = api("fleet", days=days)
+    now = [m for m in d["macs"] if m.get("period") == "now"]
+    cause = a.get("cause")
+    if cause:
+        key = next((k for k, v in CAUSES.items() if v.startswith(cause.lower()) or k == cause), None)
+        if not key:
+            return {"error": f"cause must be one of {', '.join(CAUSES.values())}"}
+        now = [m for m in now if num(m.get(key)) >= 1]
+        now.sort(key=lambda m: -num(m.get(key)))
+    else:
+        now.sort(key=lambda m: (num(m.get("score")), -num(m.get("slow_pct"))))
+    return {"days": days, "count": len(now), "macs": [mac_line(m) for m in now[:limit]]}
+
+
+def urgent(a):
+    minutes = max(10, min(1440, int(a.get("minutes", 60))))
+    d = api("urgent", minutes=minutes)
+    usual = {u["serial"]: num(u.get("score")) for u in d.get("usual", [])}
+    macs = sorted(d.get("macs", []), key=lambda m: num(m.get("score")))
+    rows = []
+    for m in macs:
+        x = mac_line(m)
+        if m["serial"] in usual:
+            x["usual_score_last_7_days"] = r1(usual[m["serial"]])
+            x["drop_vs_usual"] = r1(usual[m["serial"]] - num(m.get("score")))
+        rows.append(x)
+    worse = [x for x in rows if x.get("drop_vs_usual", 0) >= 8 or x["score"] < 70]
+    return {"minutes": minutes, "macs_reporting": len(rows), "needs_attention": worse[:25],
+            "crashing_now": [{"app": c.get("name"), "version": c.get("version"), "macs": int(num(c.get("macs"))), "crashes": int(num(c.get("n")))}
+                             for c in d.get("crashes", [])][:10]}
+
+
+def find_mac(a):
+    q = str(a.get("query", "")).strip().lower()
+    if len(q) < 2:
+        return {"error": "query needs at least 2 characters: part of a name or serial"}
+    d = api("fleet", days=days_arg(a, 90) if "days" in a else 30)
+    seen, out = set(), []
+    for m in d["macs"]:
+        if m.get("period") != "now" or m["serial"] in seen:
+            continue
+        if q in (m.get("person") or "").lower() or q in m["serial"].lower():
+            seen.add(m["serial"])
+            out.append(mac_line(m))
+    return {"query": q, "matches": out[:20]}
+
+
+def mac_detail(a):
+    serial = str(a.get("serial", "")).upper()
+    days = days_arg(a)
+    d = api("device", serial=serial, days=days)
+    info = (d.get("info") or [{}])[0]
+    if not info.get("person") and not d.get("timeline"):
+        return {"error": f"no reports from {serial} in the last {days} days"}
+    dev = json.loads(info.get("device") or "{}")
+    worst_days = sorted(d.get("days", []), key=lambda x: num(x.get("score")))[:3]
+    return {
+        "serial": serial, "person": info.get("person"), "office": info.get("office"), "department": info.get("department"),
+        "mac": dev, "last_seen": info.get("last_seen"), "first_seen": info.get("first_seen"),
+        "score": r1(info.get("score")), "points_lost_by_cause": {v: r1(info.get(k)) for k, v in CAUSES.items() if num(info.get(k)) >= 0.1},
+        "battery_health_percent": info.get("battery"), "battery_cycles": info.get("cycles"),
+        "worst_days": [{"day": x["d"], "score": r1(x.get("score")), "main_cause": main_cause(x)} for x in worst_days],
+        "heaviest_apps": [{"app": x["name"], "version": x.get("version"), "cpu": r1(x.get("cpu")), "memory_mb": r1(x.get("mem"))}
+                          for x in sorted(d.get("apps", []), key=lambda x: -num(x.get("cpu")))[:8]],
+        "crashes": [{"app": x["name"], "version": x.get("version"), "times": int(num(x.get("n"))), "last": x.get("last")} for x in d.get("crashes", [])][:10],
+        "process_storms": [{"process": x["name"], "starts_per_minute": r1(x.get("rate"))} for x in d.get("starters", [])][:5],
+        "changes": [{"kind": x.get("kind"), "name": x.get("name"), "version": x.get("version"), "first": x.get("first")} for x in d.get("changes", [])][:10],
+    }
+
+
+def apps(a):
+    d = api("apps", days=days_arg(a))
+    return {
+        "days": days_arg(a),
+        "heaviest": [{"app": x["name"], "macs": int(num(x.get("macs"))), "cpu": r1(x.get("cpu")), "memory_mb": r1(x.get("mem")),
+                      "score_while_running": r1(x.get("score")), "latest_version": x.get("latest")}
+                     for x in sorted(d.get("apps", []), key=lambda x: -num(x.get("cpu")))[:15]],
+        "crashing": [{"app": x["name"], "version": x.get("version"), "macs": int(num(x.get("macs"))), "crashes": int(num(x.get("n")))}
+                     for x in sorted(d.get("crashes", []), key=lambda x: -num(x.get("macs")))[:15]],
+        "process_storms": [{"process": x["name"], "macs": int(num(x.get("macs"))), "starts_per_minute": r1(x.get("rate"))}
+                           for x in sorted(d.get("starters", []), key=lambda x: -num(x.get("rate")))[:10]],
+    }
+
+
+def security(a):
+    d = api("security", days=days_arg(a))
+    by = {}
+    for m in d.get("macs", []):
+        by.setdefault(m["serial"], set()).add(m["name"])
+    return {
+        "days": days_arg(a),
+        "tools": [{"tool": x["name"], "macs": int(num(x.get("macs"))), "cpu_avg": r1(x.get("cpu")), "cpu_p95": r1(x.get("cpu95")),
+                   "memory_mb": r1(x.get("mem")), "versions": x.get("versions"), "latest": x.get("latest")} for x in d.get("tools", [])],
+        "versions": [{"tool": x["name"], "version": x.get("version"), "macs": int(num(x.get("macs")))} for x in d.get("versions", [])],
+        "macs_with_two_or_more_tools": sum(len(v) >= 2 for v in by.values()),
+    }
+
+
+def network(a):
+    by = a.get("by", "office")
+    d = api("network", days=days_arg(a), by=by)
+    return {"days": days_arg(a), "by": by,
+            "paths": [{by: x.get("grp"), "path": x.get("path"), "link": x.get("link"), "macs": int(num(x.get("macs"))),
+                       "internet_ms": r1(x.get("lat")), "office_network_ms": r1(x.get("lan")), "loss_percent": r1(x.get("loss")),
+                       "download_mbps": r1(x.get("down")), "dns_ms": r1(x.get("dns")), "dns_failures": r1(x.get("dnsfail")),
+                       "wifi_rssi": r1(x.get("rssi")), "weak_wifi_percent": r1(x.get("weak_pct"))} for x in d.get("paths", [])]}
+
+
+DAYS = {"type": "integer", "minimum": 1, "maximum": 90, "default": 7, "description": "period in days"}
+BY = {"type": "string", "enum": ["office", "department"], "default": "office"}
+TOOLS = {
+    "fleet_summary": (fleet_summary, "How the whole fleet is doing: Macs, average score and change, struggling Macs, points lost by cause, each office or department, and the 10 worst Macs.",
+                      {"days": DAYS, "by": BY}),
+    "struggling_macs": (struggling, "The Macs with the worst experience, worst first, or the worst for one cause (memory, processor, heat, Wi-Fi, office network, internet, name lookups).",
+                        {"days": DAYS, "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}, "cause": {"type": "string"}}),
+    "urgent_now": (urgent, "What needs attention now: Macs scoring low or far below their usual in the last minutes, and apps crashing now.",
+                   {"minutes": {"type": "integer", "minimum": 10, "maximum": 1440, "default": 60}}),
+    "find_mac": (find_mac, "Find a person's Mac by part of their name or serial.", {"query": {"type": "string"}, "days": DAYS}),
+    "mac_detail": (mac_detail, "One Mac in depth: score and its causes, worst days, heaviest apps, crashes, process storms and recent changes.",
+                   {"serial": {"type": "string"}, "days": DAYS}),
+    "apps": (apps, "Apps across the fleet: the heaviest, the ones crashing on the most Macs, and process storms.", {"days": DAYS}),
+    "security_tools": (security, "Security tools on the fleet (endpoint protection, DLP, web gateways, agents): what each costs the Macs, versions, and Macs with two or more.", {"days": DAYS}),
+    "network": (network, "Network quality by office or department: internet and office network round trip, loss, download speed, DNS and Wi-Fi.", {"days": DAYS, "by": BY}),
+}
+REQUIRED = {"find_mac": ["query"], "mac_detail": ["serial"]}
+
+
+def call(name, args):
+    fn = TOOLS[name][0]
+    try:
+        return fn(args or {})
+    except Exception as e:  # noqa: BLE001 - shown to the assistant as the tool's error
+        return {"error": str(e)}
+
+
+def serve():
+    for line in sys.stdin:
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        if "id" not in msg:
+            continue
+        mid, method, params = msg["id"], msg.get("method"), msg.get("params") or {}
+        out = {"jsonrpc": "2.0", "id": mid}
+        if method == "initialize":
+            out["result"] = {"protocolVersion": params.get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}},
+                             "serverInfo": {"name": "system-sentinel-fleet", "version": VERSION},
+                             "instructions": "Read-only questions to the System Sentinel Fleet console. Start with fleet_summary or urgent_now."}
+        elif method == "ping":
+            out["result"] = {}
+        elif method == "tools/list":
+            out["result"] = {"tools": [{"name": n, "description": t[1],
+                                        "inputSchema": {"type": "object", "properties": t[2], **({"required": REQUIRED[n]} if n in REQUIRED else {})}}
+                                       for n, t in TOOLS.items()]}
+        elif method == "tools/call" and params.get("name") in TOOLS:
+            res = call(params["name"], params.get("arguments"))
+            out["result"] = {"content": [{"type": "text", "text": json.dumps(res, indent=1, default=str)}], "isError": "error" in res}
+        elif method == "tools/call":
+            out["error"] = {"code": -32602, "message": f"unknown tool {params.get('name')}"}
+        else:
+            out["error"] = {"code": -32601, "message": f"method not found: {method}"}
+        sys.stdout.write(json.dumps(out) + "\n")
+        sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    if opt.call:
+        name = opt.call[0]
+        if name not in TOOLS:
+            sys.exit(f"tools: {', '.join(TOOLS)}")
+        print(json.dumps(call(name, json.loads(opt.call[1]) if len(opt.call) > 1 else {}), indent=1, default=str))
+    else:
+        serve()
