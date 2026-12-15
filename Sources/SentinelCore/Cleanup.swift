@@ -553,6 +553,10 @@ public struct CleanupRun: Codable, Equatable, Sendable, Identifiable {
     public var putBack: [String] = []
     public var id: Date { date }
     public var movedBytes: UInt64 { moved.reduce(0) { $0 + $1.bytes } }
+    /// Moved to the Trash and still there (not put back).
+    public var keptBytes: UInt64 { moved.filter { !putBack.contains($0.path) }.reduce(0) { $0 + $1.bytes } }
+    /// What this run cleaned up: moved to the Trash and not put back, plus old Trash items deleted.
+    public var cleanedBytes: UInt64 { keptBytes + emptiedBytes }
 
     public init(date: Date, trigger: Trigger) { self.date = date; self.trigger = trigger }
 }
@@ -589,10 +593,119 @@ public final class CleanupLog {
         return out
     }
 
+    /// Runs and bytes cleaned since `since` (the log keeps 30 days).
+    public static func total(_ runs: [CleanupRun], since: Date) -> (runs: Int, bytes: UInt64) {
+        let r = runs.filter { $0.date >= since }
+        return (r.count, r.reduce(0) { $0 + $1.cleanedBytes })
+    }
+
     func trim(_ now: Date) { runs.removeAll { now.timeIntervalSince($0.date) > Self.keepDays * 86_400 } }
 
     func save() {
         guard let u = url, let d = try? JSONEncoder().encode(runs) else { return }
         Diagnostics.write(d, to: u, what: "clean-up log")
+    }
+}
+
+/// One run in the history: what it cleaned, per category, without the file list. Small enough
+/// to keep the last `CleanupHistory.limit` runs, long after the 30-day log has let them go.
+public struct CleanupHistoryEntry: Codable, Equatable, Sendable, Identifiable {
+    public struct Part: Codable, Equatable, Sendable {
+        public var category: CleanupCategory
+        /// Items moved to the Trash, and how much they held.
+        public var count: Int
+        public var bytes: UInt64
+        /// Of those, put back since.
+        public var putBackCount = 0
+        public var putBackBytes: UInt64 = 0
+        /// Moved and still in the Trash or deleted from it: what this category cleared.
+        public var clearedBytes: UInt64 { bytes > putBackBytes ? bytes - putBackBytes : 0 }
+
+        public init(category: CleanupCategory, count: Int, bytes: UInt64, putBackCount: Int = 0, putBackBytes: UInt64 = 0) {
+            self.category = category; self.count = count; self.bytes = bytes
+            self.putBackCount = putBackCount; self.putBackBytes = putBackBytes
+        }
+    }
+
+    public var date: Date
+    public var trigger: CleanupRun.Trigger
+    /// Largest first; only categories that moved something.
+    public var parts: [Part] = []
+    /// Trash items older than the keep limit, deleted for good.
+    public var emptiedCount = 0
+    public var emptiedBytes: UInt64 = 0
+    public var failedCount = 0
+    public var id: Date { date }
+
+    public var movedCount: Int { parts.reduce(0) { $0 + $1.count } }
+    public var movedBytes: UInt64 { parts.reduce(0) { $0 + $1.bytes } }
+    public var putBackCount: Int { parts.reduce(0) { $0 + $1.putBackCount } }
+    /// Moved to the Trash and not put back, plus old Trash items deleted.
+    public var clearedBytes: UInt64 { parts.reduce(0) { $0 + $1.clearedBytes } + emptiedBytes }
+
+    public init(date: Date, trigger: CleanupRun.Trigger) { self.date = date; self.trigger = trigger }
+
+    public init(_ run: CleanupRun) {
+        self.init(date: run.date, trigger: run.trigger)
+        let back = Set(run.putBack)
+        var by: [CleanupCategory: Part] = [:]
+        for m in run.moved {
+            var p = by[m.category] ?? Part(category: m.category, count: 0, bytes: 0)
+            p.count += 1
+            p.bytes += m.bytes
+            if back.contains(m.path) { p.putBackCount += 1; p.putBackBytes += m.bytes }
+            by[m.category] = p
+        }
+        parts = by.values.sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.category.rawValue < $1.category.rawValue }
+        emptiedCount = run.emptiedCount
+        emptiedBytes = run.emptiedBytes
+        failedCount = run.failed.count
+    }
+}
+
+/// Every clean-up run, scheduled, low space or Clean now, newest last, capped at `limit`.
+public final class CleanupHistory {
+    public private(set) var entries: [CleanupHistoryEntry] = []
+    private let url: URL?
+    public let limit: Int
+    public static let defaultLimit = 100
+
+    /// `seed` fills a history that has never been saved, so runs from before it existed show.
+    public init(fileURL: URL?, limit: Int = CleanupHistory.defaultLimit, seed: [CleanupRun] = []) {
+        url = fileURL
+        self.limit = max(1, limit)
+        if let u = fileURL, let d = try? Data(contentsOf: u), let e = try? JSONDecoder().decode([CleanupHistoryEntry].self, from: d) {
+            entries = e
+        } else if !seed.isEmpty {
+            entries = seed.map(CleanupHistoryEntry.init).sorted { $0.date < $1.date }
+            cap()
+            save()
+        }
+    }
+
+    /// Adds a run, or replaces the entry for the same run (after Put back).
+    public func record(_ run: CleanupRun) {
+        let e = CleanupHistoryEntry(run)
+        if let i = entries.firstIndex(where: { $0.date == run.date }) {
+            entries[i] = e
+        } else {
+            entries.append(e)
+            entries.sort { $0.date < $1.date }
+            cap()
+        }
+        save()
+    }
+
+    public var last: CleanupHistoryEntry? { entries.last }
+    public var newestFirst: [CleanupHistoryEntry] { entries.reversed() }
+
+    /// Runs and bytes cleared over everything kept.
+    public var total: (runs: Int, bytes: UInt64) { (entries.count, entries.reduce(0) { $0 + $1.clearedBytes }) }
+
+    private func cap() { if entries.count > limit { entries.removeFirst(entries.count - limit) } }
+
+    private func save() {
+        guard let u = url, let d = try? JSONEncoder().encode(entries) else { return }
+        Diagnostics.write(d, to: u, what: "clean-up history")
     }
 }
