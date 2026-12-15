@@ -63,8 +63,18 @@ final class FleetUploader: ObservableObject {
         queue.limit = Managed.fleetPolicy.queueLimit
         do { try queue.add(r) } catch { lastError = "Could not keep the report: \(error.localizedDescription)" }
         pending = queue.count
-        flush()
+        // Every Mac seals its report on the same 2 minute boundary. Sent at once, a big fleet would
+        // all hit the bucket in the same second; each Mac waits its own few seconds instead, so
+        // 20,000 Macs arrive spread over 90 seconds (about 220 a second, far under S3's limits).
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.spread) { [weak self] in self?.flush() }
     }
+
+    /// This Mac's place in the spread, 0-90 s: the same each time, from its serial number.
+    nonisolated static let spread: TimeInterval = {
+        var h: UInt64 = 0xCBF2_9CE4_8422_2325
+        for b in (serial ?? UUID().uuidString).utf8 { h = (h ^ UInt64(b)) &* 0x100_0000_01B3 }
+        return TimeInterval(h % 90_000) / 1000
+    }()
 
     func flush(now: Date = Date()) {
         guard !busy, !Managed.metricsPaused, let setup = Managed.metricsSetup.setup, let device = Self.serial else { return }
