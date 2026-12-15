@@ -50,6 +50,8 @@ Resources:
           - {Id: raw, Status: Enabled, Prefix: raw/, ExpirationInDays: !Ref RawDays}
           - {Id: merged, Status: Enabled, Prefix: merged/, ExpirationInDays: !Ref KeepDays}
           - {Id: athena, Status: Enabled, Prefix: athena/, ExpirationInDays: 7}
+          - {Id: pq, Status: Enabled, Prefix: pq/dt, ExpirationInDays: !Ref KeepDays}
+          - {Id: pqtmp, Status: Enabled, Prefix: pqtmp/, ExpirationInDays: 1}
   BucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:
@@ -117,9 +119,23 @@ Resources:
               - Effect: Allow
                 Action: "s3:ListBucket"
                 Resource: !GetAtt Bucket.Arn
-                Condition: {StringLike: {"s3:prefix": ["raw/*", "merged/*"]}}
+                Condition: {StringLike: {"s3:prefix": ["raw/*", "merged/*", "pq/*", "pqtmp/*", "athena/*"]}}
               - {Effect: Allow, Action: "s3:GetObject", Resource: [!Sub "${Bucket.Arn}/raw/*", !Sub "${Bucket.Arn}/merged/*"]}
               - {Effect: Allow, Action: ["s3:PutObject", "s3:DeleteObject"], Resource: !Sub "${Bucket.Arn}/merged/*"}
+              # Compaction: Athena rewrites each finished day as Parquet (see merge.py).
+              - Effect: Allow
+                Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"]
+                Resource: [!Sub "${Bucket.Arn}/pq/*", !Sub "${Bucket.Arn}/pqtmp/*", !Sub "${Bucket.Arn}/athena/*"]
+              - {Effect: Allow, Action: ["s3:GetBucketLocation", "s3:ListBucketMultipartUploads"], Resource: !GetAtt Bucket.Arn}
+              - Effect: Allow
+                Action: ["athena:StartQueryExecution", "athena:GetQueryExecution"]
+                Resource: !Sub "arn:aws:athena:${AWS::Region}:${AWS::AccountId}:workgroup/${WorkGroup}"
+              - Effect: Allow
+                Action: ["glue:GetDatabase", "glue:GetTable", "glue:GetPartitions"]
+                Resource:
+                  - !Sub "arn:aws:glue:${AWS::Region}:${AWS::AccountId}:catalog"
+                  - !Sub "arn:aws:glue:${AWS::Region}:${AWS::AccountId}:database/${Database}"
+                  - !Sub "arn:aws:glue:${AWS::Region}:${AWS::AccountId}:table/${Database}/*"
   MergeFunction:
     Type: AWS::Lambda::Function
     Properties:
@@ -131,7 +147,7 @@ Resources:
       MemorySize: 512
       Timeout: 300
       Role: !GetAtt MergeRole.Arn
-      Environment: {Variables: {BUCKET: !Ref Bucket}}
+      Environment: {Variables: {BUCKET: !Ref Bucket, WORKGROUP: !Ref WorkGroup, DATABASE: !Ref Database}}
   MergeLogs:
     Type: AWS::Logs::LogGroup
     Properties: {LogGroupName: !Sub "/aws/lambda/${MergeFunction}", RetentionInDays: 30}
@@ -196,6 +212,71 @@ Resources:
             - {Name: crashes, Type: "array<struct<name:string,version:string,count:int>>"}
             - {Name: starts, Type: "struct<count:int,kernelavg:double,top:array<struct<name:string,share:double>>>"}
             - {Name: away, Type: "struct<since:string,reason:string>"}
+  # The same reports, a day at a time as Parquet with the network summary and score worked out
+  # (written by merge.py's compaction; the console reads finished days from here).
+  ReportsPqTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref Database
+      TableInput:
+        Name: reports_pq
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: 2026-01-01,NOW
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          projection.g.type: enum
+          projection.g.values: fleet,test
+          storage.location.template: !Sub "s3://${Bucket}/pq/dt=${!dt}/g=${!g}/"
+          classification: parquet
+        PartitionKeys: [{Name: dt, Type: string}, {Name: g, Type: string}]
+        StorageDescriptor:
+          Location: !Sub "s3://${Bucket}/pq/"
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo: {SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe}
+          Columns:
+            - {Name: schema, Type: int}
+            - {Name: serial, Type: string}
+            - {Name: device, Type: "struct<id:string,model:string,chip:string,memorygb:double,diskgb:double,macos:string,app:string,uptimehours:double>"}
+            - {Name: start_time, Type: string}
+            - {Name: end_time, Type: string}
+            - {Name: awakeminutes, Type: double}
+            - {Name: cpu, Type: "struct<avg:double,max:double,p95:double>"}
+            - {Name: memory, Type: "struct<usedpercent:struct<avg:double,max:double,p95:double>,warningminutes:double,criticalminutes:double,swapusedmb:struct<avg:double,max:double,p95:double>,swapinmb:double,swapoutmb:double,compressedmb:double>"}
+            - {Name: gpu, Type: "struct<avg:double,max:double,p95:double>"}
+            - {Name: power, Type: "struct<onbatteryminutes:double,batterystart:int,batteryend:int,watts:struct<avg:double,max:double,p95:double>,batteryhealth:int,cycles:int,lowpowermode:boolean,hotminutes:double,chipmaxc:double>"}
+            - {Name: network, Type: "array<struct<m:int,link:string,vpn:string,site:string,rssi:int,noise:int,band:double,linkmbps:double,downmbps:double,upmbps:double,routerms:double,routerloss:double,internetms:double,internetloss:double,dnsms:double,dnsfailed:boolean,resentpercent:double>>"}
+            - {Name: storage, Type: "struct<totalgb:double,freegb:double,growthgbperday:double,daysuntilfull:double,scan:struct<at:string,fulldiskaccess:boolean,folders:map<string,double>,recoverable:map<string,struct<count:int,gb:double>>,localsnapshots:int>>"}
+            - {Name: apps, Type: "array<struct<name:string,version:string,cpuavg:double,cpumax:double,memorymaxmb:double,pageinmb:double,gpuavg:double,processes:int,netdownmb:double,netupmb:double>>"}
+            - {Name: crashes, Type: "array<struct<name:string,version:string,count:int>>"}
+            - {Name: starts, Type: "struct<count:int,kernelavg:double,top:array<struct<name:string,share:double>>>"}
+            - {Name: away, Type: "struct<since:string,reason:string>"}
+            - {Name: ts, Type: timestamp}
+            - {Name: rate, Type: double}
+            - {Name: lat, Type: double}
+            - {Name: loss, Type: double}
+            - {Name: lan, Type: double}
+            - {Name: lanloss, Type: double}
+            - {Name: dns, Type: double}
+            - {Name: dnsfail, Type: bigint}
+            - {Name: rssi, Type: double}
+            - {Name: down, Type: double}
+            - {Name: up, Type: double}
+            - {Name: link, Type: string}
+            - {Name: vpn, Type: string}
+            - {Name: p_mem, Type: double}
+            - {Name: p_cpu, Type: double}
+            - {Name: p_heat, Type: double}
+            - {Name: p_wifi, Type: double}
+            - {Name: p_lan, Type: double}
+            - {Name: p_net, Type: double}
+            - {Name: p_dns, Type: double}
+            - {Name: score, Type: double}
   DirectoryTable:
     Type: AWS::Glue::Table
     Properties:
@@ -252,7 +333,7 @@ Resources:
               - {Effect: Allow, Action: ["s3:GetBucketLocation", "s3:ListBucket"], Resource: !GetAtt Bucket.Arn}
               - Effect: Allow
                 Action: "s3:GetObject"
-                Resource: [!Sub "${Bucket.Arn}/merged/*", !Sub "${Bucket.Arn}/directory/*", !Sub "${Bucket.Arn}/athena/*"]
+                Resource: [!Sub "${Bucket.Arn}/merged/*", !Sub "${Bucket.Arn}/pq/*", !Sub "${Bucket.Arn}/directory/*", !Sub "${Bucket.Arn}/athena/*"]
               - {Effect: Allow, Action: ["s3:PutObject", "s3:AbortMultipartUpload"], Resource: !Sub "${Bucket.Arn}/athena/*"}
               # The company's own security tools, kept and changed from the Security page.
               - {Effect: Allow, Action: ["s3:GetObject", "s3:PutObject"], Resource: !Sub "${Bucket.Arn}/config/*"}

@@ -38,6 +38,8 @@ from datetime import datetime, timedelta, timezone
 import boto3
 
 athena = boto3.client("athena")
+s3 = boto3.client("s3")
+BUCKET = os.environ.get("BUCKET", "")
 WORKGROUP = os.environ["WORKGROUP"]
 DATABASE = os.environ["DATABASE"]
 TZ = os.environ.get("TIME_ZONE", "UTC")
@@ -46,52 +48,124 @@ if not re.fullmatch(r"[A-Za-z_]+(/[A-Za-z_+-]+)*", TZ):
 CAUSES = ["mem", "cpu", "heat", "wifi", "lan", "net", "dns"]
 
 
-def base(days, serial=None, both=False, minutes=None):
-    """CTEs b (reports + directory) and s (b + network per report + the score's parts)."""
-    now = datetime.now(timezone.utc)
-    since = now - (timedelta(minutes=minutes) if minutes else timedelta(days=days * (2 if both else 1)))
-    d0 = (since - timedelta(days=1)).strftime("%Y-%m-%d")
-    d1 = (now + timedelta(days=1)).strftime("%Y-%m-%d")
-    where = f"AND r.serial = '{serial}'" if serial else ""
-    return f"""
-WITH dir AS (
-  SELECT serial, max(person) person, max(department) department, max(office) office FROM directory GROUP BY serial
-), b AS (
-  SELECT r.serial, r.device, r.awakeminutes aw, r.cpu, r.memory, r.gpu, r.power, r.network, r.storage, r.apps,
-         r.crashes, r.away, r.starts, from_iso8601_timestamp(r.start_time) ts,
-         coalesce(r.starts.count, 0) / (greatest(r.awakeminutes, 0.5) * 60) rate,
-         coalesce(nullif(d.person, ''), r.serial) person,
-         coalesce(nullif(d.department, ''), 'Unassigned') department,
-         coalesce(nullif(d.office, ''), 'Unassigned') office
-  FROM reports r LEFT JOIN dir d ON d.serial = r.serial
-  WHERE r.dt BETWEEN '{d0}' AND '{d1}' {where}
-    AND from_iso8601_timestamp(r.start_time) >= from_iso8601_timestamp('{since:%Y-%m-%dT%H:%M:%SZ}')
-), net AS (
+# Reports are kept two ways. merged/ (the "reports" table) is gzipped JSON, one file per 10 minutes,
+# for today and anything not yet compacted. Each finished day is then compacted (merge.py) into
+# pq/ (the "reports_pq" table): Parquet, one day a file, sorted by Mac, with each report's network
+# summary and score already worked out. Athena then reads only the columns a query uses, skips
+# other Macs' rows on a Mac's page, and does the network unnest and the score once per report
+# instead of on every query. pq/state.json says how far compaction has got.
+RAW = ("schema, serial, device, start_time, end_time, awakeminutes, cpu, memory, gpu, power, network, storage, apps, "
+       "crashes, starts, away")
+DERIVED = ("rate, lat, loss, lan, lanloss, dns, dnsfail, rssi, down, up, link, vpn, "
+           "p_mem, p_cpu, p_heat, p_wifi, p_lan, p_net, p_dns, score")
+
+
+def scored(where):
+    """CTEs r0, n0, f0, sc: reports (JSON) matching `where`, with each report's network summary
+    and score. Kept in step with SCORED in merge.py, which writes the same columns to pq/."""
+    return f"""r0 AS (
+  SELECT r.schema, r.serial, r.device, r.start_time, r.end_time, r.awakeminutes, r.cpu, r.memory, r.gpu, r.power, r.network,
+         r.storage, r.apps, r.crashes, r.starts, r.away, from_iso8601_timestamp(r.start_time) ts,
+         coalesce(r.starts.count, 0) / (greatest(r.awakeminutes, 0.5) * 60) rate
+  FROM reports r WHERE {where}
+), n0 AS (
   SELECT serial, ts, avg(n.internetms) lat, avg(n.internetloss) loss, avg(n.routerms) lan, avg(n.routerloss) lanloss,
          avg(n.dnsms) dns, count_if(n.dnsfailed) dnsfail, avg(IF(n.link = 'wifi', n.rssi)) rssi,
          avg(n.downmbps) down, avg(n.upmbps) up, max_by(n.link, n.m) link, max_by(n.vpn, n.m) vpn
-  FROM b CROSS JOIN UNNEST(b.network) AS t(n) GROUP BY serial, ts
-), p AS (
-  SELECT b.*, net.lat, net.loss, net.lan, net.lanloss, net.dns, net.dnsfail, net.rssi, net.down, net.up, net.link, net.vpn,
-    least(40, 40 * coalesce(b.memory.criticalminutes, 0) / greatest(b.aw, 0.5) + coalesce(b.memory.swapinmb, 0) / 15) p_mem,
-    IF(b.cpu.p95 > 85, least(20, (b.cpu.p95 - 85) * 1.5), 0) p_cpu,
-    least(10, 5 * coalesce(b.power.hotminutes, 0)) p_heat,
-    IF(net.rssi < -70, least(20, (-70 - net.rssi) * 1.5), 0) p_wifi,
-    least(25, greatest(0, coalesce(net.lan, 0) - 15) / 3 + coalesce(net.lanloss, 0) * 5) p_lan,
-    least(35, greatest(0, coalesce(net.lat, 0) - coalesce(net.lan, 0) - 80) / 6 + coalesce(net.loss, 0) * 6
-              + IF(net.down < 2, 8, 0)) p_net,
-    least(15, coalesce(net.dnsfail, 0) * 7.5 + greatest(0, coalesce(net.dns, 0) - 100) / 20) p_dns
-  FROM b LEFT JOIN net ON net.serial = b.serial AND net.ts = b.ts
-), s AS (
-  SELECT p.*, greatest(0, 100 - p_mem - p_cpu - p_heat - p_wifi - p_lan - p_net - p_dns) score FROM p
+  FROM r0 CROSS JOIN UNNEST(r0.network) AS t(n) GROUP BY serial, ts
+), f0 AS (
+  SELECT r0.*, n0.lat, n0.loss, n0.lan, n0.lanloss, n0.dns, n0.dnsfail, n0.rssi, n0.down, n0.up, n0.link, n0.vpn,
+    least(40, 40 * coalesce(r0.memory.criticalminutes, 0) / greatest(r0.awakeminutes, 0.5) + coalesce(r0.memory.swapinmb, 0) / 15) p_mem,
+    IF(r0.cpu.p95 > 85, least(20, (r0.cpu.p95 - 85) * 1.5), 0) p_cpu,
+    least(10, 5 * coalesce(r0.power.hotminutes, 0)) p_heat,
+    IF(n0.rssi < -70, least(20, (-70 - n0.rssi) * 1.5), 0) p_wifi,
+    least(25, greatest(0, coalesce(n0.lan, 0) - 15) / 3 + coalesce(n0.lanloss, 0) * 5) p_lan,
+    least(35, greatest(0, coalesce(n0.lat, 0) - coalesce(n0.lan, 0) - 80) / 6 + coalesce(n0.loss, 0) * 6
+              + IF(n0.down < 2, 8, 0)) p_net,
+    least(15, coalesce(n0.dnsfail, 0) * 7.5 + greatest(0, coalesce(n0.dns, 0) - 100) / 20) p_dns
+  FROM r0 LEFT JOIN n0 ON n0.serial = r0.serial AND n0.ts = r0.ts
+), sc AS (
+  SELECT f0.*, greatest(0, 100 - p_mem - p_cpu - p_heat - p_wifi - p_lan - p_net - p_dns) score FROM f0
 )"""
+
+
+_through = {"at": 0, "day": None}
+
+
+def compacted_through():
+    """The last day in pq/ (None before the first compaction), read at most once a minute."""
+    if time.time() - _through["at"] > 60:
+        try:
+            st = json.loads(s3.get_object(Bucket=BUCKET, Key="pq/state.json")["Body"].read())
+            _through["day"] = datetime.strptime(st["through"], "%Y-%m-%d").date()
+        except Exception:  # noqa: BLE001 - no state yet: read merged/ only
+            _through["day"] = None
+        _through["at"] = time.time()
+    return _through["day"]
+
+
+def span(days, minutes=None, both=False):
+    """The period as SQL pieces: since (to the 10 minutes, so the same question asks the same SQL
+    and Athena can reuse the answer), the first and last dt to read, and where pq/ stops."""
+    now = datetime.now(timezone.utc)
+    since = now - (timedelta(minutes=minutes) if minutes else timedelta(days=days * (2 if both else 1)))
+    since = since.replace(second=0, microsecond=0) - timedelta(minutes=since.minute % 10)
+    d0, d1 = (since - timedelta(days=1)).date(), (now + timedelta(days=1)).date()
+    return since, d0, d1, compacted_through()
+
+
+def group_of(serial):
+    return "test" if serial.startswith("ZZTEST") else "fleet"
+
+
+def base(days, serial=None, both=False, minutes=None):
+    """CTEs b (reports + directory) and s (the same: b already carries the score and its parts)."""
+    since, d0, d1, cut = span(days, minutes, both)
+    who = f"AND r.serial = '{serial}'" if serial else ""
+    fresh0 = max(d0, cut + timedelta(days=1)) if cut else d0
+    fresh = (f"r.dt BETWEEN '{fresh0}' AND '{d1}' {who} "
+             f"AND from_iso8601_timestamp(r.start_time) >= from_iso8601_timestamp('{since:%Y-%m-%dT%H:%M:%SZ}')")
+    old = ""
+    if cut and cut >= d0:
+        g = f"AND g = '{group_of(serial)}' AND serial = '{serial}'" if serial else ""
+        old = f"""
+  UNION ALL
+  SELECT {RAW}, with_timezone(ts, 'UTC') ts, {DERIVED} FROM reports_pq
+  WHERE dt BETWEEN '{d0}' AND '{min(cut, d1)}' {g} AND ts >= TIMESTAMP '{since:%Y-%m-%d %H:%M:%S}'"""
+    return f"""
+WITH dir AS (
+  SELECT serial, max(person) person, max(department) department, max(office) office FROM directory GROUP BY serial
+), {scored(fresh)}, u AS (
+  SELECT {RAW}, ts, {DERIVED} FROM sc{old}
+), b AS (
+  SELECT u.*, u.awakeminutes aw,
+         coalesce(nullif(d.person, ''), u.serial) person,
+         coalesce(nullif(d.department, ''), 'Unassigned') department,
+         coalesce(nullif(d.office, ''), 'Unassigned') office
+  FROM u LEFT JOIN dir d ON d.serial = u.serial
+), s AS (SELECT * FROM b)"""
+
+
+def reports_src(days=None, since_d0=None):
+    """Raw reports (no score) over a long period, as a subquery with ts: pq/ for compacted days,
+    merged/ for the rest. For the queries that look back months and need only a few columns."""
+    since, d0, d1 = since_d0 if since_d0 else span(days)[:3]
+    cut = compacted_through()
+    fresh0 = max(d0, cut + timedelta(days=1)) if cut else d0
+    parts = []
+    if cut and cut >= d0:
+        parts.append(f"SELECT {RAW}, with_timezone(ts, 'UTC') ts FROM reports_pq "
+                     f"WHERE dt BETWEEN '{d0}' AND '{min(cut, d1)}' AND ts >= TIMESTAMP '{since:%Y-%m-%d %H:%M:%S}'")
+    parts.append(f"SELECT {RAW}, from_iso8601_timestamp(start_time) ts FROM reports WHERE dt BETWEEN '{fresh0}' AND '{d1}' "
+                 f"AND from_iso8601_timestamp(start_time) >= from_iso8601_timestamp('{since:%Y-%m-%dT%H:%M:%SZ}')")
+    return "(" + " UNION ALL ".join(parts) + ")"
 
 
 PARTS = ", ".join(f"avg(p_{c}) p_{c}" for c in CAUSES)
 
 
 def q_fleet(days):
-    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = span(days)[0].strftime("%Y-%m-%dT%H:%M:%SZ")
     return {"macs": base(days, both=True) + f"""
 SELECT serial, IF(ts >= from_iso8601_timestamp('{since}'), 'now', 'before') period,
   max_by(person, ts) person, max_by(department, ts) department, max_by(office, ts) office,
@@ -291,6 +365,11 @@ SELECT max_by(person, ts) person, max_by(department, ts) department, max_by(offi
   max_by(json_format(CAST(storage.scan AS JSON)), ts) FILTER (WHERE storage.scan IS NOT NULL) scan,
   max_by(power.batteryhealth, ts) battery, max_by(power.cycles, ts) cycles, avg(score) score, """ + PARTS + """
 FROM s""",
+        # Every folder scan in the period (one every few hours), for each folder's size over time.
+        "scans": b + """
+SELECT to_iso8601(ts) t, json_format(CAST(storage.scan.folders AS JSON)) folders,
+  json_format(CAST(transform_values(storage.scan.recoverable, (k, v) -> v.gb) AS JSON)) recoverable
+FROM s WHERE storage.scan IS NOT NULL ORDER BY ts""",
         "timeline": b + f"""
 SELECT to_iso8601(from_unixtime(floor(to_unixtime(ts) / {step}) * {step})) t, count(*) reports, sum(aw) awake,
   avg(score) score, {PARTS}, avg(cpu.avg) cpu, max(cpu.max) cpumax, avg(memory.usedpercent.avg) mem,
@@ -425,22 +504,18 @@ def q_power(days):
     """Energy the fleet used while in use: watts times minutes awake, by day (by hour for a day,
     by week past 90 days), by Mac generation and by office, and the Macs that used the most.
     Lean on purpose (no network unnest): it reads up to a year of reports."""
-    now = datetime.now(timezone.utc)
-    since = now - timedelta(days=days)
-    d0, d1 = (since - timedelta(days=1)).strftime("%Y-%m-%d"), (now + timedelta(days=1)).strftime("%Y-%m-%d")
     bucket = ("date_format(at_timezone(ts, '{0}'), '%Y-%m-%d %H')" if days <= 2 else
               "date_format(date_trunc('week', at_timezone(ts, '{0}')), '%Y-%m-%d')" if days > 90 else
               "date_format(at_timezone(ts, '{0}'), '%Y-%m-%d')").format(TZ)
     r = f"""
 WITH dir AS (SELECT serial, max(office) office, max(department) department, max(person) person FROM directory GROUP BY serial),
 r AS (
-  SELECT r.serial, from_iso8601_timestamp(r.start_time) ts, r.awakeminutes aw, r.power.watts.avg w, r.power.onbatteryminutes bat,
+  SELECT r.serial, r.ts, r.awakeminutes aw, r.power.watts.avg w, r.power.onbatteryminutes bat,
     IF(regexp_like(r.device.chip, 'Intel'), 'Intel', coalesce(regexp_extract(r.device.chip, 'M[0-9]+'), 'Other')) gen,
     coalesce(nullif(d.office, ''), 'Unassigned') office, coalesce(nullif(d.department, ''), 'Unassigned') department,
     coalesce(nullif(d.person, ''), r.serial) person
-  FROM reports r LEFT JOIN dir d ON d.serial = r.serial
-  WHERE r.dt BETWEEN '{d0}' AND '{d1}' AND from_iso8601_timestamp(r.start_time) >= from_iso8601_timestamp('{since:%Y-%m-%dT%H:%M:%SZ}')
-    AND r.power.watts.avg IS NOT NULL)"""
+  FROM {reports_src(days)} r LEFT JOIN dir d ON d.serial = r.serial
+  WHERE r.power.watts.avg IS NOT NULL)"""
     return {
         "series": r + f"""
 SELECT {bucket} t, count(DISTINCT serial) macs, sum(w * aw) / 60 wh, avg(w) watts, sum(aw) aw, sum(bat) bat
@@ -460,23 +535,24 @@ def months_bucket(months):
     the dt partitions to read and the start time."""
     now = datetime.now(timezone.utc)
     since = now - timedelta(days=int(months * 30.5))
-    d0, d1 = (since - timedelta(days=1)).strftime("%Y-%m-%d"), (now + timedelta(days=1)).strftime("%Y-%m-%d")
-    t = ("date_format(at_timezone(from_iso8601_timestamp(start_time), '{0}'), '%Y-%m-%d')" if months <= 1 else
-         "date_format(date_trunc('week', at_timezone(from_iso8601_timestamp(start_time), '{0}')), '%Y-%m-%d')" if months <= 6 else
-         "date_format(date_trunc('month', at_timezone(from_iso8601_timestamp(start_time), '{0}')), '%Y-%m')").format(TZ)
+    since = since.replace(hour=0, minute=0, second=0, microsecond=0)
+    d0, d1 = (since - timedelta(days=1)).date(), (now + timedelta(days=1)).date()
+    t = ("date_format(at_timezone(ts, '{0}'), '%Y-%m-%d')" if months <= 1 else
+         "date_format(date_trunc('week', at_timezone(ts, '{0}')), '%Y-%m-%d')" if months <= 6 else
+         "date_format(date_trunc('month', at_timezone(ts, '{0}')), '%Y-%m')").format(TZ)
     return t, d0, d1, since
 
 
 def q_trends(months, custom=()):
     """Versions over up to 24 months: Macs on each macOS version, and on each version of each security tool."""
     t, d0, d1, since = months_bucket(months)
-    w = f"dt BETWEEN '{d0}' AND '{d1}' AND from_iso8601_timestamp(start_time) >= from_iso8601_timestamp('{since:%Y-%m-%dT%H:%M:%SZ}')"
+    src = reports_src(since_d0=(since, d0, d1))
     return {
         "os": f"""
-SELECT {t} t, device.macos macos, count(DISTINCT serial) macs FROM reports WHERE {w} GROUP BY 1, 2""",
+SELECT {t} t, device.macos macos, count(DISTINCT serial) macs FROM {src} GROUP BY 1, 2""",
         "sec": f"""
 SELECT {t} t, x.name name, coalesce(x.version, '') version, count(DISTINCT serial) macs
-FROM reports CROSS JOIN UNNEST(apps) AS a(x) WHERE {w} AND {sec_filter(custom)} GROUP BY 1, 2, 3""",
+FROM {src} CROSS JOIN UNNEST(apps) AS a(x) WHERE {sec_filter(custom)} GROUP BY 1, 2, 3""",
     }
 
 
@@ -493,7 +569,7 @@ SELECT {step.format(TZ)} t, device.model model, device.chip chip, device.memoryg
 FROM s GROUP BY 1, 2, 3, 4""",
         "mix": f"""
 SELECT {mix} t, device.model model, device.chip chip, device.memorygb memgb, count(DISTINCT serial) macs
-FROM reports WHERE dt BETWEEN '{d0}' AND '{d1}' AND from_iso8601_timestamp(start_time) >= from_iso8601_timestamp('{since:%Y-%m-%dT%H:%M:%SZ}')
+FROM {reports_src(since_d0=(since, d0, d1))}
 GROUP BY 1, 2, 3, 4""",
     }
 
@@ -525,7 +601,7 @@ FROM s GROUP BY 1""",
 def run(sql):
     qid = athena.start_query_execution(
         QueryString=sql, QueryExecutionContext={"Database": DATABASE}, WorkGroup=WORKGROUP,
-        ResultReuseConfiguration={"ResultReuseByAgeConfiguration": {"Enabled": True, "MaxAgeInMinutes": 5}},
+        ResultReuseConfiguration={"ResultReuseByAgeConfiguration": {"Enabled": True, "MaxAgeInMinutes": 10}},
     )["QueryExecutionId"]
     delay = 0.2
     while True:
