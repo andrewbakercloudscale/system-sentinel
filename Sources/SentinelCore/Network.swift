@@ -124,6 +124,60 @@ public enum NetParse {
         return (remote.0, local.1)
     }
 
+    /// Every socket from `nettop -L 1 -n -x -J state,bytes_in,bytes_out` (without -P), listeners
+    /// included, in the same shape netstat gave. Since macOS 26.2 `netstat -anv` lists no
+    /// internet sockets to an ordinary user; nettop still shows each one with its byte counters.
+    public static func nettopSockets(_ s: String) -> [NetConn] {
+        var out: [NetConn] = []
+        var cols: [String] = []
+        var owner: (pid: Int32, name: String)?
+        for line in s.split(separator: "\n") {
+            var f = line.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            if f.last == "" { f.removeLast() }
+            if cols.isEmpty { if f.contains("bytes_in") { cols = f }; continue }
+            guard f.count >= cols.count, cols.count >= 2 else { continue }
+            let n = cols.count - 1
+            let values = Array(f.suffix(n))
+            let ident = f.dropLast(n).joined(separator: ",")
+            func col(_ name: String) -> String { cols.firstIndex(of: name).map { values[$0 - 1] } ?? "" }
+            guard ident.count > 5, ["tcp4 ", "tcp6 ", "udp4 ", "udp6 "].contains(String(ident.prefix(5))) else {
+                owner = ident.lastIndex(of: ".").flatMap { d in Int32(ident[ident.index(after: d)...]).map { ($0, String(ident[..<d])) } }
+                continue
+            }
+            guard let owner, let arrow = ident.range(of: "<->") else { continue }
+            let sep: Character = ident.hasPrefix("tcp4") || ident.hasPrefix("udp4") ? ":" : "."
+            let local = String(ident[ident.index(ident.startIndex, offsetBy: 5)..<arrow.lowerBound])
+            let remote = ident[arrow.upperBound...]
+            let host = remote.lastIndex(of: sep).map { String(remote[..<$0]) } ?? String(remote)
+            let port = remote.lastIndex(of: sep).flatMap { Int(remote[remote.index(after: $0)...]) } ?? 0
+            let proto: NetConn.Proto = ident.hasPrefix("tcp") ? .tcp : .udp
+            let state = proto == .tcp ? netstatState(col("state")) : ""
+            guard state == "LISTEN" || host != "*" else { continue }
+            out.append(NetConn(proto: proto, local: local, remoteHost: host, remotePort: port, state: state,
+                               rx: UInt64(col("bytes_in")) ?? 0, tx: UInt64(col("bytes_out")) ?? 0,
+                               pid: owner.pid, process: owner.name))
+        }
+        return out
+    }
+
+    /// Open and closing connections from nettop, without listeners: what netstat used to give.
+    public static func nettopConnections(_ s: String) -> [NetConn] {
+        nettopSockets(s).filter { $0.state != "LISTEN" }
+    }
+
+    /// nettop's "SynReceived" or "FinWait2" as netstat spelled it ("SYN_RCVD", "FIN_WAIT_2").
+    static func netstatState(_ s: String) -> String {
+        switch s {
+        case "SynReceived": return "SYN_RCVD"
+        case "FinWait1": return "FIN_WAIT_1"
+        case "FinWait2": return "FIN_WAIT_2"
+        default:
+            var o = ""
+            for ch in s { if ch.isUppercase, !o.isEmpty { o += "_" }; o += ch.uppercased() }
+            return o
+        }
+    }
+
     /// The other end is this Mac or a private network: loopback, link-local, private and
     /// carrier-grade (VPN) ranges, multicast. Anything else is the internet.
     public static func isLocalAddress(_ raw: String) -> Bool {

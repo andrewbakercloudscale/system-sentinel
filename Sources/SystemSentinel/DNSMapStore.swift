@@ -215,8 +215,7 @@ final class DNSMapStore: ObservableObject {
         }
         // Tunnel apps (Zscaler, VPNs): what hides inside them cannot be traced, but the
         // tunnel itself can, to the provider's server it connects to.
-        let conns = NetParse.netstat(await run(gen, "/usr/sbin/netstat", ["-anv", "-p", "tcp"], timeout: 6))
-            + NetParse.netstat(await run(gen, "/usr/sbin/netstat", ["-anv", "-p", "udp"], timeout: 6))
+        let conns = NetParse.nettopConnections(await run(gen, "/usr/bin/nettop", ["-L", "1", "-n", "-x", "-J", "state,bytes_in,bytes_out"], timeout: 6))
         let tunnels = DNSMap.tunnels(conns)
         for t in tunnels {
             for e in t.edges.prefix(2) where !routes.contains(where: { $0.1 == e }) { routes.append(("\(t.vendor) tunnel server", e)) }

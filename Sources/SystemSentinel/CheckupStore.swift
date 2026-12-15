@@ -225,8 +225,8 @@ final class CheckupStore: ObservableObject {
     /// What listens on the network, and what talks in the clear.
     nonisolated static func exposure() -> [Check] {
         var out: [Check] = []
-        let ns = sh("/usr/sbin/netstat", ["-anv", "-p", "tcp"])
-        let exposed = CheckParse.listeners(ns).filter(\.exposed)
+        let socks = NetParse.nettopSockets(sh("/usr/bin/nettop", ["-L", "1", "-n", "-x", "-J", "state,bytes_in,bytes_out"]))
+        let exposed = CheckParse.listeners(socks).filter(\.exposed)
         let risky = exposed.filter { CheckParse.riskyPorts[$0.port] != nil }
         if !risky.isEmpty {
             var c = Check(id: "listen-risky", area: .security, title: "\(risky.count) sensitive service\(risky.count == 1 ? "" : "s") open to the network", status: .warning,
@@ -248,7 +248,7 @@ final class CheckupStore: ObservableObject {
                              detail: byProcess.keys.sorted().prefix(5).joined(separator: ", ") + ". Usually fine (sync, AirPlay, dev servers); check you recognise them.",
                              items: byProcess.sorted { $0.key < $1.key }.map { "\($0.key): port\($0.value.count == 1 ? "" : "s") \($0.value.map { String($0.port) }.joined(separator: ", "))" }))
         }
-        let clear = CheckParse.clearText(ns)
+        let clear = CheckParse.clearText(socks)
         if !clear.isEmpty {
             // Who each address belongs to, from its reverse DNS name (an Akamai or Cloudflare
             // edge, say), so a line says more than a bare number.

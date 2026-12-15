@@ -177,6 +177,20 @@ public enum CheckParse {
         return out
     }
 
+    /// Listening sockets from nettop (`NetParse.nettopSockets`), now that netstat lists none.
+    public static func listeners(_ socks: [NetConn]) -> [Listener] {
+        var out: [Listener] = []
+        for c in socks where c.state == "LISTEN" {
+            let sep: Character = c.local.contains(":") && c.local.filter({ $0 == ":" }).count == 1 ? ":" : "."
+            guard let i = c.local.lastIndex(of: sep), let port = Int(c.local[c.local.index(after: i)...]) else { continue }
+            let host = String(c.local[..<i])
+            let exposed = !(host.hasPrefix("127.") || host == "::1" || host.hasPrefix("fe80"))
+            let l = Listener(process: c.process, pid: c.pid, port: port, exposed: exposed)
+            if !out.contains(l) { out.append(l) }
+        }
+        return out
+    }
+
     /// "process:pid" sits after the state and four counters: column 11.
     static func processField(_ f: [String]) -> String? {
         guard f.count > 10, f[10].contains(":"), Int(f[10].split(separator: ":").last ?? "") != nil else { return nil }
@@ -220,6 +234,16 @@ public enum CheckParse {
             let name = procField.map { $0.split(separator: ":").dropLast().joined(separator: ":") } ?? "?"
             let c = Connection(process: name, remote: host, port: port)
             if !out.contains(c) { out.append(c) }
+        }
+        return out
+    }
+
+    /// Connections to unencrypted ports, from nettop (`NetParse.nettopSockets`).
+    public static func clearText(_ socks: [NetConn]) -> [Connection] {
+        var out: [Connection] = []
+        for c in socks where c.state == "ESTABLISHED" && clearTextPorts[c.remotePort] != nil && !NetParse.isLoopback(c.remoteHost) {
+            let x = Connection(process: c.process, remote: c.remoteHost, port: c.remotePort)
+            if !out.contains(x) { out.append(x) }
         }
         return out
     }
