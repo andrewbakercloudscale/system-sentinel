@@ -1,0 +1,62 @@
+# Fleet metrics: sign-in proof of concept
+
+Installing it in your own AWS account, step by step: [INSTALL-AWS.md](INSTALL-AWS.md).
+
+![System Sentinel Fleet architecture](docs/architecture.svg)
+
+Status: works against AWS (af-south-1, 12 December 2026) with RSA and EC certificates from a
+throwaway authority. A certificate from another authority with the same names is refused. Not
+yet run with a certificate from an MDM. Not part of the app.
+
+A Mac proves who it is with a certificate its MDM issued (name = the Mac's serial number),
+gets AWS credentials for an hour from IAM Roles Anywhere, and can then write its own file in
+the metrics bucket. It cannot read, list, delete, or write as another Mac.
+
+| File | What it is |
+|---|---|
+| `Sources/SentinelCore/AWSDeviceAuth.swift` | Finds the certificate, signs in, signs the upload |
+| `Sources/MetricsProbe` | Command that tries the whole path, and that the rest is refused |
+| `metrics/template.yaml` | CloudFormation: bucket, trust anchor, role, profile |
+| `metrics/make-test-ca.sh` | Throwaway certificate authority, in its own keychain |
+| `metrics/mock-aws.py` | The local stand-in |
+| `metrics/COLLECTOR.md` | What each 2 minute report holds, network use, and what is never sent. What is collected, anonymous IDs, upload interval and retention are set by MDM: docs/ENTERPRISE.md, "Data collection controls" |
+| `metrics/fake-fleet.py` | Made-up reports from 50 Macs (IDs ZZTEST*) to see the console; `--delete` removes them |
+| `metrics/setup-aws.sh` | The whole thing in a company's own AWS account: bucket, sign-in, merge job, Athena, console with passkeys (see CONSOLE.md) |
+| `metrics/lambda/`, `metrics/console/` | The merge job, the console's API and the console |
+| `metrics/make-setup.sh` | Setup files: the settings profile, per-Mac certificate profiles for the pilot, or MDM steps (Jamf, Intune, Kandji/Iru, Mosyle, Workspace ONE) |
+
+## Run it locally
+
+    D=$(mktemp -d)
+    K=$(bash metrics/make-test-ca.sh "$D" TESTMAC01)
+    python3 metrics/mock-aws.py 8791 "$D/ca.pem" &
+    swift run MetricsProbe --region eu-west-1 --bucket test --issuer "System Sentinel Test CA" \
+        --device TESTMAC01 --keychain "$K" --trust-anchor x --profile x --role x --local 8791
+
+## Run it against AWS
+
+Creates resources in the account, so check the profile first.
+
+    aws cloudformation deploy --profile PROFILE --region REGION --stack-name system-sentinel-metrics-test \
+        --template-file metrics/template.yaml --capabilities CAPABILITY_IAM \
+        --parameter-overrides "CACertificate=$(cat "$D/ca.pem")"
+
+Then run MetricsProbe without `--local`, with the stack's four outputs. Deleting the stack
+keeps the bucket; empty and delete it by hand.
+
+## Known limits
+
+- Any program on the Mac can use a certificate shared with all apps. It can only write false
+  figures for that Mac.
+- IAM cannot limit the size of an upload. The merge job must skip files that are too large.
+- The certificate authority must make sure a Mac can only get a certificate in its own name.
+
+## Setup files
+
+    bash metrics/make-setup.sh --stack STACK --aws-profile P --region R --pilot SERIAL...
+    bash metrics/make-setup.sh --stack STACK --aws-profile P --region R --mdm intune --issuer "Issuing CA name"
+
+Reads the stack's outputs (changes nothing in AWS) and writes `dist/metrics-setup/`: the settings
+profile, `SETUP.md` with the steps, and for the pilot one profile per Mac holding its certificate
+(name = serial, 90 days) from a pilot authority kept in `~/.system-sentinel-metrics-ca`. The
+pilot authority must be put in the trust anchor first; SETUP.md has the command.

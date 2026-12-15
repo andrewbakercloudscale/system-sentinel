@@ -45,6 +45,14 @@ final class NetworkStore: ObservableObject {
     /// The model's processes, for names, icons and grouping by app.
     var processes: () -> [ProcessSample] = { [] }
     var ran: (TaskHealth.Job) -> Void = { _ in }
+    /// Fleet metrics: the link and speed every sample, and each test's result.
+    var onLink: (NetworkLink, Throughput.Point?) -> Void = { _, _ in }
+    var onTest: (LinkHealth) -> Void = { _ in }
+    /// Bytes each app moved since the previous reading, by app key, for fleet reports.
+    var onAppTraffic: ([String: (name: String, path: String, down: UInt64, up: UInt64)], Date) -> Void = { _, _ in }
+    /// Fleet metrics want a test every minute: set up, not paused, and the Mac in use.
+    var fleetWantsTests: () -> Bool = { false }
+    private var lastAutoTest = Date.distantPast
 
     var timers: [Timer] = []
     var traffic: [Int32: AppTraffic] = [:]
@@ -84,7 +92,12 @@ final class NetworkStore: ObservableObject {
             Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in Task { @MainActor in self?.sample() } },
             Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in Task { @MainActor in self?.readTraffic() } },
             Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in Task { @MainActor in self?.readLink() } },
-            Timer.scheduledTimer(withTimeInterval: 180, repeats: true) { [weak self] _ in Task { @MainActor in SelfGuard.when("network test") { self?.test() } } },
+            // Every 3 minutes; every minute while fleet metrics are sending, for the per-minute network health.
+            Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in Task { @MainActor in
+                guard let self, self.fleetWantsTests() || Date().timeIntervalSince(self.lastAutoTest) >= 175 else { return }
+                self.lastAutoTest = Date()
+                SelfGuard.when("network test") { self.test() }
+            } },
         ]
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.readTraffic() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.test() }
@@ -108,6 +121,7 @@ final class NetworkStore: ObservableObject {
                 self.busy = false
                 self.tracker.update(conns, at: now)
                 self.throughput.record(rx: rx, tx: tx, at: now)
+                self.onLink(self.link, self.throughput.latest.flatMap { now.timeIntervalSince($0.at) < 1 ? $0 : nil })
                 self.watchHotspot(rx: rx, tx: tx, at: now)
                 var wait: [String: Int] = [:]
                 let paths = Dictionary(self.processes().map { ($0.pid, $0.path) }, uniquingKeysWith: { a, _ in a })
@@ -289,6 +303,7 @@ final class NetworkStore: ObservableObject {
                 self.recordLookup(ok: h.dnsOK, ms: dnsMs, servers: servers,
                                   offline: h.dnsOK ? nil : (h.internetLoss ?? 100) >= 100)
                 self.health = h
+                self.onTest(h)
                 self.testing = false
                 self.refresh()
             }
@@ -353,6 +368,8 @@ final class NetworkStore: ObservableObject {
         let paths = Dictionary(processes().map { ($0.pid, $0.path) }, uniquingKeysWith: { a, _ in a })
         var by: [String: (name: String, down: UInt64, up: UInt64)] = [:]
         var near: [String: (down: UInt64, up: UInt64)] = [:]
+        var fleet: [String: (name: String, path: String, down: UInt64, up: UInt64)] = [:]
+        defer { if !fleet.isEmpty { onAppTraffic(fleet, now) } }
         for (pid, cur) in t {
             // A process seen for the first time has no earlier reading: its totals since it
             // started are not this interval's traffic.
@@ -367,6 +384,12 @@ final class NetworkStore: ObservableObject {
             a.down += down
             a.up += up
             by[key] = a
+            // Fleet reports group by the app's key, the way they group CPU and memory.
+            let fk = paths[pid].map(Model.appKey) ?? cur.name
+            var f = fleet[fk] ?? (name, paths[pid] ?? "", 0, 0)
+            f.down += down
+            f.up += up
+            fleet[fk] = f
             // Local share: growth on each local connection since the last reading; one that
             // opened since then counts in full.
             var l = near[key] ?? (0, 0)

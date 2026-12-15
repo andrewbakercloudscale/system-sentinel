@@ -1,0 +1,490 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: System Sentinel fleet metrics. Macs sign in with a certificate and write their own files; a merge job and Athena feed a console with passkey sign-in (no Cognito).
+Parameters:
+  CACertificate:
+    Type: String
+    Description: PEM of the certificate authority that issues the Macs' certificates (public certificate only, never its key)
+  RawDays:
+    Type: Number
+    Default: 7
+    Description: Days to keep the Macs' uploads once merged
+  KeepDays:
+    Type: Number
+    Default: 760
+    Description: Days to keep merged reports the console reads
+  MailFrom:
+    Type: String
+    Default: ""
+    Description: Address the 6-digit sign-in codes come from, e.g. sentinel@example.com. Its domain is set up in Amazon SES (add the 3 DKIM records the stack outputs). Empty means passkeys and invite links only.
+  ConsoleDomain:
+    Type: String
+    Default: ""
+    Description: e.g. sentinel.example.com. Empty uses the CloudFront address.
+  CertificateArn:
+    Type: String
+    Default: ""
+    Description: ACM certificate in us-east-1 for ConsoleDomain (setup-aws.sh requests it)
+  TimeZone:
+    Type: String
+    Default: Africa/Johannesburg
+    Description: Time zone the console shows hours in
+  DatabaseName:
+    Type: String
+    Default: system_sentinel
+    AllowedPattern: "[a-z0-9_]{1,60}"
+    Description: Athena database; unique per account and region
+Conditions:
+  HasDomain: !Not [!Equals [!Ref ConsoleDomain, ""]]
+  HasMail: !Not [!Equals [!Ref MailFrom, ""]]
+Resources:
+  Bucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      OwnershipControls: {Rules: [{ObjectOwnership: BucketOwnerEnforced}]}
+      BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}
+      LifecycleConfiguration:
+        Rules:
+          - {Id: raw, Status: Enabled, Prefix: raw/, ExpirationInDays: !Ref RawDays}
+          - {Id: merged, Status: Enabled, Prefix: merged/, ExpirationInDays: !Ref KeepDays}
+          - {Id: athena, Status: Enabled, Prefix: athena/, ExpirationInDays: 7}
+  BucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Bucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: HttpsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt Bucket.Arn, !Sub "${Bucket.Arn}/*"]
+            Condition: {Bool: {"aws:SecureTransport": "false"}}
+  TrustAnchor:
+    Type: AWS::RolesAnywhere::TrustAnchor
+    Properties:
+      Name: system-sentinel-macs
+      Enabled: true
+      Source:
+        SourceType: CERTIFICATE_BUNDLE
+        SourceData: {X509CertificateData: !Ref CACertificate}
+  MacRole:
+    Type: AWS::IAM::Role
+    Properties:
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: rolesanywhere.amazonaws.com}
+            Action: ["sts:AssumeRole", "sts:TagSession", "sts:SetSourceIdentity"]
+            Condition:
+              ArnEquals: {"aws:SourceArn": !GetAtt TrustAnchor.TrustAnchorArn}
+              StringLike: {"aws:PrincipalTag/x509Subject/CN": "?*"}
+      Policies:
+        - PolicyName: write-own-metrics
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "s3:PutObject"
+                # ${!...} is CloudFormation's escape: IAM sees ${aws:PrincipalTag/x509Subject/CN},
+                # the name in the certificate that signed in.
+                Resource: !Sub "${Bucket.Arn}/raw/*/${!aws:PrincipalTag/x509Subject/CN}.json.gz"
+  Profile:
+    Type: AWS::RolesAnywhere::Profile
+    Properties:
+      Name: system-sentinel-macs
+      Enabled: true
+      DurationSeconds: 3600
+      RoleArns: [!GetAtt MacRole.Arn]
+  # ---- Merge: raw/ uploads -> merged/ every 5 minutes ----
+  MergeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: "sts:AssumeRole"}]
+      ManagedPolicyArns: ["arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"]
+      Policies:
+        - PolicyName: merge
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "s3:ListBucket"
+                Resource: !GetAtt Bucket.Arn
+                Condition: {StringLike: {"s3:prefix": ["raw/*", "merged/*"]}}
+              - {Effect: Allow, Action: "s3:GetObject", Resource: [!Sub "${Bucket.Arn}/raw/*", !Sub "${Bucket.Arn}/merged/*"]}
+              - {Effect: Allow, Action: ["s3:PutObject", "s3:DeleteObject"], Resource: !Sub "${Bucket.Arn}/merged/*"}
+  MergeFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: System Sentinel, joins the Macs' uploads every 5 minutes
+      Runtime: python3.12
+      Architectures: [arm64]
+      Handler: merge.handler
+      Code: lambda/merge
+      MemorySize: 512
+      Timeout: 300
+      Role: !GetAtt MergeRole.Arn
+      Environment: {Variables: {BUCKET: !Ref Bucket}}
+  MergeLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/aws/lambda/${MergeFunction}", RetentionInDays: 30}
+  MergeSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: rate(5 minutes)
+      Targets: [{Id: merge, Arn: !GetAtt MergeFunction.Arn}]
+  MergePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref MergeFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt MergeSchedule.Arn
+
+  # ---- Athena: tables over merged/ and the people directory ----
+  Database:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput: {Name: !Ref DatabaseName, Description: System Sentinel fleet reports}
+  ReportsTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref Database
+      TableInput:
+        Name: reports
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          projection.enabled: "true"
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: 2026-01-01,NOW
+          projection.dt.interval: "1"
+          projection.dt.interval.unit: DAYS
+          storage.location.template: !Sub "s3://${Bucket}/merged/dt=${!dt}/"
+          classification: json
+        PartitionKeys: [{Name: dt, Type: string}]
+        StorageDescriptor:
+          Location: !Sub "s3://${Bucket}/merged/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters: {ignore.malformed.json: "true", case.insensitive: "true", mapping.start_time: from, mapping.end_time: to}
+          Columns:
+            - {Name: schema, Type: int}
+            - {Name: serial, Type: string}
+            - {Name: device, Type: "struct<id:string,model:string,chip:string,memorygb:double,diskgb:double,macos:string,app:string,uptimehours:double>"}
+            - {Name: start_time, Type: string}
+            - {Name: end_time, Type: string}
+            - {Name: awakeminutes, Type: double}
+            - {Name: cpu, Type: "struct<avg:double,max:double,p95:double>"}
+            - {Name: memory, Type: "struct<usedpercent:struct<avg:double,max:double,p95:double>,warningminutes:double,criticalminutes:double,swapusedmb:struct<avg:double,max:double,p95:double>,swapinmb:double,swapoutmb:double,compressedmb:double>"}
+            - {Name: gpu, Type: "struct<avg:double,max:double,p95:double>"}
+            - {Name: power, Type: "struct<onbatteryminutes:double,batterystart:int,batteryend:int,watts:struct<avg:double,max:double,p95:double>,batteryhealth:int,cycles:int,lowpowermode:boolean,hotminutes:double,chipmaxc:double>"}
+            - {Name: network, Type: "array<struct<m:int,link:string,vpn:string,site:string,rssi:int,noise:int,band:double,linkmbps:double,downmbps:double,upmbps:double,routerms:double,routerloss:double,internetms:double,internetloss:double,dnsms:double,dnsfailed:boolean,resentpercent:double>>"}
+            - {Name: storage, Type: "struct<totalgb:double,freegb:double,growthgbperday:double,daysuntilfull:double,scan:struct<at:string,fulldiskaccess:boolean,folders:map<string,double>,recoverable:map<string,struct<count:int,gb:double>>,localsnapshots:int>>"}
+            - {Name: apps, Type: "array<struct<name:string,version:string,cpuavg:double,cpumax:double,memorymaxmb:double,pageinmb:double,gpuavg:double,processes:int,netdownmb:double,netupmb:double>>"}
+            - {Name: crashes, Type: "array<struct<name:string,version:string,count:int>>"}
+            - {Name: starts, Type: "struct<count:int,kernelavg:double,top:array<struct<name:string,share:double>>>"}
+            - {Name: away, Type: "struct<since:string,reason:string>"}
+  DirectoryTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref Database
+      TableInput:
+        Name: directory
+        TableType: EXTERNAL_TABLE
+        Parameters: {skip.header.line.count: "1", classification: csv}
+        StorageDescriptor:
+          Location: !Sub "s3://${Bucket}/directory/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo: {SerializationLibrary: org.apache.hadoop.hive.serde2.OpenCSVSerde, Parameters: {separatorChar: ",", quoteChar: '"'}}
+          Columns:
+            - {Name: serial, Type: string}
+            - {Name: person, Type: string}
+            - {Name: department, Type: string}
+            - {Name: office, Type: string}
+  WorkGroup:
+    Type: AWS::Athena::WorkGroup
+    Properties:
+      Name: !Sub "${AWS::StackName}-console"
+      RecursiveDeleteOption: true
+      WorkGroupConfiguration:
+        EnforceWorkGroupConfiguration: true
+        BytesScannedCutoffPerQuery: 10000000000
+        ResultConfiguration:
+          OutputLocation: !Sub "s3://${Bucket}/athena/"
+          EncryptionConfiguration: {EncryptionOption: SSE_S3}
+
+  # ---- Console API: fixed queries, signed-in users only ----
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: "sts:AssumeRole"}]
+      ManagedPolicyArns: ["arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"]
+      Policies:
+        - PolicyName: query
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["athena:StartQueryExecution", "athena:GetQueryExecution", "athena:GetQueryResults"]
+                Resource: !Sub "arn:aws:athena:${AWS::Region}:${AWS::AccountId}:workgroup/${WorkGroup}"
+              - Effect: Allow
+                Action: ["glue:GetDatabase", "glue:GetTable", "glue:GetPartitions"]
+                Resource:
+                  - !Sub "arn:aws:glue:${AWS::Region}:${AWS::AccountId}:catalog"
+                  - !Sub "arn:aws:glue:${AWS::Region}:${AWS::AccountId}:database/${Database}"
+                  - !Sub "arn:aws:glue:${AWS::Region}:${AWS::AccountId}:table/${Database}/*"
+              - {Effect: Allow, Action: ["s3:GetBucketLocation", "s3:ListBucket"], Resource: !GetAtt Bucket.Arn}
+              - Effect: Allow
+                Action: "s3:GetObject"
+                Resource: [!Sub "${Bucket.Arn}/merged/*", !Sub "${Bucket.Arn}/directory/*", !Sub "${Bucket.Arn}/athena/*"]
+              - {Effect: Allow, Action: ["s3:PutObject", "s3:AbortMultipartUpload"], Resource: !Sub "${Bucket.Arn}/athena/*"}
+              # The company's own security tools, kept and changed from the Security page.
+              - {Effect: Allow, Action: ["s3:GetObject", "s3:PutObject"], Resource: !Sub "${Bucket.Arn}/config/*"}
+              - {Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: !Ref SessionSecret}
+  ApiFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: System Sentinel console queries
+      Runtime: python3.12
+      Architectures: [arm64]
+      Handler: api.handler
+      Code: lambda/api
+      MemorySize: 512
+      Timeout: 28
+      Role: !GetAtt ApiRole.Arn
+      Environment: {Variables: {WORKGROUP: !Ref WorkGroup, DATABASE: !Ref Database, TIME_ZONE: !Ref TimeZone, SECRET_ARN: !Ref SessionSecret, BUCKET: !Ref Bucket}}
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/aws/lambda/${ApiFunction}", RetentionInDays: 30}
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties: {Name: !Sub "${AWS::StackName}-console", ProtocolType: HTTP}
+  ApiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt ApiFunction.Arn
+      PayloadFormatVersion: "2.0"
+  ApiRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: "GET /api/{proxy+}"
+      AuthorizationType: NONE   # the API Lambda checks the sign-in cookie itself
+      Target: !Sub "integrations/${ApiIntegration}"
+  ApiSaveRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: "POST /api/security-tools"
+      AuthorizationType: NONE   # cookie plus the x-sentinel header, checked in the Lambda
+      Target: !Sub "integrations/${ApiIntegration}"
+  ApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings: {ThrottlingBurstLimit: 20, ThrottlingRateLimit: 10}
+  ApiPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/*/api/*"
+
+  # ---- Sign-in: passkeys, emailed 6-digit codes, invite links. No Cognito. ----
+  SessionSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Signs the System Sentinel console's sign-in cookie
+      GenerateSecretString: {PasswordLength: 64, ExcludePunctuation: true}
+  AuthTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: pk, AttributeType: S}]
+      KeySchema: [{AttributeName: pk, KeyType: HASH}]
+      TimeToLiveSpecification: {AttributeName: ttl, Enabled: true}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+      SSESpecification: {SSEEnabled: true}
+  MailIdentity:
+    Type: AWS::SES::EmailIdentity
+    Condition: HasMail
+    Properties:
+      EmailIdentity: !Select [1, !Split ["@", !Ref MailFrom]]
+  AuthRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: "sts:AssumeRole"}]
+      ManagedPolicyArns: ["arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"]
+      Policies:
+        - PolicyName: auth
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - {Effect: Allow, Action: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem"], Resource: !GetAtt AuthTable.Arn}
+              - {Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: !Ref SessionSecret}
+              - Effect: Allow
+                Action: "ses:SendEmail"
+                Resource: "*"
+                Condition: {StringEquals: {"ses:FromAddress": !If [HasMail, !Ref MailFrom, "none@invalid"]}}
+  AuthFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: System Sentinel console sign-in
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      Handler: index.handler
+      Code: lambda/auth
+      MemorySize: 256
+      Timeout: 10
+      Role: !GetAtt AuthRole.Arn
+      Environment:
+        Variables:
+          TABLE: !Ref AuthTable
+          SECRET_ARN: !Ref SessionSecret
+          MAIL_FROM: !Ref MailFrom
+          ORIGINS: !If [HasDomain, !Sub "https://${ConsoleDomain},https://${Distribution.DomainName}", !Sub "https://${Distribution.DomainName}"]
+  AuthLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/aws/lambda/${AuthFunction}", RetentionInDays: 90}
+  AuthIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt AuthFunction.Arn
+      PayloadFormatVersion: "2.0"
+  AuthRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: "ANY /auth/{proxy+}"
+      Target: !Sub "integrations/${AuthIntegration}"
+  AuthPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref AuthFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/*/auth/*"
+
+  # ---- Console site: private bucket behind CloudFront, /api/* to the API ----
+  SiteBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      OwnershipControls: {Rules: [{ObjectOwnership: BucketOwnerEnforced}]}
+      BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}
+  SiteAccess:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig: {Name: !Sub "${AWS::StackName}-site", OriginAccessControlOriginType: s3, SigningBehavior: always, SigningProtocol: sigv4}
+  SiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SiteBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: cloudfront.amazonaws.com}
+            Action: "s3:GetObject"
+            Resource: !Sub "${SiteBucket.Arn}/*"
+            Condition: {StringEquals: {"AWS:SourceArn": !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"}}
+  Headers:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub "${AWS::StackName}-headers"
+        SecurityHeadersConfig:
+          ContentSecurityPolicy:
+            Override: true
+            ContentSecurityPolicy: "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+          ContentTypeOptions: {Override: true}
+          FrameOptions: {FrameOption: DENY, Override: true}
+          ReferrerPolicy: {ReferrerPolicy: no-referrer, Override: true}
+          StrictTransportSecurity: {AccessControlMaxAgeSec: 63072000, IncludeSubdomains: false, Override: true}
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: System Sentinel console
+        HttpVersion: http2and3
+        PriceClass: PriceClass_All
+        DefaultRootObject: index.html
+        Aliases: !If [HasDomain, [!Ref ConsoleDomain], !Ref AWS::NoValue]
+        ViewerCertificate: !If
+          - HasDomain
+          - {AcmCertificateArn: !Ref CertificateArn, SslSupportMethod: sni-only, MinimumProtocolVersion: TLSv1.2_2021}
+          - {CloudFrontDefaultCertificate: true}
+        Origins:
+          - Id: site
+            DomainName: !GetAtt SiteBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt SiteAccess.Id
+            S3OriginConfig: {OriginAccessIdentity: ""}
+          - Id: api
+            DomainName: !Sub "${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+            CustomOriginConfig: {OriginProtocolPolicy: https-only, OriginSSLProtocols: [TLSv1.2]}
+        DefaultCacheBehavior:
+          TargetOriginId: site
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6        # CachingOptimized
+          ResponseHeadersPolicyId: !Ref Headers
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            Compress: true
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]   # POST for the security tools list
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad      # CachingDisabled
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # AllViewerExceptHostHeader
+            ResponseHeadersPolicyId: !Ref Headers
+          - PathPattern: /auth/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad      # CachingDisabled
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # AllViewerExceptHostHeader
+            ResponseHeadersPolicyId: !Ref Headers
+Outputs:
+  BucketName: {Value: !Ref Bucket}
+  TrustAnchorArn: {Value: !GetAtt TrustAnchor.TrustAnchorArn}
+  ProfileArn: {Value: !GetAtt Profile.ProfileArn}
+  RoleArn: {Value: !GetAtt MacRole.Arn}
+  MergeFunctionName: {Value: !Ref MergeFunction}
+  SiteBucketName: {Value: !Ref SiteBucket}
+  DistributionId: {Value: !Ref Distribution}
+  ConsoleURL: {Value: !If [HasDomain, !Sub "https://${ConsoleDomain}/", !Sub "https://${Distribution.DomainName}/"]}
+  CloudFrontDomain: {Value: !GetAtt Distribution.DomainName}
+  AuthTableName: {Value: !Ref AuthTable}
+  MailDkim:
+    Condition: HasMail
+    Description: Three CNAME records (name=value) that let SES send the codes
+    Value: !Join [" ", [!Sub "${MailIdentity.DkimDNSTokenName1}=${MailIdentity.DkimDNSTokenValue1}", !Sub "${MailIdentity.DkimDNSTokenName2}=${MailIdentity.DkimDNSTokenValue2}", !Sub "${MailIdentity.DkimDNSTokenName3}=${MailIdentity.DkimDNSTokenValue3}"]]
+  Region: {Value: !Ref AWS::Region}

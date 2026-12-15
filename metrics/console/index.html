@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>System Sentinel Fleet</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%230f766e'/%3E%3Cpath d='M9 17l5 5 9-11' stroke='white' stroke-width='3.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#overview"><span class="dot"></span>System Sentinel <span class="muted">Fleet</span></a>
+  <nav id="tabs">
+    <a href="#overview">Overview</a>
+    <a href="#urgent" class="urgent-tab">Urgent Attention</a>
+    <a href="#calls">Call list</a>
+    <a href="#refresh">Refresh</a>
+    <a href="#issues">Issues</a>
+    <a href="#heat">Heat map</a>
+    <a href="#network">Network</a>
+    <a href="#apps">Apps</a>
+    <a href="#processes">Processes</a>
+    <a href="#security">Security</a>
+    <a href="#power">Power</a>
+    <a href="#hardware">Mac types</a>
+    <a href="#insights">Insights</a>
+    <a href="#macs">Investigate a person</a>
+  </nav>
+  <div class="controls">
+    <input id="search" type="search" placeholder="Find a person or serial" title="A name, a serial number or a support code" autocomplete="off" list="people">
+    <datalist id="people"></datalist>
+    <select id="days" aria-label="Period">
+      <option value="1">Last 24 hours</option>
+      <option value="3">Last 3 days</option>
+      <option value="7" selected>Last 7 days</option>
+      <option value="14">Last 14 days</option>
+      <option value="30">Last 30 days</option>
+      <option value="90">Last 90 days</option>
+    </select>
+    <select id="by" aria-label="Group by">
+      <option value="office">Group by office</option>
+      <option value="department">Group by department</option>
+    </select>
+    <details class="menu">
+      <summary id="who">Account</summary>
+      <div class="menu-body">
+        <div class="menu-who" id="whofull"></div>
+        <a id="passkey" href="#">Add a passkey</a>
+        <a id="signout" href="#">Sign out</a>
+      </div>
+    </details>
+  </div>
+</header>
+<main id="view"><div class="loader" role="status" aria-live="polite"><div class="pulse"><span></span><span></span><span></span><i></i></div><p>Signing in…</p></div></main>
+<footer class="foot">Scores and causes are explained in <a href="#about">How the score works</a>. Made-up test Macs have serials starting ZZTEST.</footer>
+<script src="care.js"></script>
+<script src="forecast.js"></script>
+<script src="slowdown.js"></script>
+<script src="app.js"></script>
+<script src="estate.js"></script>
+<script src="report.js"></script>
+</body>
+</html>

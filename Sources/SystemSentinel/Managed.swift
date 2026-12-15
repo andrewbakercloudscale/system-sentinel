@@ -57,6 +57,76 @@ enum Managed {
     /// Where updates come from.
     static var updateSource: Updates.Source { updateURL.map { .server($0) } ?? .gitHub }
 
+    /// Fleet metrics: the S3 bucket this Mac's reports go to (MetricsBucket). Uploads also need
+    /// MetricsRegion, MetricsTrustAnchorARN, MetricsProfileARN, MetricsRoleARN and
+    /// MetricsCertificateIssuer (metrics/COLLECTOR.md). No bucket: nothing is sent.
+    static var metricsBucket: String? { string("MetricsBucket") }
+    static var metricsConfigured: Bool { metricsBucket != nil }
+    /// IT's off switch without removing the profile: MetricsPaused true stops sending (and the
+    /// faster network test). Reports already waiting stay on the Mac until it is turned back on.
+    static var metricsPaused: Bool { on("MetricsPaused") }
+
+    /// What fleet reports carry, how often they go and how long unsent ones stay on the Mac.
+    /// Every key is optional; one the profile does not force keeps the default (everything
+    /// collected, serial number sent, each report as it is made, 7 days kept).
+    /// docs/ENTERPRISE.md, "Data collection controls".
+    static var fleetPolicy: FleetPolicy {
+        var p = FleetPolicy()
+        p.apps = flag("MetricsCollectApps") ?? true
+        p.crashes = flag("MetricsCollectCrashes") ?? true
+        p.network = flag("MetricsCollectNetwork") ?? true
+        p.storageScan = flag("MetricsCollectStorageScan") ?? true
+        p.anonymous = flag("MetricsAnonymous") ?? false
+        p.salt = string("MetricsAnonymousSalt")
+        if let m = int("MetricsUploadMinutes") { p.uploadMinutes = min(max(m, FleetPolicy.uploadRange.lowerBound), FleetPolicy.uploadRange.upperBound) }
+        if let d = int("MetricsQueueDays") { p.queueDays = min(max(d, FleetPolicy.queueDaysRange.lowerBound), FleetPolicy.queueDaysRange.upperBound) }
+        return p
+    }
+    /// Which of the data collection keys the profile sets, for Settings.
+    static let fleetPolicyKeys = ["MetricsCollectApps", "MetricsCollectCrashes", "MetricsCollectNetwork", "MetricsCollectStorageScan",
+                                  "MetricsAnonymous", "MetricsAnonymousSalt", "MetricsUploadMinutes", "MetricsQueueDays"]
+    static func isSet(_ key: String) -> Bool { CFPreferencesAppValueIsForced(key as CFString, domain) }
+
+    struct MetricsSetup: Equatable {
+        var bucket, region, trustAnchor, profile, role, issuer: String
+    }
+    /// Everything uploads need, or nil with the names of what is missing.
+    static var metricsSetup: (setup: MetricsSetup?, missing: [String]) {
+        let keys = ["MetricsBucket", "MetricsRegion", "MetricsTrustAnchorARN", "MetricsProfileARN", "MetricsRoleARN", "MetricsCertificateIssuer"]
+        let v = keys.map(string)
+        let missing = zip(keys, v).filter { $0.1 == nil }.map(\.0)
+        guard missing.isEmpty else { return (nil, missing) }
+        return (MetricsSetup(bucket: v[0]!, region: v[1]!, trustAnchor: v[2]!, profile: v[3]!, role: v[4]!, issuer: v[5]!), [])
+    }
+
+    /// A forced boolean, or nil when the profile does not set it (unlike `on`, which reads
+    /// "not set" as false).
+    private static func flag(_ key: String) -> Bool? {
+        guard CFPreferencesAppValueIsForced(key as CFString, domain) else { return nil }
+        let v = CFPreferencesCopyAppValue(key as CFString, domain)
+        if let b = v as? Bool { return b }
+        if let n = v as? NSNumber { return n.boolValue }
+        if let s = (v as? String)?.lowercased() {
+            if ["1", "true", "yes"].contains(s) { return true }
+            if ["0", "false", "no"].contains(s) { return false }
+        }
+        return nil
+    }
+
+    private static func int(_ key: String) -> Int? {
+        guard CFPreferencesAppValueIsForced(key as CFString, domain) else { return nil }
+        let v = CFPreferencesCopyAppValue(key as CFString, domain)
+        if let n = v as? NSNumber { return n.intValue }
+        if let s = v as? String { return Int(s.trimmingCharacters(in: .whitespaces)) }
+        return nil
+    }
+
+    private static func string(_ key: String) -> String? {
+        guard CFPreferencesAppValueIsForced(key as CFString, domain),
+              let s = (CFPreferencesCopyAppValue(key as CFString, domain) as? String)?.trimmingCharacters(in: .whitespaces), !s.isEmpty else { return nil }
+        return s
+    }
+
     /// At launch.
     static func apply() {
         Safety.processControlOff = noProcessControl

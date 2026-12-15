@@ -12,6 +12,7 @@ struct OverviewView: View {
         VStack(spacing: 10) {
             LookAtBanner(model: model)
             Hero(model: model)
+            OverviewExperience(model: model, store: model.fleet)
             // Same height side by side; each opens a larger, live version when clicked.
             HStack(alignment: .top, spacing: 10) {
                 NowDonut(model: model).frame(width: 290)

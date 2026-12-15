@@ -33,6 +33,11 @@ public final class RecentLoad {
     static let pidMax: Int32 = 99_999
     private var ticks: [(at: Date, t: CoreLoad.Ticks)] = []
 
+    /// What the last `record` saw: processes started since the reading before, the starters the
+    /// sample caught (with what each is, as in `Report.Starter.detail`), and the kernel's share of
+    /// the whole machine since the counters before, 0 to 100. For the fleet report.
+    public private(set) var lastStarts: (started: Int, by: [String: Int], detail: [String: String], kernel: Double?) = (0, [:], [:], nil)
+
     public init(window: TimeInterval = 300) {
         self.window = window
     }
@@ -99,8 +104,18 @@ public final class RecentLoad {
             let sum = t.reduce(CoreLoad.Ticks(user: 0, system: 0, idle: 0, nice: 0)) {
                 CoreLoad.Ticks(user: $0.user + $1.user, system: $0.system + $1.system, idle: $0.idle + $1.idle, nice: $0.nice + $1.nice)
             }
+            var kernel: Double?
+            if let a = ticks.last?.t {
+                func d(_ p: UInt64, _ q: UInt64) -> Double { q >= p ? Double(q - p) : 0 }
+                let total = d(a.user, sum.user) + d(a.nice, sum.nice) + d(a.system, sum.system) + d(a.idle, sum.idle)
+                if total > 0 { kernel = d(a.system, sum.system) / total * 100 }
+            }
+            lastStarts.kernel = kernel
             ticks.append((now, sum))
+        } else {
+            lastStarts.kernel = nil
         }
+        lastStarts.started = started; lastStarts.by = startedBy; lastStarts.detail = detail
         let cutoff = now.addingTimeInterval(-window)
         if let i = readings.firstIndex(where: { $0.at >= cutoff }), i > 0 { readings.removeFirst(i) }
         // One counter reading older than the window is kept, as the start of the span.

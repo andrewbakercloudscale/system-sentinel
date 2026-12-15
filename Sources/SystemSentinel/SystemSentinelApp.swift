@@ -803,6 +803,7 @@ struct SettingsView: View {
                 .environment(\.cardSave, model.cardSave(.cleanup))
             UpdatesCard(model: model, auto: draft.autoUpdateCheck).environment(\.cardSave, model.cardSave(.updates))
             PermissionsCard(permissions: model.permissions)
+            FleetSettingsCard(model: model)
             DiagnosticsCard(model: model)
             Card(title: "Safety", symbol: "shield.lefthalf.filled", tint: Tab.settings.color) {
                 Text("Protected and never killed automatically: WindowServer, kernel_task, launchd, loginwindow, Finder, Dock and other core macOS processes; these get a sudo button instead. Root processes can be killed by hand (asks for your password), never automatically. Auto-kill stops after 3 kills of the same app in an hour.")
@@ -914,6 +915,22 @@ enum Snapshot {
             host.cacheDisplay(in: host.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?
                 .write(to: URL(fileURLWithPath: dir).appendingPathComponent("about-\(appearance == .aqua ? "light" : "dark").png"))
+        }
+        // Fleet metrics: what would be sent.
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let host = NSHostingView(rootView: FleetView(model: model, store: model.fleet, uploader: model.fleet.uploader).background(Color(nsColor: .windowBackgroundColor)))
+            host.appearance = NSAppearance(named: appearance)
+            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 800), styleMask: [.borderless], backing: .buffered, defer: false)
+            win.appearance = NSAppearance(named: appearance)
+            win.contentView = host
+            let size = NSSize(width: 760, height: 2600)
+            win.setContentSize(size)
+            host.frame = NSRect(origin: .zero, size: size)
+            host.layoutSubtreeIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?
+                .write(to: URL(fileURLWithPath: dir).appendingPathComponent("fleet-\(appearance == .aqua ? "light" : "dark").png"))
         }
         // The permissions window.
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {

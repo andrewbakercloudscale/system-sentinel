@@ -36,6 +36,63 @@ Example payload:
 </dict>
 ```
 
+## Data collection controls (fleet metrics)
+
+Fleet metrics are off until a profile sets them up, and every part of them is set by the
+profile: whether anything is collected, what, how often it is sent, where to, and how long it
+is kept. A person sees each value in Settings → Fleet metrics, marked "Set by your
+organisation", and cannot change it. All keys are optional; a key left out keeps the default.
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| **Collection** | | | |
+| `MetricsBucket` + the five other `Metrics*` keys `metrics/make-setup.sh` writes | strings | not set | Turns fleet metrics on. Without all six nothing is sent (the app only builds the report locally, so a person can see what would be sent). Removing them stops sending at once. |
+| `MetricsPaused` | boolean | `false` | `true` stops sending (and the faster network test) without removing the profile. Reports already waiting stay on the Mac. |
+| **What is sent** | | | |
+| `MetricsCollectApps` | boolean | `true` | `false`: no per-app rows (names, versions, CPU, memory, graphics, page-ins). |
+| `MetricsCollectCrashes` | boolean | `true` | `false`: no crash or out-of-memory counts by program. |
+| `MetricsCollectNetwork` | boolean | `true` | `false`: no per-minute network rows (link type, VPN client, Wi-Fi signal, speeds, delays, DNS), and the network test stays at every 3 minutes. |
+| `MetricsCollectStorageScan` | boolean | `true` | `false`: no folder sizes or "could be cleaned" figures. Disk size and free space are still sent. |
+| `MetricsAnonymous` | boolean | `false` | `true`: reports carry `ANON` + 16 hex digits instead of the serial number. See below. |
+| `MetricsAnonymousSalt` | string | built-in | The secret the anonymous ID is made with. Set your own. |
+| **Frequency** | | | |
+| `MetricsUploadMinutes` | integer, 2–60 | `2` | Minutes between uploads. Reports are still made for each 2 minute window (the experience score depends on that) and go together, up to 30 to a file. Values outside 2–60 are clamped. |
+| **Destination** | | | |
+| `MetricsBucket`, `MetricsRegion` | strings | not set | The S3 bucket and region in your own AWS account. Nothing else receives the reports. |
+| `MetricsRoleARN`, `MetricsProfileARN`, `MetricsTrustAnchorARN`, `MetricsCertificateIssuer` | strings | not set | Which IAM Roles Anywhere sign-in and certificate the Mac uses to write there. |
+| **Retention** | | | |
+| `MetricsQueueDays` | integer, 1–14 | `7` | Days of use unsent reports are kept on the Mac (offline, paused, failing). Past it the oldest are deleted. |
+| `setup-aws.sh --keep-days N` | server | `400` | Days the bucket keeps merged reports, which the console reads (S3 lifecycle rule). |
+| `setup-aws.sh --raw-days N` | server | `7` | Days the bucket keeps each Mac's own uploads after they are merged. |
+
+What the collection keys leave out is taken out of the report before it is saved on the Mac, so
+the "what is sent" window shows exactly what goes. Device facts (model, chip, memory, disk,
+macOS, app version), CPU, memory, graphics, power and free space are always in a report: they
+say nothing about a person.
+
+**Anonymous IDs.** With `MetricsAnonymous`, the ID is an HMAC-SHA256 of the serial number with
+the salt, the first 64 bits as hex: the same Mac always gets the same ID, so trends per Mac,
+per model, per app and per macOS version still work, and the console shows the ID instead of a
+serial. The console's directory (person, department, office) cannot match an anonymous ID, so
+no names are shown for those Macs. Points to know:
+
+- Without `MetricsAnonymousSalt` the built-in salt (`SystemSentinel-fleet-anonymous-v1`) is
+  used. It is public, so anyone with a list of serial numbers could work out their IDs. Set a
+  long random salt of your own and keep it as private as the profile. Changing it gives every
+  Mac a new ID, which starts its history again.
+- The certificate a Mac signs in with is named after its serial number, and AWS only lets it
+  write a file of that name. So the serial is still in the names of the raw uploads, kept for
+  `--raw-days` (default 7); the merge job replaces it with the anonymous ID, and the merged data
+  and the console never hold it. Use a short `--raw-days` (1 is enough) with anonymous IDs.
+- **Support code.** Settings → Fleet metrics and About show the person their Mac's code
+  (`ANON 1A2B 3C4D 5E6F 7A8B`, grouped to read out over the phone) with a Copy button. When
+  they call the service desk and choose to give it, type it into the console's search box,
+  with or without the spaces, to open that Mac's page. Without `MetricsAnonymous` the support
+  code is the serial number. Anonymous mode suits fleet-level trends; it rules out proactive
+  calls to a named person, because the console never knows who has which Mac.
+- A Mac could write another anonymous ID into its own file (it would need the salt and the
+  other Mac's serial). It can only ever claim an `ANON` ID, never a serial.
+
 ## Built-in protections (not settings)
 
 - Security, VPN and device management software (CrowdStrike, Defender, SentinelOne, Forcepoint,
