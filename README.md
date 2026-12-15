@@ -199,6 +199,34 @@ signature](docs/SELF-HOSTING.md). The fleet console's code (`metrics/`, with its
 guide `metrics/INSTALL-AWS.md`) is on the `metrics` branch for now, until it joins a release;
 fleet metrics need an app version that includes them (Settings shows a **Fleet metrics** card).
 
+## Ask your AI assistant (MCP)
+
+System Sentinel ships an MCP server, so Claude, Cursor or any MCP client can ask your Mac what System
+Sentinel sees. It is read-only: it never kills, cleans or changes anything.
+
+| Tool | What it answers |
+|---|---|
+| `why_is_it_slow` | What is wrong right now, worst first, with why and what to do |
+| `mac_status` | CPU, memory pressure and swap, GPU, heat, battery, disk, uptime, busiest apps |
+| `checkup` | Every check behind one symptom: `slow`, `battery`, `disk` or `sleep` |
+| `top_apps` | The apps using the most CPU or memory, helpers folded into their app |
+| `recent_events` | What System Sentinel flagged or killed over the last days |
+
+Claude Code:
+
+```bash
+claude mcp add system-sentinel -- "/Applications/System Sentinel.app/Contents/MacOS/sentinel-mcp"
+```
+
+Claude Desktop (`~/Library/Application Support/Claude/claude_desktop_config.json`):
+
+```json
+{ "mcpServers": { "system-sentinel": { "command": "/Applications/System Sentinel.app/Contents/MacOS/sentinel-mcp" } } }
+```
+
+Try one tool from Terminal: `".../sentinel-mcp" --call why_is_it_slow`. For the fleet console there is a
+second MCP server, [metrics/mcp](metrics/mcp/README.md).
+
 ## Things to know
 
 **Figures**
