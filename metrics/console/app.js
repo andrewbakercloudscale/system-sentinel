@@ -34,7 +34,7 @@ const topCause = r => { let best = null, v = 1; for (const k of CK) { const x = 
 let config, me = null;
 const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const unb64url = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
-const FOLDER_NAMES = { unusedapps: "Unused apps", photofolders: "Photo folders", nodemodules: "node_modules folders", downloads: "Downloads", movies: "Movies", installers: "Installers", documents: "Documents", pictures: "Pictures", mail: "Mail", caches: "Caches", desktop: "Desktop", trash: "Bin", music: "Music", library: "Library", developer: "Developer", xcode: "Xcode", simulators: "Simulators", docker: "Docker", backups: "iPhone backups", cloud: "iCloud Drive", onedrive: "OneDrive" };
+const FOLDER_NAMES = { unusedapps: "Unused apps", photofolders: "Photo folders", nodemodules: "node_modules folders", downloads: "Downloads", movies: "Movies", installers: "Installers", documents: "Documents", pictures: "Pictures", mail: "Mail", caches: "Caches", desktop: "Desktop", trash: "Bin", deriveddata: "Xcode build files", homebrew: "Homebrew", npm: "npm cache", music: "Music", library: "Library", developer: "Developer", xcode: "Xcode", simulators: "Simulators", docker: "Docker", backups: "iPhone backups", cloud: "iCloud Drive", onedrive: "OneDrive" };
 const folder = k => FOLDER_NAMES[k] || (k.charAt(0).toUpperCase() + k.slice(1));
 
 async function auth(path, body) {
@@ -1132,6 +1132,19 @@ async function macsView(filter = "") {
   ], { sort: "score", dir: 1, click: openMac });
 }
 
+// Small charts, one a folder: its size at each scan, the size now and the change over the period.
+function foldTiles(scans, kind, n) {
+  const last = scans[scans.length - 1]?.[kind] || {};
+  const keys = Object.keys(last).filter(k => num(last[k]) >= 0.05).sort((a, b) => num(last[b]) - num(last[a])).slice(0, n);
+  return keys.map(k => {
+    const first = scans.find(x => x[kind][k] != null)?.[kind][k];
+    const d = scans.length > 1 && first != null ? num(last[k]) - num(first) : null;
+    const cls = d == null || Math.abs(d) < 0.5 ? "" : kind === "recoverable" ? (d > 0 ? "warn" : "good") : d >= 5 ? "bad" : d > 0 ? "warn" : "good";
+    const chg = d == null ? "" : Math.abs(d) < 0.05 ? "no change" : `${d > 0 ? "+" : "\u2212"}${f1(Math.abs(d))} GB`;
+    return `<div class="fold"><div class="fold-head"><span>${esc(folder(k))}</span><b>${f1(num(last[k]))} GB</b>${chg ? `<em class="${cls}">${chg}</em>` : ""}</div><div data-fold="${kind}:${esc(k)}"></div></div>`;
+  }).join("");
+}
+
 async function macView(serial) {
   const [j, care] = await Promise.all([api("device", { serial }), careData().catch(() => ({ macs: [], ctx: {} }))]);
   const macs = care.macs;
@@ -1140,6 +1153,9 @@ async function macView(serial) {
   const lc = o => (o ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k.toLowerCase(), v])) : null);
   const dev = lc(JSON.parse(i.device || "{}")), sto = lc(JSON.parse(i.storage || "{}")), scan = lc(i.scan ? JSON.parse(i.scan) : null);
   const diskTotal = num(sto.totalgb) || num(dev.diskgb) || null;
+  // Every scan in the period, oldest first: {t, folders: {name: GB}, recoverable: {name: GB}}.
+  const scans = (j.scans || []).map(r => ({ t: new Date(r.t), folders: lc(JSON.parse(r.folders || "{}")) || {}, recoverable: lc(JSON.parse(r.recoverable || "{}")) || {} }));
+  if (scan && !scans.length) scans.push({ t: new Date(scan.at), folders: scan.folders || {}, recoverable: Object.fromEntries(Object.entries(scan.recoverable || {}).map(([k, v]) => [k, v?.gb])) });
   const me = macs.find(m => m.serial === serial);
   const parts = Object.fromEntries(CK.map(k => [k, num(i["p_" + k])]));
   const score = num(i.score);
@@ -1229,9 +1245,10 @@ async function macView(serial) {
       <div class="card">${cardHead("Crashes", "Apps that crashed, and macOS closing apps for lack of memory.")}<div id="crashes"></div></div>
       <div class="card">${cardHead("Time away", "When reports stopped and why.")}<div id="away"></div></div>
     </div>
-    ${scan ? `<div class="card">${cardHead("Storage scan", `From ${esc(when(scan.at))}${scan.fulldiskaccess ? "" : ", without Full Disk Access, so some folders are missing"}. ${scan.localsnapshots ? `${scan.localsnapshots} local Time Machine snapshots.` : ""}`)}
-      <div class="grid g2"><div><h3>Biggest folders</h3><ul class="list">${Object.entries(scan.folders || {}).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, v]) => `<li><span>${esc(folder(k))}</span><b>${f1(v)} GB</b></li>`).join("")}</ul></div>
-      <div><h3>Could be cleaned up</h3><ul class="list">${Object.entries(scan.recoverable || {}).filter(([, v]) => v.gb >= 0.05).sort((a, b) => b[1].gb - a[1].gb).map(([k, v]) => `<li><span>${esc(folder(k))}</span><b>${f1(v.gb)} GB</b></li>`).join("") || `<li class="empty">Nothing.</li>`}</ul></div></div></div>` : ""}`;
+    ${scan ? `<div class="card">${cardHead("Storage scan, each folder over time", `${scans.length > 1 ? `${scans.length} scans in ${periodText()}, the latest` : "One scan in this period,"} ${esc(when(scan.at))}${scan.fulldiskaccess ? "" : ", without Full Disk Access, so some folders are missing"}. ${scan.localsnapshots ? `${scan.localsnapshots} local Time Machine snapshots.` : ""}`)}
+      ${explain("Each chart is one folder's size at each scan (the Mac scans every few hours). The figure is its size now; the change is since the first scan in the period.", "A folder that keeps growing is what fills the disk: Docker images, Xcode build files and Downloads are the usual ones. The ones that could be cleaned up show what the person could get back today.")}
+      <h3>Biggest folders</h3><div class="folds">${foldTiles(scans, "folders", 12)}</div>
+      <h3>Could be cleaned up</h3><div class="folds">${foldTiles(scans, "recoverable", 8) || `<p class="empty">Nothing.</p>`}</div></div>` : ""}`;
   wireDiagnosis(); wireSlowdown();
   const C = n => css(n);
   const H = 170;
@@ -1243,6 +1260,11 @@ async function macView(serial) {
   lineChart($("#c-swap"), [{ name: "Swapped in", color: C("--bad"), unit: " MB", points: S("swapin") }], { min: 0, fmt: f0, height: H });
   lineChart($("#c-disk"), [...(diskTotal ? [{ name: "Used", color: C("--heat"), unit: " GB", points: S("free_gb").map(([t, v]) => [t, v == null || isNaN(v) ? null : diskTotal - v]) }] : []),
     { name: "Free", color: C("--good"), unit: " GB", points: S("free_gb") }], { min: 0, max: diskTotal || undefined, fmt: f0, height: H });
+  view().querySelectorAll("[data-fold]").forEach(el => {
+    const [kind, k] = el.dataset.fold.split(":");
+    const pts = scans.map(x => [x.t, num(x[kind][k])]).filter(p => p[1] != null && !isNaN(p[1]));
+    lineChart(el, [{ name: folder(k), color: C(kind === "folders" ? "--accent" : "--good"), unit: " GB", points: pts }], { min: 0, fmt: f0, height: 96, compact: false, gap: 4 * 86400000 });
+  });
   lineChart($("#c-bat"), [{ name: "Battery", color: C("--good"), unit: "%", points: S("battery") }, { name: "Power", color: C("--heat"), unit: " W", points: S("watts") }], { min: 0, fmt: f0, height: H });
   lineChart($("#c-net"), [{ name: "Internet", color: C("--net"), unit: " ms", points: S("lat") }, { name: "Router", color: C("--lan"), unit: " ms", points: S("lan") }], { min: 0, fmt: f0, height: H,
     extra: t => { const r = tl.find(r => +r.t === t); return r ? `<div>${esc(r.link === "wifi" ? "Wi-Fi" : r.link || "")}${r.vpn ? " via " + esc(r.vpn) : ""}${num(r.loss) ? `, ${f1(num(r.loss))}% loss` : ""}</div>` : ""; } });

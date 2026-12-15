@@ -177,6 +177,34 @@ AU = (datetime.max.replace(tzinfo=timezone.utc),) * 2   # Microsoft AutoUpdate s
 LOOP = datetime.max.replace(tzinfo=timezone.utc)          # jamf policy loop from here
 
 
+def folders(m, t0, dev):
+    """The folder scan's sizes (GB): the same folders on each scan, changing the way real ones do.
+    Each Mac's own random start, then by the day: Docker, Xcode's build files and Downloads grow,
+    Trash fills and is emptied, caches build up and are cleared, the rest creep up slowly."""
+    fr = random.Random(m["id"] + "folders")
+    start = {"downloads": fr.uniform(1, 30), "desktop": fr.uniform(.1, 8), "documents": fr.uniform(2, 55),
+             "trash": fr.uniform(0, 6), "caches": fr.uniform(2, 15), "mail": fr.uniform(0, 14),
+             "movies": fr.uniform(0, 28), "pictures": fr.uniform(0, 38),
+             **({"docker": fr.uniform(20, 70), "derivedData": fr.uniform(5, 40), "simulators": fr.uniform(5, 35),
+                 "homebrew": fr.uniform(1, 8), "npm": fr.uniform(1, 10)} if dev else {})}
+    grow = {"downloads": fr.uniform(.1, 1.2), "docker": fr.uniform(.5, 4), "derivedData": fr.uniform(.4, 3),
+            "documents": fr.uniform(0, .4), "pictures": fr.uniform(0, .3), "mail": fr.uniform(0, .08),
+            "npm": fr.uniform(0, .3), "simulators": fr.uniform(0, .5)}
+    d = (t0 - datetime(2026, 1, 1, tzinfo=timezone.utc)).total_seconds() / 86400
+    out = {}
+    for k, v in start.items():
+        if k == "trash":       # fills over about 5 days, then emptied
+            v += 2.4 * ((d + fr.uniform(0, 5)) % 5)
+        elif k == "caches":    # builds up over about 9 days, then cleared back
+            v += 1.5 * ((d + fr.uniform(0, 9)) % 9)
+        elif k == "derivedData":  # grows until Xcode's build files are deleted, every 3 weeks or so
+            v += grow[k] * ((d + fr.uniform(0, 21)) % 21)
+        else:
+            v += grow.get(k, .01) * (d % 60)
+        out[k] = r(v + 0.15 * math.sin(d * 3 + len(k)))
+    return out
+
+
 def window(m, t0, rnd, state, outage):
     local = t0.astimezone(SAST)
     p = PERSONAS[m["persona"]]
@@ -267,12 +295,7 @@ def window(m, t0, rnd, state, outage):
         dev = m["persona"] == "developer"
         state["scanAt"] = t0
         storage["scan"] = {"at": t0.strftime("%Y-%m-%dT%H:%M:%SZ"), "fullDiskAccess": rnd.random() < .7,
-                         "folders": {k: r(v) for k, v in {
-                             "downloads": rnd.uniform(1, 40), "desktop": rnd.uniform(.1, 8), "documents": rnd.uniform(2, 60),
-                             "trash": rnd.uniform(0, 12), "caches": rnd.uniform(2, 25), "mail": rnd.uniform(0, 15),
-                             "movies": rnd.uniform(0, 30), "pictures": rnd.uniform(0, 40),
-                             **({"docker": rnd.uniform(20, 90), "derivedData": rnd.uniform(5, 60), "simulators": rnd.uniform(5, 40),
-                                 "homebrew": rnd.uniform(1, 8), "npm": rnd.uniform(1, 12)} if dev else {})}.items()},
+                         "folders": folders(m, t0, dev),
                          "recoverable": {k: {"count": rnd.randint(0, 40), "gb": r(rnd.uniform(0, g))} for k, g in {
                              "downloads": 20, "installers": 6, "movies": 15, "unusedApps": 10,
                              "nodeModules": 25 if dev else 0, "photoFolders": 8}.items()},

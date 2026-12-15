@@ -873,3 +873,12 @@ select:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 40%, 
   .card { box-shadow: none; break-inside: avoid; page-break-inside: avoid; }
   main#view { padding: 0; max-width: none; }
 }
+
+/* Storage scan: one small chart a folder */
+.folds { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 8px 0 18px; }
+.fold { border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 12px 4px; }
+.fold-head { display: flex; align-items: baseline; gap: 8px; }
+.fold-head span { flex: 1; font-weight: 600; }
+.fold-head em { font-style: normal; font-weight: 600; font-size: 14px; }
+.fold-head em:not(.good):not(.warn):not(.bad) { color: var(--muted); }
+@media print { .fold { break-inside: avoid; } }
