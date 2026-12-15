@@ -52,6 +52,7 @@ Resources:
           - {Id: athena, Status: Enabled, Prefix: athena/, ExpirationInDays: 7}
           - {Id: pq, Status: Enabled, Prefix: pq/dt, ExpirationInDays: !Ref KeepDays}
           - {Id: pqtmp, Status: Enabled, Prefix: pqtmp/, ExpirationInDays: 1}
+          - {Id: cache, Status: Enabled, Prefix: cache/, ExpirationInDays: 1}
   BucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:
@@ -335,6 +336,8 @@ Resources:
                 Action: "s3:GetObject"
                 Resource: [!Sub "${Bucket.Arn}/merged/*", !Sub "${Bucket.Arn}/pq/*", !Sub "${Bucket.Arn}/directory/*", !Sub "${Bucket.Arn}/athena/*"]
               - {Effect: Allow, Action: ["s3:PutObject", "s3:AbortMultipartUpload"], Resource: !Sub "${Bucket.Arn}/athena/*"}
+              # Saved answers (api.py cache_get/cache_put).
+              - {Effect: Allow, Action: ["s3:GetObject", "s3:PutObject"], Resource: !Sub "${Bucket.Arn}/cache/*"}
               # The company's own security tools, kept and changed from the Security page.
               - {Effect: Allow, Action: ["s3:GetObject", "s3:PutObject"], Resource: !Sub "${Bucket.Arn}/config/*"}
               - {Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: !Ref SessionSecret}

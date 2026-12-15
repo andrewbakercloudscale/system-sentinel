@@ -26,6 +26,7 @@ shows the score and the cause that cost the most points, so "slow" always comes 
   DNS      up to 15: failed or slow lookups
 """
 import base64
+import gzip
 import hashlib
 import hmac
 import json
@@ -655,6 +656,37 @@ def signed_in(event):
     return None
 
 
+# ---- Saved answers: whole responses in S3 (cache/, kept a day), and in this Lambda's memory ----
+CACHE_TTL = 600
+_mem = {}
+
+
+def cache_get(key, ttl):
+    hit = _mem.get(key)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    try:
+        o = s3.get_object(Bucket=BUCKET, Key=key)
+        if time.time() - o["LastModified"].timestamp() >= ttl:
+            return None
+        out = json.loads(gzip.decompress(o["Body"].read()))
+        _mem[key] = (o["LastModified"].timestamp(), out)
+        return out
+    except Exception:  # noqa: BLE001 - not saved yet (or unreadable): ask Athena
+        return None
+
+
+def cache_put(key, out):
+    if len(_mem) > 200:
+        _mem.clear()
+    _mem[key] = (time.time(), out)
+    try:
+        s3.put_object(Bucket=BUCKET, Key=key, Body=gzip.compress(json.dumps(out).encode()),
+                      ContentType="application/json", ContentEncoding="gzip")
+    except Exception as e:  # noqa: BLE001 - the answer still goes back
+        print(json.dumps({"cache_put": str(e)[:200]}))
+
+
 def handler(event, context):
     if not signed_in(event):
         return reply(401, {"error": "signed out"})
@@ -724,12 +756,18 @@ def handler(event, context):
     else:
         return reply(404, {"error": "unknown"})
     started = time.time()
-    try:
-        with ThreadPoolExecutor(len(queries)) as pool:
-            out = dict(zip(queries, pool.map(run, queries.values())))
-    except Exception as e:  # noqa: BLE001 - shown to the signed-in admin as is
-        print(json.dumps({"path": path, "error": str(e)}))
-        return reply(500, {"error": str(e)})
+    # The same questions (the SQL is rounded to 10 minutes) get the saved answer for a while.
+    ttl = 120 if path == "urgent" else CACHE_TTL
+    key = "cache/" + hashlib.sha256(json.dumps(queries, sort_keys=True).encode()).hexdigest() + ".json.gz"
+    out = cache_get(key, ttl)
+    if out is None:
+        try:
+            with ThreadPoolExecutor(len(queries)) as pool:
+                out = dict(zip(queries, pool.map(run, queries.values())))
+        except Exception as e:  # noqa: BLE001 - shown to the signed-in admin as is
+            print(json.dumps({"path": path, "error": str(e)}))
+            return reply(500, {"error": str(e)})
+        cache_put(key, out)
     if path == "security":
         out["custom"] = custom
     out["meta"] = {"days": days, "by": by, "timeZone": TZ, "seconds": round(time.time() - started, 1),
