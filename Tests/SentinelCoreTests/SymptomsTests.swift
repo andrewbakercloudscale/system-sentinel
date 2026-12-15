@@ -146,6 +146,9 @@ final class SymptomsTests: XCTestCase {
         XCTAssertTrue(c[0].title.contains("30 Hz"))
         XCTAssertTrue(c[1].title.contains("full resolution"))
         XCTAssertTrue(c[2].title.contains("only one external"))
+        // The MacBook Neo's A18 Pro drives one external display too; the M4 drives more.
+        XCTAssertTrue(DisplaySetup(displays: [], devices: [], chip: "Apple A18 Pro").oneExternalOnly)
+        XCTAssertFalse(DisplaySetup(displays: [], devices: [], chip: "Apple M4").oneExternalOnly)
         v.displaySetup = DisplaySetup(displays: [], devices: ["CalDigit TS4"], chip: "Apple M4")
         let none = Diagnose.checks(.display, v)
         XCTAssertEqual(none.first?.title, "No external display found")
