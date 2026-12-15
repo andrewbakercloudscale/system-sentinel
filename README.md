@@ -162,6 +162,43 @@ Every screen has its own dark design.
 
 ![Trends page in dark mode](docs/images/trends-dark.png)
 
+## For companies (Enterprise)
+
+Roll System Sentinel out to your company's Macs through MDM (Jamf, Intune, Kandji/Iru, Mosyle,
+Workspace ONE or similar) and, if you want it, run **System Sentinel Fleet**: a web console in
+**your own AWS account** that shows how every Mac copes with its person's work. Each Mac writes
+straight to a bucket you own; nothing about your Macs is sent to anyone else.
+
+**Step-by-step setup guide: [cloudscale.consulting/system-sentinel/enterprise/](https://cloudscale.consulting/system-sentinel/enterprise/)**
+
+In short:
+
+1. **Deploy the console** with `metrics/setup-aws.sh --region R --ca-cert issuing-ca.pem`
+   (plus `--domain`, `--mail-from`, `--time-zone`, `--admin-email`; `--pilot-ca` for a few Macs
+   without MDM). It creates everything and prints the DNS records to add.
+2. **Sign in** with the one-time invite link it prints, then a passkey (or a 6-digit code by
+   email). Invite and remove people with `--site-only --invite E` / `--remove E`. No passwords.
+3. **Upload the people directory**, a CSV of `serial,person,department,office`, to
+   `directory/people.csv` in the bucket. Every page can then group by office or department.
+4. **Configure the Macs:** `metrics/make-setup.sh --mdm jamf|intune|kandji|mosyle|workspaceone|other
+   --issuer "Your issuing CA"` writes the settings profile; your MDM issues each Mac a certificate
+   named after its serial; push [SystemSentinel-Managed.mobileconfig](docs/SystemSentinel-Managed.mobileconfig),
+   the `.pkg` from the releases, and optionally a privacy profile from `scripts/make-pppc.sh`.
+5. **Mark your security tools** on the console's Security page ("Your security tools"): 46
+   are known by name; add your own by part of the program's name. Macs never send paths, so
+   matching is by name only.
+6. **Roll out:** a pilot of 10 to 20 Macs for a week, then waves of about 10%, 40% and the rest.
+
+What a Mac sends, and never sends (web addresses, window titles, file paths, command lines, the
+Wi-Fi network's name, IP addresses), anonymous IDs with support codes, costs, updates,
+troubleshooting and uninstall are all in the guide.
+
+Docs in this repository: [managed settings and network traffic](docs/ENTERPRISE.md),
+[rollout checklist](docs/ROLLOUT.md), [self-hosting: your own bucket, build and
+signature](docs/SELF-HOSTING.md). The fleet console's code (`metrics/`, with its full install
+guide `metrics/INSTALL-AWS.md`) is on the `metrics` branch for now, until it joins a release;
+fleet metrics need an app version that includes them (Settings shows a **Fleet metrics** card).
+
 ## Things to know
 
 **Figures**
