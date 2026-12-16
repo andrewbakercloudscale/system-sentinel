@@ -1,3 +1,4 @@
+import AppKit
 import Charts
 import SentinelCore
 import SwiftUI
@@ -6,10 +7,12 @@ import SwiftUI
 /// each. Connections open, new, short-lived, cut off, attempts with no answer, data each way,
 /// data resent, duplicate or out-of-order data, zero windows and round trips.
 struct NetWatchLive: View {
-    let watch: NetWatch.Watch
+    @ObservedObject var store: NetWatchStore
+    @State private var shown: NetWatch.Metric?
+    private var watch: NetWatch.Watch { store.watch }
 
     private struct Metric: Identifiable {
-        let id: String
+        let id: NetWatch.Metric
         let title: String
         let value: String
         let color: Color
@@ -24,28 +27,28 @@ struct NetWatchLive: View {
         let count: (KeyPath<NetWatch.Sample, Int>) -> [Double] = { k in s.map { Double($0[keyPath: k]) } }
         let bad = Theme.heat(100), warn = Theme.heat(70), calm = Tab.network.color
         let metrics = [
-            Metric(id: "open", title: "Connections open", value: "\(t.open)", color: calm, points: count(\.open),
+            Metric(id: .open, title: "Connections open", value: "\(t.open)", color: calm, points: count(\.open),
                    tip: "TCP connections open across every app, at each reading"),
-            Metric(id: "new", title: "New connections", value: "\(t.new)", color: calm, points: count(\.new),
+            Metric(id: .new, title: "New connections", value: "\(t.new)", color: calm, points: count(\.new),
                    tip: "Connections opened during the check"),
-            Metric(id: "short", title: "Short-lived", value: "\(t.shortLived)", color: t.shortLived > 20 ? warn : calm, points: count(\.shortLived),
+            Metric(id: .shortLived, title: "Short-lived", value: "\(t.shortLived)", color: t.shortLived > 20 ? warn : calm, points: count(\.shortLived),
                    tip: "Opened and gone within 2 seconds: many of them point to an app retrying, or a proxy or security tool refusing it"),
-            Metric(id: "cut", title: "Cut off (resets)", value: "\(t.cutOff)", color: t.cutOff > 0 ? bad : calm, points: count(\.cutOff),
+            Metric(id: .cutOff, title: "Cut off (resets)", value: "\(t.cutOff)", color: t.cutOff > 0 ? bad : calm, points: count(\.cutOff),
                    tip: "Connections that vanished while open, without the normal close: usually a reset from the server, a firewall, proxy or security tool"),
-            Metric(id: "noanswer", title: "No answer", value: "\(t.noAnswer + t.connecting)", color: t.noAnswer + t.connecting > 0 ? bad : calm,
+            Metric(id: .noAnswer, title: "No answer", value: "\(t.noAnswer + t.connecting)", color: t.noAnswer + t.connecting > 0 ? bad : calm,
                    points: s.map { Double($0.noAnswer + $0.connecting) },
                    tip: "Connection attempts (SYN) still waiting or given up with no reply: dropped by a firewall, or the server is down"),
-            Metric(id: "in", title: "Data in", value: Self.bytes(t.bytesIn), color: calm, points: rate(\.bytesIn),
+            Metric(id: .bytesIn, title: "Data in", value: Self.bytes(t.bytesIn), color: calm, points: rate(\.bytesIn),
                    tip: "Received over TCP during the check; the graph is per second"),
-            Metric(id: "out", title: "Data out", value: Self.bytes(t.bytesOut), color: calm, points: rate(\.bytesOut),
+            Metric(id: .bytesOut, title: "Data out", value: Self.bytes(t.bytesOut), color: calm, points: rate(\.bytesOut),
                    tip: "Sent over TCP during the check; the graph is per second"),
-            Metric(id: "resent", title: "Resent", value: Self.share(t.resent, of: t.bytesOut), color: Self.ratio(t.resent, t.bytesOut) > 0.02 ? bad : Self.ratio(t.resent, t.bytesOut) > 0.01 ? warn : calm,
+            Metric(id: .resent, title: "Resent", value: Self.share(t.resent, of: t.bytesOut), color: Self.ratio(t.resent, t.bytesOut) > 0.02 ? bad : Self.ratio(t.resent, t.bytesOut) > 0.01 ? warn : calm,
                    points: rate(\.resent), tip: "Data this Mac had to send again because it was lost on the way (retransmits). Under 1% is normal"),
-            Metric(id: "dupe", title: "Duplicate / out of order", value: Self.share(t.duplicates, of: t.bytesIn), color: Self.ratio(t.duplicates, t.bytesIn) > 0.02 ? warn : calm,
+            Metric(id: .duplicates, title: "Duplicate / out of order", value: Self.share(t.duplicates, of: t.bytesIn), color: Self.ratio(t.duplicates, t.bytesIn) > 0.02 ? warn : calm,
                    points: rate(\.duplicates), tip: "Data that arrived twice or out of order: loss or reordering on the way in"),
-            Metric(id: "zero", title: "Zero window", value: "\(t.zeroWindow)", color: t.zeroWindow > 0 ? warn : calm, points: count(\.zeroWindow),
+            Metric(id: .zeroWindow, title: "Zero window", value: "\(t.zeroWindow)", color: t.zeroWindow > 0 ? warn : calm, points: count(\.zeroWindow),
                    tip: "Open connections whose other end takes no more data right now (most at once)"),
-            Metric(id: "rtt", title: "Round trip", value: t.rttMS.map { "\(Int($0)) ms" } ?? "–", color: (t.rttMS ?? 0) >= 400 ? bad : (t.rttMS ?? 0) >= 150 ? warn : calm,
+            Metric(id: .rtt, title: "Round trip", value: t.rttMS.map { "\(Int($0)) ms" } ?? "–", color: (t.rttMS ?? 0) >= 400 ? bad : (t.rttMS ?? 0) >= 150 ? warn : calm,
                    points: s.map { $0.rttMS ?? 0 }, tip: "The middle round trip time of the open connections, as the system measures it"),
         ]
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 10)], spacing: 10) {
@@ -54,8 +57,20 @@ struct NetWatchLive: View {
     }
 
     private func tile(_ m: Metric) -> some View {
+        Button { shown = m.id } label: { tileBody(m) }
+            .buttonStyle(.plain)
+            .popover(isPresented: Binding(get: { shown == m.id }, set: { if !$0 { shown = nil } }), arrowEdge: .bottom) {
+                NetWatchDetails(store: store, metric: m.id, title: m.title, meaning: m.tip, color: m.color)
+            }
+    }
+
+    private func tileBody(_ m: Metric) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(m.title).font(.callout).foregroundStyle(.secondary)
+            HStack {
+                Text(m.title).font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Image(systemName: "tablecells").font(.callout).foregroundStyle(Tab.network.color)
+            }
             Text(m.value).font(.title3.weight(.bold)).monospacedDigit().foregroundStyle(m.color == Tab.network.color ? .primary : m.color)
             Chart(Array(m.points.enumerated()), id: \.offset) { p in
                 AreaMark(x: .value("t", p.offset), y: .value("v", p.element))
@@ -69,13 +84,158 @@ struct NetWatchLive: View {
             .frame(height: 30)
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
-        .tip(m.tip)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(shown == m.id ? 0.12 : 0.06)))
+        .contentShape(Rectangle())
+        .tip(m.tip + ". Click for the connections behind it.")
     }
 
     static func bytes(_ b: UInt64) -> String { ReportDocument.bytes(b) }
     static func ratio(_ a: UInt64, _ b: UInt64) -> Double { b == 0 ? 0 : Double(a) / Double(b) }
     static func share(_ a: UInt64, of b: UInt64) -> String {
         a == 0 ? "0" : "\(bytes(a)) · " + String(format: "%.1f%%", ratio(a, b) * 100)
+    }
+}
+
+/// The connections behind one graph: which app, which server, which port, and the figures that put it there.
+struct NetWatchDetails: View {
+    @ObservedObject var store: NetWatchStore
+    let metric: NetWatch.Metric
+    let title: String
+    let meaning: String
+    let color: Color
+
+    private struct Line: Identifiable {
+        let id: String
+        let conn: NetWatch.Conn
+        let isNew: Bool
+    }
+
+    var body: some View {
+        let conns = store.watch.details(metric)
+        let started = store.watch.started
+        let lines = conns.prefix(500).map { c in
+            Line(id: c.first.key, conn: c, isNew: started.map { c.firstAt > $0 } ?? false)
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.title3.weight(.bold)).foregroundStyle(color == Tab.network.color ? .primary : color)
+                Text("\(conns.count) connection\(conns.count == 1 ? "" : "s")").font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                RowButton(title: "Copy table", symbol: "doc.on.doc", color: Tab.network.color) { copy(lines) }
+            }
+            Text(meaning).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if lines.isEmpty {
+                Text("No connections behind this graph yet.").font(.callout).padding(.vertical, 20)
+            } else {
+                Table(lines) {
+                    TableColumn("Application") { l in Text(app(l.conn)).help(program(l.conn)) }.width(min: 120, ideal: 170)
+                    TableColumn(figureTitle) { l in Text(figure(l)).monospacedDigit().foregroundStyle(color == Tab.network.color ? .primary : color) }.width(min: 70, ideal: 90)
+                    TableColumn("Server") { l in Text(server(l.conn)).textSelection(.enabled) }.width(min: 140, ideal: 240)
+                    TableColumn("Network owner") { l in Text(owner(l.conn)) }.width(min: 100, ideal: 170)
+                    TableColumn("Port") { l in Text(port(l.conn)) }.width(min: 60, ideal: 90)
+                    TableColumn("Local port") { l in Text("\(l.conn.first.localPort)").monospacedDigit() }.width(min: 50, ideal: 70)
+                    TableColumn("State") { l in Text(state(l.conn)) }.width(min: 70, ideal: 100)
+                    TableColumn("Opened") { l in Text(l.isNew ? Self.clock.string(from: l.conn.firstAt) : "before the check").monospacedDigit() }.width(min: 70, ideal: 100)
+                    TableColumn("Data in / out") { l in Text("\(NetWatchLive.bytes(l.conn.received(new: l.isNew))) / \(NetWatchLive.bytes(l.conn.sent(new: l.isNew)))").monospacedDigit() }.width(min: 90, ideal: 130)
+                    TableColumn("Round trip") { l in Text(rtt(l.conn)).monospacedDigit() }.width(min: 60, ideal: 80)
+                }
+                .frame(minHeight: 260)
+                if conns.count > lines.count { Text("Showing the first \(lines.count).").font(.callout).foregroundStyle(.secondary) }
+            }
+        }
+        .padding(14)
+        .frame(width: 1180, height: 520)
+        .onAppear { store.explain(conns) }
+    }
+
+    private static let clock: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f }()
+
+    private var figureTitle: String {
+        switch metric {
+        case .open, .new: "Lasted"
+        case .shortLived: "Lasted"
+        case .cutOff: "Cut off at"
+        case .noAnswer: "Waited"
+        case .bytesIn: "Received"
+        case .bytesOut: "Sent"
+        case .resent: "Resent"
+        case .duplicates: "Duplicate"
+        case .zeroWindow: "Zero window"
+        case .rtt: "Worst trip"
+        }
+    }
+
+    private func figure(_ l: Line) -> String {
+        let c = l.conn
+        switch metric {
+        case .open, .new, .shortLived: return Self.lasted(c.lastAt.timeIntervalSince(c.firstAt), ongoing: c.last.state != "Gone")
+        case .cutOff: return Self.clock.string(from: c.lastAt)
+        case .noAnswer: return "\(max(c.synSeconds, 1)) s"
+        case .bytesIn: return NetWatchLive.bytes(c.received(new: l.isNew))
+        case .bytesOut: return NetWatchLive.bytes(c.sent(new: l.isNew))
+        case .resent: return NetWatchLive.bytes(c.resent) + (c.sent > 0 ? String(format: " · %.1f%%", Double(c.resent) / Double(c.sent) * 100) : "")
+        case .duplicates: return NetWatchLive.bytes(c.duplicates)
+        case .zeroWindow: return "\(c.zeroWindowSeconds) s"
+        case .rtt: return c.worstRTT.map { "\(Int($0)) ms" } ?? "–"
+        }
+    }
+
+    private static func lasted(_ t: TimeInterval, ongoing: Bool) -> String {
+        let s = Int(t.rounded())
+        let v = s < 60 ? "\(s) s" : "\(s / 60) min \(s % 60) s"
+        return ongoing ? v + "+" : v
+    }
+
+    private func app(_ c: NetWatch.Conn) -> String {
+        guard let p = store.programs[c.first.pid] else { return c.first.process }
+        return p.app ?? p.program
+    }
+
+    private func program(_ c: NetWatch.Conn) -> String {
+        let p = store.programs[c.first.pid]
+        return "\(p?.program ?? c.first.process), pid \(c.first.pid)"
+    }
+
+    private func server(_ c: NetWatch.Conn) -> String {
+        let h = c.first.remoteHost
+        return store.names[h].map { "\(h)  \($0)" } ?? h
+    }
+
+    private func owner(_ c: NetWatch.Conn) -> String {
+        guard let o = store.owners[c.first.remoteHost] else { return DNSMap.isPrivate(c.first.remoteHost) ? "Local network" : "–" }
+        return o.label + (o.country.isEmpty ? "" : " (\(o.country))")
+    }
+
+    private func port(_ c: NetWatch.Conn) -> String {
+        let p = c.first.remotePort
+        return NetWatch.service(port: p).map { "\(p) \($0)" } ?? "\(p)"
+    }
+
+    private func state(_ c: NetWatch.Conn) -> String {
+        if c.vanishedOpen { return "Cut off" }
+        if c.vanishedConnecting { return "No answer" }
+        switch c.last.state {
+        case "Gone": return "Closed"
+        case "Established": return "Open"
+        case "SynSent": return "Connecting"
+        default: return c.last.state
+        }
+    }
+
+    private func rtt(_ c: NetWatch.Conn) -> String {
+        guard let r = c.last.rttMS ?? c.worstRTT else { return "–" }
+        return "\(Int(r)) ms"
+    }
+
+    private func copy(_ lines: [Line]) {
+        var s = ["Application", "Program", figureTitle, "Server", "Server name", "Network owner", "Port", "Local port", "State", "Opened", "Data in", "Data out", "Round trip"].joined(separator: "\t") + "\n"
+        for l in lines {
+            let c = l.conn
+            s += [app(c), program(c), figure(l), c.first.remoteHost, store.names[c.first.remoteHost] ?? "", owner(c), port(c), "\(c.first.localPort)",
+                  state(c), l.isNew ? Self.clock.string(from: c.firstAt) : "before the check",
+                  NetWatchLive.bytes(c.received(new: l.isNew)), NetWatchLive.bytes(c.sent(new: l.isNew)), rtt(c)].joined(separator: "\t") + "\n"
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(s, forType: .string)
     }
 }

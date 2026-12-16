@@ -191,5 +191,13 @@ final class NetWatchTests: XCTestCase {
         XCTAssertEqual(t.cutOff, 1)
         XCTAssertEqual(t.bytesIn, 510)
         XCTAssertEqual(t.zeroWindow, 1)
+        XCTAssertEqual(w.details(.cutOff).map(\.first.remotePort), [443])
+        XCTAssertEqual(w.details(.cutOff).first?.first.remoteHost, "52.1.1.3")
+        XCTAssertEqual(w.details(.noAnswer).first?.first.remoteHost, "52.1.1.4")
+        XCTAssertEqual(w.details(.shortLived).count, 2)
+        XCTAssertEqual(w.details(.resent).first?.first.remoteHost, "52.1.1.2")
+        XCTAssertEqual(w.details(.zeroWindow).count, 1)
+        XCTAssertEqual(w.details(.open).map(\.first.remoteHost), ["52.1.1.2"])
+        XCTAssertEqual(w.details(.bytesIn).first?.first.remoteHost, "52.1.1.2")
     }
 }

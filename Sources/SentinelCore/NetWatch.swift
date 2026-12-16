@@ -127,6 +127,9 @@ public enum NetWatch {
         public var sent: UInt64 { last.bytesOut &- first.bytesOut }
         public var received: UInt64 { last.bytesIn &- first.bytesIn }
         public var duplicates: UInt64 { (last.dupeIn &- first.dupeIn) &+ (last.outOfOrderIn &- first.outOfOrderIn) }
+        /// A connection opened during the watch counts all its data; one already open, only what moved since.
+        public func received(new: Bool) -> UInt64 { new ? last.bytesIn : received }
+        public func sent(new: Bool) -> UInt64 { new ? last.bytesOut : sent }
 
         /// What went wrong with it, if anything.
         public var kinds: Set<Kind> {
@@ -139,6 +142,12 @@ public enum NetWatch {
             if let r = worstRTT, r >= 400 { k.insert(.slow) }
             return k
         }
+    }
+
+    /// The live graphs, each with the connections behind it.
+    public enum Metric: String, CaseIterable, Sendable, Identifiable {
+        case open, new, shortLived, cutOff, noAnswer, bytesIn, bytesOut, resent, duplicates, zeroWindow, rtt
+        public var id: String { rawValue }
     }
 
     static let openStates: Set<String> = ["Established", "SynReceived"]
@@ -234,6 +243,26 @@ public enum NetWatch {
             }
             if !rtts.isEmpty { rtts.sort(); sample.rttMS = rtts[rtts.count / 2] }
             samples.append(sample)
+        }
+
+        /// The connections behind one graph, the ones that count most first.
+        public func details(_ m: Metric) -> [Conn] {
+            let all = Array(conns.values)
+            let isNew: (Conn) -> Bool = { c in started.map { c.firstAt > $0 } ?? false }
+            let gone: (Conn) -> Bool = { $0.last.state == "Gone" }
+            switch m {
+            case .open: return all.filter { NetWatch.openStates.contains($0.last.state) }.sorted { $0.sent &+ $0.received > $1.sent &+ $1.received }
+            case .new: return all.filter(isNew).sorted { $0.firstAt > $1.firstAt }
+            case .shortLived: return all.filter { isNew($0) && gone($0) && $0.lastAt.timeIntervalSince($0.firstAt) <= 2 }.sorted { $0.lastAt > $1.lastAt }
+            case .cutOff: return all.filter(\.vanishedOpen).sorted { $0.lastAt > $1.lastAt }
+            case .noAnswer: return all.filter { !$0.seenOpen && ($0.vanishedConnecting || $0.last.state == "SynSent") }.sorted { $0.synSeconds > $1.synSeconds }
+            case .bytesIn: return all.filter { $0.received > 0 || (isNew($0) && $0.last.bytesIn > 0) }.sorted { $0.received(new: isNew($0)) > $1.received(new: isNew($1)) }
+            case .bytesOut: return all.filter { $0.sent > 0 || (isNew($0) && $0.last.bytesOut > 0) }.sorted { $0.sent(new: isNew($0)) > $1.sent(new: isNew($1)) }
+            case .resent: return all.filter { $0.resent > 0 }.sorted { $0.resent > $1.resent }
+            case .duplicates: return all.filter { $0.duplicates > 0 }.sorted { $0.duplicates > $1.duplicates }
+            case .zeroWindow: return all.filter { $0.zeroWindowSeconds > 0 }.sorted { $0.zeroWindowSeconds > $1.zeroWindowSeconds }
+            case .rtt: return all.filter { $0.worstRTT != nil }.sorted { ($0.worstRTT ?? 0) > ($1.worstRTT ?? 0) }
+            }
         }
 
         /// Totals over the watch, for the figures beside the graphs.

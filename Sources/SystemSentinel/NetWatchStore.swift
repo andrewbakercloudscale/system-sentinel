@@ -191,6 +191,26 @@ final class NetWatchStore: ObservableObject {
         }
     }
 
+    /// For the table behind a graph: the program's full name and the server's name and owner,
+    /// for the connections shown (at most 60 looked up at once).
+    func explain(_ conns: [NetWatch.Conn]) {
+        let gen = generation
+        var hosts: [String] = []
+        for c in conns.prefix(60) {
+            if programs[c.first.pid] == nil { programs[c.first.pid] = NetWatch.identify(pid: c.first.pid, process: c.first.process) }
+            if lookedUp.insert(c.first.remoteHost).inserted { hosts.append(c.first.remoteHost) }
+        }
+        guard !hosts.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            let (n, o) = await Self.lookUp(hosts)
+            await MainActor.run {
+                guard self.generation == gen else { return }
+                self.names.merge(n) { a, _ in a }
+                self.owners.merge(o) { a, _ in a }
+            }
+        }
+    }
+
     private var pcap: Data?
     private var lastLink = NetworkLink()
 
@@ -365,7 +385,7 @@ struct NetWatchCard: View {
             captureRow
             if store.sendsToSupport, let u = FleetUploader.current { SupportSendRow(uploader: u, store: store) }
             if store.running { progress }
-            if store.phase != .idle && !store.watch.samples.isEmpty { NetWatchLive(watch: store.watch) }
+            if store.phase != .idle && !store.watch.samples.isEmpty { NetWatchLive(store: store) }
             if store.phase != .idle { results }
         }
         .onAppear { store.refreshHelper() }
