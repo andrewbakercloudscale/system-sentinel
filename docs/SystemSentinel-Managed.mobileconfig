@@ -51,6 +51,9 @@
             <!-- With MetricsAnonymous true, set a secret of your own:
             <key>MetricsAnonymousSalt</key><string>a long random string</string>
             -->
+            <!-- Set up the packet capture helper at launch (it is approved by the Label rule below):
+            <key>PacketCapture</key><true/>
+            -->
             <key>MetricsUploadMinutes</key><integer>2</integer>
             <key>MetricsQueueDays</key><integer>7</integer>
         </dict>
@@ -66,6 +69,13 @@
                     <key>RuleType</key><string>BundleIdentifier</string>
                     <key>RuleValue</key><string>consulting.cloudscale.systemsentinel</string>
                     <key>Comment</key><string>System Sentinel</string>
+                </dict>
+                <!-- The packet capture helper (docs/ENTERPRISE.md, "Network fault check and
+                     packet capture"): approved here, so no one is asked for an admin password. -->
+                <dict>
+                    <key>RuleType</key><string>Label</string>
+                    <key>RuleValue</key><string>consulting.cloudscale.systemsentinel.capture</string>
+                    <key>Comment</key><string>System Sentinel packet capture helper</string>
                 </dict>
             </array>
         </dict>

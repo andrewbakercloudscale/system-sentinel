@@ -22,6 +22,11 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/SystemSentinel"
 # The MCP server for AI assistants (Sources/SentinelMCP): read-only, run by the assistant, not by the app.
 cp "$(dirname "$BIN")/SentinelMCP" "$APP/Contents/MacOS/sentinel-mcp"
+# The packet capture helper (Sources/SentinelCapture): a root daemon, registered only when the
+# user asks and an admin approves (or MDM pre-approves). Fixed capture, no arguments.
+cp "$(dirname "$BIN")/SentinelCapture" "$APP/Contents/MacOS/sentinel-capture"
+mkdir -p "$APP/Contents/Library/LaunchDaemons"
+cp Resources/CaptureDaemon.plist "$APP/Contents/Library/LaunchDaemons/consulting.cloudscale.systemsentinel.capture.plist"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # 0.8.43's login agent, no longer registered: kept so LoginItem.settle can remove it.
@@ -32,6 +37,7 @@ echo "== sign: $SENTINEL_SIGN_ID"
 # Hardened runtime: nothing can inject code and borrow the app's privacy permissions.
 # The helper first (nested code is signed inside out), with no entitlements: it needs none.
 codesign --force --options runtime --identifier consulting.cloudscale.systemsentinel.mcp --sign "$SENTINEL_SIGN_ID" "$APP/Contents/MacOS/sentinel-mcp"
+codesign --force --options runtime --identifier consulting.cloudscale.systemsentinel.capture --sign "$SENTINEL_SIGN_ID" "$APP/Contents/MacOS/sentinel-capture"
 codesign --force --options runtime --entitlements Resources/SystemSentinel.entitlements --sign "$SENTINEL_SIGN_ID" "$APP"
 codesign --verify "$APP"
 

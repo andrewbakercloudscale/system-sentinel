@@ -62,6 +62,12 @@ done
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" dist
 cp "$BIN" "$APP/Contents/MacOS/SystemSentinel"
+# Helpers, signed inside out below: the MCP server for AI assistants, and the packet capture
+# daemon (registered only when a user turns packet capture on and an admin or MDM approves).
+cp "$(dirname "$BIN")/SentinelMCP" "$APP/Contents/MacOS/sentinel-mcp"
+cp "$(dirname "$BIN")/SentinelCapture" "$APP/Contents/MacOS/sentinel-capture"
+mkdir -p "$APP/Contents/Library/LaunchDaemons"
+cp Resources/CaptureDaemon.plist "$APP/Contents/Library/LaunchDaemons/consulting.cloudscale.systemsentinel.capture.plist"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # 0.8.43's login agent, no longer registered: kept so LoginItem.settle can remove it.
@@ -73,6 +79,9 @@ if [[ -n "${DEVELOPER_ID:-}" ]]; then
     # A secure timestamp only from Apple-issued certificates; a company's own CA has no server for it.
     TS=()
     security find-identity -p codesigning 2>/dev/null | grep -F "$DEVELOPER_ID" | grep -q '"Developer ID Application' && TS=(--timestamp)
+    for h in mcp capture; do
+        codesign --force --options runtime ${TS[@]+"${TS[@]}"} --identifier "consulting.cloudscale.systemsentinel.$h" --sign "$DEVELOPER_ID" "$APP/Contents/MacOS/sentinel-$h"
+    done
     codesign --force --options runtime ${TS[@]+"${TS[@]}"} --entitlements Resources/SystemSentinel.entitlements --sign "$DEVELOPER_ID" "$APP"
     codesign --verify --strict --verbose=2 "$APP"
     if [[ -n "${NOTARY_PROFILE:-}" && -n "${TS[*]:-}" ]]; then
@@ -101,6 +110,9 @@ else
     fi
     echo "== sign: $SENTINEL_SIGN_ID (no DEVELOPER_ID: users need xattr -dr com.apple.quarantine)"
     # Hardened runtime: nothing can inject code and borrow the app's privacy permissions.
+    for h in mcp capture; do
+        codesign --force --options runtime --identifier "consulting.cloudscale.systemsentinel.$h" --sign "$SENTINEL_SIGN_ID" "$APP/Contents/MacOS/sentinel-$h"
+    done
     codesign --force --options runtime --entitlements Resources/SystemSentinel.entitlements --sign "$SENTINEL_SIGN_ID" "$APP"
     codesign --verify --strict "$APP"
 fi

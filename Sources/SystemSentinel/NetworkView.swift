@@ -15,6 +15,7 @@ struct NetworkView: View {
                 InsightList(model: model, only: store.insights, title: "Network issues", focusKey: "net-issues")
                     .id("net-issues")
             }
+            NetWatchCard(network: store).id("net-watch")
             ThroughputChart(store: store)
             AppDataChart(store: store)
             HStack(alignment: .top, spacing: 10) {

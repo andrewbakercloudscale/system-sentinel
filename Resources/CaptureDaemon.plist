@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- The packet capture helper (Sources/SentinelCapture). Registered with SMAppService.daemon
+     only when the user turns on packet capture on the Network tab; an admin approves it once
+     in System Settings > General > Login Items, or MDM pre-approves it (docs/PACKET-CAPTURE.md).
+     Started on demand by launchd when the app calls it, it leaves a minute after. -->
+<dict>
+    <key>Label</key>
+    <string>consulting.cloudscale.systemsentinel.capture</string>
+    <key>BundleProgram</key>
+    <string>Contents/MacOS/sentinel-capture</string>
+    <key>MachServices</key>
+    <dict>
+        <key>consulting.cloudscale.systemsentinel.capture</key>
+        <true/>
+    </dict>
+    <key>ProcessType</key>
+    <string>Adaptive</string>
+    <key>AssociatedBundleIdentifiers</key>
+    <array>
+        <string>consulting.cloudscale.systemsentinel</string>
+    </array>
+</dict>
+</plist>

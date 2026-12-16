@@ -39,6 +39,9 @@ enum Managed {
     /// No admin password prompts at all: no root kills, purge, Low Power Mode, Checkup admin
     /// fixes or removing system launch items, and no sudo commands typed into Terminal.
     static var noAdminActions: Bool { on("DisableAdminActions") }
+    /// The packet capture helper: true sets it up at launch (pre-approve it with a managed login
+    /// item rule for its label, docs/ENTERPRISE.md), false removes it and hides the setup.
+    static var packetCapture: Bool? { flag("PacketCapture") }
 
     /// The organisation's own update server (UpdateURL, an https folder such as an S3 bucket
     /// holding latest.json and the release zips). nil: GitHub. A value that is not an https
@@ -131,6 +134,7 @@ enum Managed {
     static func apply() {
         Safety.processControlOff = noProcessControl
         Safety.adminActionsOff = noAdminActions
+        Task { @MainActor in NetWatchStore.shared.applyPolicy() }
     }
 
     static let off = "Turned off by your organisation."

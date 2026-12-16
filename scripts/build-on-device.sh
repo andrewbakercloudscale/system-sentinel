@@ -53,6 +53,9 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Library/LaunchAgents"
 cp "$BIN" "$APP/Contents/MacOS/SystemSentinel"
 cp "$(dirname "$BIN")/SentinelMCP" "$APP/Contents/MacOS/sentinel-mcp"
+cp "$(dirname "$BIN")/SentinelCapture" "$APP/Contents/MacOS/sentinel-capture"
+mkdir -p "$APP/Contents/Library/LaunchDaemons"
+cp Resources/CaptureDaemon.plist "$APP/Contents/Library/LaunchDaemons/consulting.cloudscale.systemsentinel.capture.plist"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp Resources/LaunchAgent.plist "$APP/Contents/Library/LaunchAgents/consulting.cloudscale.systemsentinel.agent.plist"
@@ -67,6 +70,7 @@ fi
 echo "== Signing: $([[ "$ID" == "-" ]] && echo "ad-hoc (this Mac only)" || echo "$ID")"
 # Hardened runtime: nothing can inject code and borrow the app's privacy permissions.
 codesign --force --options runtime --identifier consulting.cloudscale.systemsentinel.mcp --sign "$ID" "$APP/Contents/MacOS/sentinel-mcp"
+codesign --force --options runtime --identifier consulting.cloudscale.systemsentinel.capture --sign "$ID" "$APP/Contents/MacOS/sentinel-capture"
 codesign --force --options runtime --entitlements Resources/SystemSentinel.entitlements --sign "$ID" "$APP"
 codesign --verify --strict "$APP"
 

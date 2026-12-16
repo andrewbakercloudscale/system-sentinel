@@ -14,6 +14,10 @@ let package = Package(
         // MCP server: lets an AI assistant ask this Mac what System Sentinel sees. Read-only.
         // Shipped in the app bundle as Contents/MacOS/sentinel-mcp.
         .executableTarget(name: "SentinelMCP", dependencies: ["SentinelCore"]),
+        // Packet capture helper: a root launchd daemon the app registers with SMAppService, approved
+        // once by an admin or by MDM. One fixed, headers-only, 60 s capture; nothing else.
+        // Shipped as Contents/MacOS/sentinel-capture.
+        .executableTarget(name: "SentinelCapture", dependencies: ["SentinelCore"]),
         .testTarget(name: "SentinelCoreTests", dependencies: ["SentinelCore"]),
     ]
 )

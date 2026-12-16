@@ -14,6 +14,7 @@ and launch arguments are ignored, so a person cannot turn a policy off.
 | `InternalDomains` | An array of your domains (`corp.example.com`, `example.internal`). Names under them are never sent to public DNS, on or off the VPN. Use it if you leave `DisablePublicDNSLookups` off. |
 | `DisableProcessControl` | No Kill, Kill many at once, Force kill, Auto-kill, memory quit rules or lowering priority. Monitoring and alerts stay. |
 | `DisableAdminActions` | Nothing asks for the admin password: no root kills, Free up memory (purge), Low Power Mode, Checkup admin fixes, removing system startup items, or sudo kill commands for Terminal. |
+| `PacketCapture` | `true` sets up the packet capture helper at launch (pair it with the managed login item rule below so no one is asked to approve it). `false` removes it and hides its setup. Not set: a user may set it up, and an admin approves it once. See "Network fault check and packet capture". |
 | `autoUpdateCheck` | `false` stops the daily update check (also covered by `DisableSelfUpdate`). |
 | `UpdateURL` | A string, not a boolean: an HTTPS folder (your S3 bucket) the app updates from instead of GitHub. See [`SELF-HOSTING.md`](SELF-HOSTING.md). |
 
@@ -92,6 +93,50 @@ no names are shown for those Macs. Points to know:
   calls to a named person, because the console never knows who has which Mac.
 - A Mac could write another anonymous ID into its own file (it would need the salt and the
   other Mac's serial). It can only ever claim an `ANON` ID, never a serial.
+
+## Network fault check and packet capture
+
+The Network tab's **Something wrong with my network?** runs for 60 seconds while the user
+reproduces the problem, then writes a report for IT (`report.txt`, plus `capture.pcapng` with
+the helper) under `~/Library/Application Support/SystemSentinel/Network reports/`. Nothing is
+uploaded; the user copies or attaches it.
+
+**Without admin rights (every user).** Each TCP connection is read once a second from
+`nettop`, which needs no privileges: per app, address and port it reports connection attempts
+with no answer, connections cut off while open (most often a reset), zero windows from the
+server, retransmitted, duplicate and out-of-order data, and round trips of 400 ms or more. It
+then adds the reverse name and network owner (AS) of each address and a short route test
+(traceroute plus 10 pings per hop) to the worst three.
+
+**With the packet capture helper (an admin or MDM, once).** Packet capture needs root on macOS
+(`/dev/bpf*` is root-only, and tagging each packet with its app uses Apple's `pktap`, root
+only). The helper is a launchd daemon inside the app (`Contents/MacOS/sentinel-capture`,
+label `consulting.cloudscale.systemsentinel.capture`), registered with `SMAppService`. It
+is deliberately narrow:
+
+- One call, no arguments. Filter, duration (60 s), size cap (8 MB) and length (192 bytes per
+  packet: headers, DNS names, no content) are fixed in the helper; a caller cannot change them.
+- Only TCP resets, SYN and SYN-ACK (so unanswered connects show), zero windows, ICMP
+  unreachable, fragmentation needed and time exceeded, and DNS. Typically tens of KB a minute.
+- It answers only System Sentinel signed by the same team (Developer ID team, or for a
+  self-signed build the same certificate). Ad-hoc builds get no answer.
+- The file returns to the app over XPC and is deleted from the helper's root-only folder. It
+  opens in Wireshark with each packet's app and process ID.
+
+To pre-approve it, add a rule to the managed login items payload (`com.apple.servicemanagement`)
+and set `PacketCapture` to `true`; the profile in this folder has both (`PacketCapture` is
+commented out):
+
+```xml
+<dict>
+    <key>RuleType</key><string>Label</string>
+    <key>RuleValue</key><string>consulting.cloudscale.systemsentinel.capture</string>
+    <key>Comment</key><string>System Sentinel packet capture helper</string>
+</dict>
+```
+
+Without the rule, a user who chooses **Set up** is sent to System Settings, General, Login Items,
+where an admin allows it. `DisableAdminActions` hides the setup.
 
 ## Built-in protections (not settings)
 
