@@ -114,6 +114,8 @@ public enum NetWatch {
     public struct Conn: Equatable, Sendable {
         public var first: Row
         public var last: Row
+        public var firstAt: Date
+        public var lastAt: Date
         public var seenOpen = false
         public var synSeconds = 0
         public var zeroWindowSeconds = 0
@@ -154,7 +156,8 @@ public enum NetWatch {
 
         public init() {}
 
-        public mutating func add(_ rows: [Row], at now: Date) {
+        /// `interval`: seconds since the previous reading (longer watches read less often).
+        public mutating func add(_ rows: [Row], at now: Date, interval: Int = 1) {
             if started == nil { started = now }
             ended = now
             readings += 1
@@ -162,11 +165,12 @@ public enum NetWatch {
             for r in rows {
                 seen.insert(r.key)
                 portOwner[r.localPort] = (r.pid, r.process)
-                var c = conns[r.key] ?? Conn(first: r, last: r)
+                var c = conns[r.key] ?? Conn(first: r, last: r, firstAt: now, lastAt: now)
                 c.last = r
+                c.lastAt = now
                 if NetWatch.openStates.contains(r.state) { c.seenOpen = true }
-                if r.state == "SynSent" { c.synSeconds += 1 }
-                if r.state == "Established", r.peerWindow == 0 { c.zeroWindowSeconds += 1 }
+                if r.state == "SynSent" { c.synSeconds += interval }
+                if r.state == "Established", r.peerWindow == 0 { c.zeroWindowSeconds += interval }
                 if let t = r.rttMS, r.state == "Established" { c.worstRTT = max(c.worstRTT ?? 0, t) }
                 c.vanishedOpen = false
                 c.vanishedConnecting = false
@@ -201,6 +205,8 @@ public enum NetWatch {
                 t.zeroWindowSeconds += c.zeroWindowSeconds
                 if let r = c.worstRTT { t.worstRTT = max(t.worstRTT ?? 0, r) }
                 t.localPorts.append(c.first.localPort)
+                t.from = min(t.from ?? c.firstAt, c.firstAt)
+                t.to = max(t.to ?? c.lastAt, c.lastAt)
                 groups[k] = t
             }
             return groups.values.sorted { ($0.worst, -$0.score, $0.process) < ($1.worst, -$1.score, $1.process) }
@@ -223,6 +229,9 @@ public enum NetWatch {
         public var zeroWindowSeconds = 0
         public var worstRTT: Double?
         public var localPorts: [Int] = []
+        /// When the connections in trouble were first and last seen: in a long watch, when it happened.
+        public var from: Date?
+        public var to: Date?
 
         public init(process: String, pid: Int32, host: String, port: Int) {
             self.process = process; self.pid = pid; self.host = host; self.port = port
@@ -263,12 +272,21 @@ public enum NetCapture {
     /// The XPC service of the helper daemon (Contents/Library/LaunchDaemons).
     public static let machService = "consulting.cloudscale.systemsentinel.capture"
     public static let daemonPlist = "consulting.cloudscale.systemsentinel.capture.plist"
+    /// How long a check may run: a minute by default, up to half an hour for trouble that comes and goes.
+    public static let durations = [60, 120, 300, 900, 1800]
     public static let seconds = 60
     /// Bytes kept of each packet: every header, a DNS answer's names, and no more than a few
     /// dozen bytes of anything else (encrypted, in practice).
     public static let snaplen = 192
     /// The capture stops early at this size.
-    public static let maxBytes = 8_000_000
+    public static let maxBytes = 32_000_000
+
+    /// A requested length, held to the ones on offer: the helper never runs longer than half an hour.
+    public static func allowed(_ seconds: Int) -> Int {
+        durations.min { abs($0 - seconds) < abs($1 - seconds) } ?? 60
+    }
+    /// How often the watch reads nettop: every second for a short check, every 2 s for long ones.
+    public static func interval(for seconds: Int) -> Int { seconds > 300 ? 2 : 1 }
 
     /// Fixed, never taken from the caller: resets, connection attempts (SYN and SYN-ACK, so an
     /// unanswered one shows), zero windows, ICMP unreachable / too big / time exceeded, and DNS.
@@ -516,11 +534,14 @@ public enum NetCapture {
     }
 }
 
-/// The helper daemon's one call. It takes no arguments on purpose: the filter, length and size
-/// are fixed in the daemon, so a caller can only ask for this one capture, never a wider one.
+/// The helper daemon's calls. Only the duration is chosen, from a fixed list: the filter, packet
+/// length and size cap are fixed in the daemon, so a caller can never ask for a wider capture.
 @objc public protocol CaptureService {
-    /// Captures for `NetCapture.seconds` and replies with the pcapng file's bytes, or why not.
-    func capture(withReply reply: @escaping (Data?, String?) -> Void)
+    /// Captures for `seconds` (held to `NetCapture.durations`) and replies with the pcapng
+    /// file's bytes, or why not. The length is the only thing a caller chooses.
+    func capture(seconds: Int, withReply reply: @escaping (Data?, String?) -> Void)
+    /// Ends a running capture early; it replies with what it has.
+    func stop()
 }
 
 // MARK: Report for IT
@@ -532,6 +553,8 @@ public enum NetFaultReport {
                             capture: NetCapture.Summary?, captureFile: String?, captureNote: String?) -> String {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd HH:mm:ss ZZZZZ"
+        let clock = DateFormatter()
+        clock.dateFormat = "HH:mm:ss"
         func host(_ h: String) -> String {
             var s = h
             if let n = names[h] ?? capture?.names[h], !n.isEmpty, n != h { s = "\(n) (\(h))" }
@@ -560,6 +583,7 @@ public enum NetFaultReport {
         for (i, t) in troubles.enumerated() {
             s += "\(i + 1). \(t.process) (pid \(t.pid)) -> \(host(t.host)) port \(t.port)\n"
             for l in t.lines { s += "   - \(l)\n" }
+            if let a = t.from, let b = t.to { s += "   Seen: \(clock.string(from: a)) to \(clock.string(from: b))\n" }
             s += "   Local ports: \(t.localPorts.sorted().prefix(12).map(String.init).joined(separator: ", "))\n"
         }
         let kinds = Set(troubles.flatMap { $0.counts.keys }).sorted()

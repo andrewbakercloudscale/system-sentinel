@@ -8,8 +8,9 @@ import SentinelCore
 // only root may capture with each packet's app attached (pktap).
 //
 // It is deliberately narrow, so it can never be a way to root:
-// - one call, no arguments: the filter, the 60 s, the 192-byte headers and the 8 MB cap are fixed
-//   here (NetCapture), so no caller can widen what is captured or run anything else;
+// - one capture call whose only argument is its length, held to 1 to 30 minutes; the filter, the
+//   192-byte headers and the 32 MB cap are fixed here (NetCapture), so no caller can widen what is
+//   captured or run anything else;
 // - it answers only System Sentinel itself, signed by the same team as this helper;
 // - the file goes back over XPC as bytes and is deleted: nothing is left on disk, nothing is
 //   uploaded, and the user decides whether to share it.
@@ -41,21 +42,28 @@ final class Service: NSObject, CaptureService {
     static let lock = NSLock()
     nonisolated(unsafe) static var busy = false
 
-    func capture(withReply reply: @escaping (Data?, String?) -> Void) {
+    nonisolated(unsafe) static var stopping = false
+
+    func stop() {
+        Self.lock.lock(); Self.stopping = true; Self.lock.unlock()
+    }
+
+    func capture(seconds: Int, withReply reply: @escaping (Data?, String?) -> Void) {
         Self.lock.lock()
         if Self.busy { Self.lock.unlock(); reply(nil, "A capture is already running."); return }
         Self.busy = true
+        Self.stopping = false
         Self.lock.unlock()
         defer {
             Self.lock.lock(); Self.busy = false; Self.lock.unlock()
             Idle.touch()
         }
-        do { reply(try Self.run(), nil) } catch { reply(nil, "\(error)") }
+        do { reply(try Self.run(seconds: NetCapture.allowed(seconds)), nil) } catch { reply(nil, "\(error)") }
     }
 
     struct Failure: Error, CustomStringConvertible { let description: String }
 
-    static func run() throws -> Data {
+    static func run(seconds: Int) throws -> Data {
         let fm = FileManager.default
         // A root-only folder of its own: never a path anyone else could have placed or linked.
         var isDir: ObjCBool = false
@@ -74,9 +82,11 @@ final class Service: NSObject, CaptureService {
         p.standardError = err
         p.standardOutput = FileHandle.nullDevice
         try p.run()
-        let end = Date().addingTimeInterval(TimeInterval(NetCapture.seconds))
+        let end = Date().addingTimeInterval(TimeInterval(seconds))
         while p.isRunning && Date() < end {
             usleep(250_000)
+            lock.lock(); let stop = stopping; lock.unlock()
+            if stop { break }
             let size = (try? fm.attributesOfItem(atPath: file)[.size] as? Int) ?? 0
             if size >= NetCapture.maxBytes { break }
         }

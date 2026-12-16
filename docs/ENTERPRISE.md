@@ -96,28 +96,32 @@ no names are shown for those Macs. Points to know:
 
 ## Network fault check and packet capture
 
-The Network tab's **Something wrong with my network?** runs for 60 seconds while the user
-reproduces the problem, then writes a report for IT (`report.txt`, plus `capture.pcapng` with
+The Network tab's **Diagnose my network** watches for 1, 2 (the default), 5, 15 or 30 minutes
+while the user reproduces the problem, then writes a report for IT (`report.txt`, plus `capture.pcapng` with
 the helper) under `~/Library/Application Support/SystemSentinel/Network reports/`. Nothing is
 uploaded; the user copies or attaches it.
 
-**Without admin rights (every user).** Each TCP connection is read once a second from
+It comes in two flavours: **Light**, for anyone, and **Full**, which adds a packet capture
+through the helper below.
+
+**Light: without admin rights (every user).** Each TCP connection is read once a second (every 2 s in checks over 5 minutes) from
 `nettop`, which needs no privileges: per app, address and port it reports connection attempts
 with no answer, connections cut off while open (most often a reset), zero windows from the
 server, retransmitted, duplicate and out-of-order data, and round trips of 400 ms or more. It
 then adds the reverse name and network owner (AS) of each address and a short route test
 (traceroute plus 10 pings per hop) to the worst three.
 
-**With the packet capture helper (an admin or MDM, once).** Packet capture needs root on macOS
+**Full: with the packet capture helper (an admin or MDM, once).** Packet capture needs root on macOS
 (`/dev/bpf*` is root-only, and tagging each packet with its app uses Apple's `pktap`, root
 only). The helper is a launchd daemon inside the app (`Contents/MacOS/sentinel-capture`,
 label `consulting.cloudscale.systemsentinel.capture`), registered with `SMAppService`. It
 is deliberately narrow:
 
-- One call, no arguments. Filter, duration (60 s), size cap (8 MB) and length (192 bytes per
-  packet: headers, DNS names, no content) are fixed in the helper; a caller cannot change them.
+- The only thing a caller chooses is the length, held to the same 1 to 30 minutes. Filter, size
+  cap (32 MB) and length (192 bytes per packet: headers, DNS names, no content) are fixed in
+  the helper; a caller cannot change them. Finish now ends it early.
 - Only TCP resets, SYN and SYN-ACK (so unanswered connects show), zero windows, ICMP
-  unreachable, fragmentation needed and time exceeded, and DNS. Typically tens of KB a minute.
+  unreachable, fragmentation needed and time exceeded, and DNS. Typically tens of KB a minute, so a few MB for half an hour.
 - It answers only System Sentinel signed by the same team (Developer ID team, or for a
   self-signed build the same certificate). Ad-hoc builds get no answer.
 - The file returns to the app over XPC and is deleted from the helper's root-only folder. It

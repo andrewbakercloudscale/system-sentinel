@@ -3,9 +3,10 @@ import ServiceManagement
 import SentinelCore
 import SwiftUI
 
-/// "Something's wrong with my network": a minute of close watching while the user reproduces
-/// the problem, then a report for IT naming the app, address, name and port of every connection
-/// in trouble. With the admin helper, a headers-only packet capture of the same minute too.
+/// "Diagnose my network": close watching for 1 to 30 minutes while the user reproduces the
+/// problem, then a report for IT naming the app, address, name and port of every connection in
+/// trouble. Two flavours: Light (anyone, no admin) and Full (adds a headers-only packet capture
+/// of the same time through the admin-approved helper).
 @MainActor
 final class NetWatchStore: ObservableObject {
     static let shared = NetWatchStore()
@@ -14,6 +15,10 @@ final class NetWatchStore: ObservableObject {
 
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var seconds = 0
+    /// The length of the running check, fixed when it starts.
+    @Published private(set) var planned = 120
+    /// Whether the running check captures packets.
+    @Published private(set) var capturing = false
     @Published private(set) var watch = NetWatch.Watch()
     @Published private(set) var names: [String: String] = [:]
     @Published private(set) var owners: [String: NetOwner] = [:]
@@ -23,8 +28,12 @@ final class NetWatchStore: ObservableObject {
     @Published private(set) var folder: URL?
     @Published private(set) var report = ""
     @Published private(set) var helper: SMAppService.Status = .notRegistered
-    /// Capture packets too, when the helper is approved.
-    @AppStorage("netWatch.capture") var wantCapture = true
+    enum Flavour: String, CaseIterable { case light, full }
+    @AppStorage("netWatch.flavour") var flavourRaw = Flavour.light.rawValue
+    var flavour: Flavour { Flavour(rawValue: flavourRaw) ?? .light }
+    /// Seconds; a short check by default, up to half an hour for trouble that comes and goes.
+    @AppStorage("netWatch.duration") var duration = 120
+    private var finishEarly = false
 
     private var generation = 0
     var running: Bool { phase == .watching || phase == .tracing || phase == .finishing }
@@ -62,11 +71,14 @@ final class NetWatchStore: ObservableObject {
         refreshHelper()
     }
 
+    /// Ends the watching now and goes on to the report with what was seen (and captured) so far.
     func stop() {
-        generation += 1
-        phase = watch.readings > 0 ? .done : .idle
-        if watch.readings > 0 { buildReport() }
+        finishEarly = true
+        if capturing { Task.detached { Self.stopCapture() } }
     }
+
+    /// Full needs the helper; Light runs anywhere.
+    var canStart: Bool { flavour == .light || captureReady }
 
     func start(link: NetworkLink) {
         generation += 1
@@ -75,36 +87,43 @@ final class NetWatchStore: ObservableObject {
         watch = NetWatch.Watch()
         names = [:]; owners = [:]; routes = []; capture = nil; captureNote = nil; folder = nil; report = ""
         seconds = 0
+        finishEarly = false
+        let total = NetCapture.allowed(duration)
+        planned = total
+        let full = flavour == .full && captureReady
+        capturing = full
         phase = .watching
-        let capturing = wantCapture && captureReady
-        if !captureReady {
-            captureNote = helper == .requiresApproval
-                ? "Not run: the capture helper is waiting for an admin to allow it in System Settings > General > Login Items."
-                : "Not run: the packet capture helper is not set up on this Mac (it needs an admin or MDM to approve it once)."
-        } else if !wantCapture {
-            captureNote = "Not run: packet capture was turned off for this check."
+        if !full {
+            captureNote = "Light check: no packet capture. The Full check adds one (headers only) through a helper an admin or IT approves once."
         }
-        let captureTask: Task<(Data?, String?), Never>? = capturing ? Task.detached(priority: .utility) { await Self.runCapture() } : nil
+        let captureTask: Task<(Data?, String?), Never>? = full ? Task.detached(priority: .utility) { await Self.runCapture(seconds: total) } : nil
+        let step = NetCapture.interval(for: total)
+        let began = Date()
 
         Task.detached(priority: .userInitiated) {
-            for _ in 0..<NetCapture.seconds {
+            var previous: Date?
+            while true {
                 let t0 = Date()
-                guard await MainActor.run(body: { self.generation == gen }) else { captureTask?.cancel(); return }
+                let go = await MainActor.run { self.generation == gen && !self.finishEarly }
+                guard go, t0.timeIntervalSince(began) < Double(total) else { break }
                 let rows = NetWatch.parse(sh("/usr/bin/nettop", NetWatch.nettopArgs, timeout: 4))
+                let gap = previous.map { max(1, Int(t0.timeIntervalSince($0).rounded())) } ?? step
+                previous = t0
                 await MainActor.run {
                     guard self.generation == gen else { return }
-                    self.watch.add(rows, at: t0)
-                    self.seconds += 1
+                    self.watch.add(rows, at: t0, interval: gap)
+                    self.seconds = min(total, Int(Date().timeIntervalSince(began)))
                 }
-                let wait = 1 - Date().timeIntervalSince(t0)
+                let wait = Double(step) - Date().timeIntervalSince(t0)
                 if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
             }
+            if captureTask != nil { Self.stopCapture() }   // the watch ended first (Stop, or rounding): end the capture with it
             let troubles = await MainActor.run { () -> [NetWatch.Trouble]? in
                 guard self.generation == gen else { return nil }
                 self.phase = .tracing
                 return self.watch.troubles
             }
-            guard let troubles else { return }
+            guard let troubles else { Self.stopCapture(); return }
             // Names and owners for every address in trouble; a route test to the worst three.
             let hosts = Array(NSOrderedSet(array: troubles.map(\.host)).array as! [String])
             let worst = Array(hosts.filter { !DNSMap.isPrivate($0) }.prefix(3))
@@ -164,8 +183,17 @@ final class NetWatchStore: ObservableObject {
         pcap = nil
     }
 
-    /// Calls the helper daemon. No arguments: it can only ever run its one fixed capture.
-    nonisolated static func runCapture() async -> (Data?, String?) {
+    /// Asks the helper to end its capture now; it then replies to `runCapture` with what it has.
+    nonisolated static func stopCapture() {
+        let c = NSXPCConnection(machServiceName: NetCapture.machService, options: .privileged)
+        c.remoteObjectInterface = NSXPCInterface(with: CaptureService.self)
+        c.resume()
+        (c.remoteObjectProxyWithErrorHandler { _ in c.invalidate() } as? CaptureService)?.stop()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { c.invalidate() }
+    }
+
+    /// Calls the helper daemon. Only the length is ours to choose; the capture itself is fixed.
+    nonisolated static func runCapture(seconds: Int) async -> (Data?, String?) {
         await withCheckedContinuation { (k: CheckedContinuation<(Data?, String?), Never>) in
             let c = NSXPCConnection(machServiceName: NetCapture.machService, options: .privileged)
             c.remoteObjectInterface = NSXPCInterface(with: CaptureService.self)
@@ -179,7 +207,7 @@ final class NetWatchStore: ObservableObject {
                 if once.take() { k.resume(returning: (nil, "could not reach the helper")) }
                 return
             }
-            proxy.capture { data, error in
+            proxy.capture(seconds: seconds) { data, error in
                 if once.take() { k.resume(returning: (data, error)) }
                 c.invalidate()
             }
@@ -260,11 +288,12 @@ struct NetWatchCard: View {
     private let tint = Tab.network.color
 
     var body: some View {
-        Card(title: "Something wrong with my network?", symbol: "stethoscope", tint: tint, trailing: AnyView(trailing)) {
+        Card(title: "Diagnose my network", symbol: "stethoscope", tint: tint, trailing: AnyView(trailing)) {
             if store.phase == .idle {
-                Text("Start this, then do what goes wrong (open the app, join the call, load the page). For a minute it watches every connection on this Mac: attempts that get no answer, connections cut off, data resent, servers that stop taking data, slow round trips. Then it traces the route to the worst addresses and writes a report for IT with the app, address, name and port of each problem.")
+                Text("Start a check, then do what goes wrong (open the app, join the call, load the page). It watches every connection on this Mac: attempts that get no answer, connections cut off, data resent, servers that stop taking data, slow round trips. Then it traces the route to the worst addresses and writes a report for IT or tech support with the app, address, name and port of each problem.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            options
             captureRow
             if store.running { progress }
             if store.phase != .idle { results }
@@ -289,13 +318,46 @@ struct NetWatchCard: View {
                 }
             }
             if store.running {
-                RowButton(title: store.phase == .watching ? "Stop  \(store.seconds) / \(NetCapture.seconds) s" : "Finishing…", symbol: "stop.fill", color: Theme.heat(100)) { store.stop() }
-                    .tip("Stop now and report what was seen so far")
+                if store.phase == .watching {
+                    RowButton(title: "Finish now  \(clock(store.seconds)) / \(clock(store.planned))", symbol: "stop.fill", color: Theme.heat(100)) { store.stop() }
+                        .tip("Stop watching and write the report from what was seen so far")
+                } else {
+                    BusyButton(title: "Finishing…")
+                }
             } else {
-                RowButton(title: store.phase == .done ? "Check again" : "Check my network", symbol: "play.fill", color: tint, filled: true) {
+                RowButton(title: store.phase == .done ? "Check again" : "Start check", symbol: "play.fill", color: tint, filled: true) {
                     store.start(link: network.link)
                 }
-                .tip("Watch every connection for a minute, then report what went wrong")
+                .disabled(!store.canStart)
+                .tip(store.canStart ? "Watch every connection for \(label(store.duration)), then report what went wrong"
+                                    : "The Full check needs the capture helper: set it up below, or choose Light")
+            }
+        }
+    }
+
+    private static let durationLabels = NetCapture.durations.map { $0 < 3600 ? "\($0 / 60) min" : "1 hour" }
+    private func label(_ s: Int) -> String { s == 60 ? "a minute" : "\(s / 60) minutes" }
+    private func clock(_ s: Int) -> String { String(format: "%d:%02d", s / 60, s % 60) }
+
+    /// Light or Full, and for how long.
+    private var options: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Check").font(.callout).foregroundStyle(.secondary)
+                ChipPicker(options: ["Light", "Full (packet capture)"],
+                           selection: Binding(get: { store.flavour == .full ? "Full (packet capture)" : "Light" },
+                                              set: { store.flavourRaw = ($0 == "Light" ? NetWatchStore.Flavour.light : .full).rawValue }),
+                           color: tint)
+                    .disabled(store.running)
+                    .tip("Light: anyone, no admin, the system's per-connection counters. Full: adds a headers-only packet capture of resets, connection attempts, zero windows, ICMP errors and DNS, each tagged with its app")
+                Text("for").font(.callout).foregroundStyle(.secondary)
+                ChipPicker(options: Self.durationLabels,
+                           selection: Binding(get: { Self.durationLabels[NetCapture.durations.firstIndex(of: NetCapture.allowed(store.duration)) ?? 1] },
+                                              set: { if let i = Self.durationLabels.firstIndex(of: $0) { store.duration = NetCapture.durations[i] } }),
+                           color: tint)
+                    .disabled(store.running)
+                    .tip("Short for a problem you can make happen now; up to 30 minutes for one that comes and goes")
+                Spacer()
             }
         }
     }
@@ -306,8 +368,8 @@ struct NetWatchCard: View {
             Image(systemName: "waveform.path.ecg.rectangle").foregroundStyle(tint)
             switch store.helper {
             case .enabled:
-                Toggle("Also capture packets (headers only, 60 s, kept on this Mac)", isOn: $store.wantCapture)
-                    .toggleStyle(.checkbox).font(.callout).disabled(store.running)
+                Text("Packet capture helper is set up: the Full check keeps headers only (no content), on this Mac.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 if Managed.packetCapture == nil {
                     Button("Remove helper") { store.removeHelper() }.buttonStyle(.link).font(.callout)
@@ -323,7 +385,7 @@ struct NetWatchCard: View {
                 Text("Packet capture is turned off by your organisation.").font(.callout).foregroundStyle(.secondary)
                 Spacer()
             default:
-                Text("Packet capture needs a helper an admin approves once (or your IT installs it). Without it, the check still runs.")
+                Text("The Full check needs a capture helper an admin approves once (or your IT installs it). The Light check needs nothing.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Set up…") { store.installHelper() }.buttonStyle(.link).font(.callout)
@@ -334,14 +396,14 @@ struct NetWatchCard: View {
 
     private var progress: some View {
         HStack(spacing: 10) {
-            ProgressView(value: Double(store.seconds), total: Double(NetCapture.seconds)).tint(tint)
+            ProgressView(value: Double(store.seconds), total: Double(max(store.planned, 1))).tint(tint)
             Text(status).font(.callout).foregroundStyle(.secondary).fixedSize()
         }
     }
 
     private var status: String {
         switch store.phase {
-        case .watching: "Watching \(store.watch.conns.count) connections · \(store.watch.troubles.count) with trouble so far"
+        case .watching: (store.capturing ? "Capturing · " : "") + "\(store.watch.conns.count) connections seen · \(store.watch.troubles.count) with trouble so far"
         case .tracing: "Tracing the route to the worst addresses…"
         case .finishing: "Reading the packet capture…"
         default: ""
@@ -353,7 +415,7 @@ struct NetWatchCard: View {
         let troubles = store.watch.troubles
         if store.phase == .done {
             if troubles.isEmpty && (store.capture?.flows.isEmpty ?? true) {
-                Label("No connection trouble in this minute. If it still feels wrong, run the route test and the DNS check above, or check again while the problem is happening.", systemImage: "checkmark.circle.fill")
+                Label("No connection trouble while it watched. If it still feels wrong, run the route test and the DNS check above, or check again while the problem is happening.", systemImage: "checkmark.circle.fill")
                     .font(.callout).foregroundStyle(Theme.heat(0)).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("\(troubles.count) app-to-server connection\(troubles.count == 1 ? "" : "s") in trouble, worst first. The full report has the details and what each one means.")
@@ -369,6 +431,9 @@ struct NetWatchCard: View {
                 }
                 ForEach(t.lines, id: \.self) { l in
                     Text("• " + l).font(.callout).foregroundStyle(color(t.worst))
+                }
+                if store.planned > 120, let a = t.from, let b = t.to {
+                    Text("• Seen \(a.formatted(date: .omitted, time: .standard)) to \(b.formatted(date: .omitted, time: .standard))").font(.callout).foregroundStyle(.secondary)
                 }
             }
         }

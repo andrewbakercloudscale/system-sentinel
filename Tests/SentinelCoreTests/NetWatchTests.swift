@@ -121,6 +121,24 @@ final class NetWatchTests: XCTestCase {
         XCTAssertTrue(r.contains("Not run: the capture helper"))
     }
 
+    func testDurationsAreHeldToTheListAndLongWatchesCountTime() {
+        XCTAssertEqual(NetCapture.allowed(0), 60)
+        XCTAssertEqual(NetCapture.allowed(130), 120)
+        XCTAssertEqual(NetCapture.allowed(86_400), 1800)
+        XCTAssertEqual(NetCapture.interval(for: 300), 1)
+        XCTAssertEqual(NetCapture.interval(for: 1800), 2)
+        var w = NetWatch.Watch()
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        for i in 0..<3 {
+            w.add(Self.reading("Zoom.900,,0,0,0,0,0,,,\ntcp4 10.0.0.2:6002<->170.1.1.2:8801,Established,0,0,0,0,0,30.0 ms,0,\n"),
+                  at: t0.addingTimeInterval(Double(i * 2)), interval: 2)
+        }
+        let t = w.troubles.first
+        XCTAssertEqual(t?.zeroWindowSeconds, 6)
+        XCTAssertEqual(t?.from, t0)
+        XCTAssertEqual(t?.to, t0.addingTimeInterval(4))
+    }
+
     func testCaptureFilterCompiles() throws {
         // Compiled against an empty Ethernet capture file: no capture, no root, no BPF device.
         var header = Data([0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0, 0])
