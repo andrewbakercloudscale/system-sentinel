@@ -117,6 +117,7 @@ struct NetWatchDetails: View {
     let title: String
     let meaning: String
     let color: Color
+    @Environment(\.dismiss) private var dismiss
 
     /// One row, with each column's value ready to sort by.
     private struct Line: Identifiable {
@@ -159,6 +160,9 @@ struct NetWatchDetails: View {
                     RowButton(title: "Most relevant first", symbol: "arrow.up.arrow.down", color: Theme.trends) { order = [KeyPathComparator(\Line.rank)] }
                 }
                 RowButton(title: "Copy table", symbol: "doc.on.doc", color: Tab.network.color) { copy(lines) }
+                RowButton(title: "Close", symbol: "xmark", color: Theme.heat(100), filled: true) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .tip("Close this table (Esc)")
             }
             Text(meaning).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if lines.isEmpty {

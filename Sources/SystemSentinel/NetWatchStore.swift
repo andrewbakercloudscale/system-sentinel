@@ -444,7 +444,7 @@ struct NetWatchCard: View {
     private var startButton: some View {
         if store.running {
             if store.phase == .watching {
-                RowButton(title: "Finish now  \(clock(store.seconds)) / \(clock(store.planned))", symbol: "stop.fill", color: Theme.heat(100)) { store.stop() }
+                RowButton(title: "Stop check  \(clock(store.seconds)) / \(clock(store.planned))", symbol: "stop.fill", color: Theme.heat(100), filled: true) { store.stop() }
                     .tip("Stop watching and write the report from what was seen so far")
             } else {
                 BusyButton(title: "Finishing…")
