@@ -441,12 +441,12 @@ struct NetWatchCard: View {
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 if Managed.packetCapture == nil {
-                    Button("Remove helper") { store.removeHelper() }.buttonStyle(.link).font(.callout)
+                    RowButton(title: "Remove helper", symbol: "trash", color: .secondary) { store.removeHelper() }
                 }
             case .requiresApproval:
                 Text("Packet capture helper: waiting for an admin to allow it in Login Items.").font(.callout)
                 Spacer()
-                Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }.buttonStyle(.link).font(.callout)
+                RowButton(title: "Open Login Items", symbol: "gearshape", color: tint, filled: true) { SMAppService.openSystemSettingsLoginItems() }
             case .notFound:
                 Text("Packet capture is not part of this build.").font(.callout).foregroundStyle(.secondary)
                 Spacer()
@@ -457,7 +457,7 @@ struct NetWatchCard: View {
                 Text("The Full check needs a capture helper an admin approves once (or your IT installs it). The Light check needs nothing.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                Button("Set up…") { store.installHelper() }.buttonStyle(.link).font(.callout)
+                RowButton(title: "Set up packet capture…", symbol: "lock.shield", color: tint, filled: true) { store.installHelper() }
                     .tip("Adds the capture helper; macOS then asks an admin to allow it in System Settings > Login Items")
             }
         }
