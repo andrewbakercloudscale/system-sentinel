@@ -89,6 +89,14 @@ func status() -> [String: Any] {
         o["disk"] = ["total_gb": gbs(d.total), "available_gb": gbs(d.available), "used_percent": r1(d.usedShare * 100)]
     }
     o["uptime_hours"] = r1(ProcessInfo.processInfo.systemUptime / 3600)
+    // Whose installation this is, as the organisation's configuration profile says.
+    let domain = "consulting.cloudscale.systemsentinel" as CFString
+    func forced(_ k: String) -> String? {
+        guard CFPreferencesAppValueIsForced(k as CFString, domain) else { return nil }
+        return (CFPreferencesCopyAppValue(k as CFString, domain) as? String)?.trimmingCharacters(in: .whitespaces)
+    }
+    if let org = forced("OrganizationName"), !org.isEmpty { o["managed_by"] = org }
+    if let c = forced("SupportContact"), !c.isEmpty { o["it_support_contact"] = c }
     o["busiest_apps"] = rows.sorted { $0.cpu > $1.cpu }.prefix(5).map { ["app": $0.name, "cpu_percent_of_one_core": r1($0.cpu)] }
     return o
 }

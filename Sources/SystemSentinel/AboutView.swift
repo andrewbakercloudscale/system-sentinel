@@ -24,6 +24,7 @@ struct AboutView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 hero
+                if Managed.isManaged { ManagedCard() }
                 updates
                 author
                 project
@@ -256,7 +257,8 @@ struct AboutView: View {
             ("Cores and memory", "\(Int(model.cores)) cores, \(ReportDocument.bytes(ProcessInfo.processInfo.physicalMemory)) memory"),
             ("macOS", "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"),
             ("Mac up for", Self.duration(ProcessInfo.processInfo.systemUptime)),
-        ] + (SupportCodeView.code.map { [("Support code", FleetPolicy.spoken($0))] } ?? [])
+        ] + Managed.supportLines + (FleetUploader.serial.map { [("Serial number", $0)] } ?? [])
+          + (SupportCodeView.code.map { [("Support code", FleetPolicy.spoken($0))] } ?? [])
     }
 
     private var detailText: String {
@@ -300,5 +302,70 @@ enum AboutWindow {
         NSApp.activate(ignoringOtherApps: true)
         if let w = window { keepOnScreen(w) }
         window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+/// Whose installation this is and what IT set, at the top of About, so support sees it first.
+struct ManagedCard: View {
+    @State private var copied = false
+    private let tint = Color(hex: "#7c3aed")
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                SymbolTile(symbol: "building.2.fill", color: tint, size: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Managed.managedLabel).font(.title3.weight(.bold))
+                    Text("This copy of System Sentinel is set up and managed by \(Managed.organization ?? "your organisation")'s IT. Settings they set cannot be changed here.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+                ForEach(Managed.supportLines.dropFirst(), id: \.0) { row in
+                    GridRow {
+                        Text(row.0).font(.callout).foregroundStyle(.secondary)
+                        Text(row.1).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                if let url = Managed.supportURL {
+                    Button { NSWorkspace.shared.open(url) } label: {
+                        Label("Contact IT support", systemImage: url.scheme == "mailto" ? "envelope.fill" : "safari.fill")
+                    }
+                    .buttonStyle(.borderedProminent).tint(tint)
+                }
+                Button {
+                    let text = (["System Sentinel \(Model.appVersion)"] + Managed.supportLines.map { "\($0.0): \($0.1)" }
+                                + (FleetUploader.serial.map { ["Serial number: \($0)"] } ?? [])).joined(separator: "\n")
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                    copied = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
+                } label: {
+                    Label(copied ? "Copied" : "Copy for support", systemImage: copied ? "checkmark" : "doc.on.doc")
+                }
+                .buttonStyle(.borderedProminent).tint(Tab.network.color)
+                .tip("Copy who manages this Mac, its serial number and what IT set, for a support ticket")
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 12).fill(tint.opacity(0.14)))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(tint.opacity(0.6), lineWidth: 1.5))
+    }
+}
+
+/// The tag under the app's name in the main window and menu bar panel: whose installation this is.
+struct ManagedBadge: View {
+    var body: some View {
+        if Managed.isManaged {
+            Label(Managed.managedLabel, systemImage: "building.2.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(Capsule().fill(Color(hex: "#7c3aed")))
+                .lineLimit(1)
+                .tip("This copy of System Sentinel is managed by \(Managed.organization ?? "your organisation")'s IT. Click for details")
+        }
     }
 }

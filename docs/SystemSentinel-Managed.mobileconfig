@@ -27,6 +27,9 @@
             <key>PayloadIdentifier</key><string>consulting.cloudscale.systemsentinel.settings</string>
             <key>PayloadUUID</key><string>0419348b-4fa1-4bd9-a191-a736fd2e5800</string>
             <key>PayloadDisplayName</key><string>System Sentinel policy</string>
+            <!-- Whose installation this is: shown as "Managed by ..." in the app and About. -->
+            <key>OrganizationName</key><string>Example Corp</string>
+            <key>SupportContact</key><string>it-support@example.com</string>
             <key>DisableSelfUpdate</key><true/>
             <!-- To let the app update itself from your own bucket instead of GitHub
                  (docs/SELF-HOSTING.md), set DisableSelfUpdate to false and add:

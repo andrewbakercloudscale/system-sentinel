@@ -84,6 +84,7 @@ extension Model {
         let os = ProcessInfo.processInfo.operatingSystemVersionString
         var lines = ["System Sentinel \(Model.appVersion) (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))",
                      "macOS \(os), \(Int(cores)) cores, \(ReportDocument.bytes(ProcessInfo.processInfo.physicalMemory)) memory",
+                     Managed.isManaged ? Managed.managedLabel + " (fleet metrics: \(Managed.fleetStatus))" : "Not managed by an organisation",
                      "Running since \(taskHealth.started.formatted(date: .abbreviated, time: .shortened))",
                      "Own CPU, last minute: " + (SelfGuard.usage.map { String(format: "%.1f%% of one core, ", $0) + Fmt.cpu($0) + " of the Mac" } ?? "measuring") + String(format: " (background jobs wait above %.0f%%)", SelfGuard.budget.limit),
                      "", "Background jobs:"]

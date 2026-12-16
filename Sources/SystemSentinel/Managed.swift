@@ -18,6 +18,59 @@ enum Managed {
         return false
     }
 
+    /// Whose installation this is (OrganizationName, e.g. "Capitec Bank"): shown under the
+    /// app's name, in About and in copied details, so support can tell at a glance.
+    static var organization: String? { string("OrganizationName") }
+    /// How to reach IT support (SupportContact): an email address, a web address or words such
+    /// as "Call 0800 123 456". Shown in About, with a button when it is an address.
+    static var supportContact: String? { string("SupportContact") }
+    /// Where SupportContact goes when clicked: mailto for an email address, the page for a web address.
+    static var supportURL: URL? {
+        guard let c = supportContact else { return nil }
+        if c.contains("@"), !c.contains(" "), !c.hasPrefix("http") { return URL(string: "mailto:" + (c.hasPrefix("mailto:") ? String(c.dropFirst(7)) : c)) }
+        if c.hasPrefix("https://") || c.hasPrefix("http://") { return URL(string: c) }
+        return nil
+    }
+
+    /// Every key a configuration profile can set for System Sentinel.
+    static let allKeys = ["OrganizationName", "SupportContact", "DisableSelfUpdate", "DisableExplain", "DisablePublicDNSLookups",
+                          "InternalDomains", "DisableProcessControl", "DisableAdminActions", "PacketCapture", "autoUpdateCheck",
+                          "UpdateURL", "MetricsBucket", "MetricsRegion", "MetricsTrustAnchorARN", "MetricsProfileARN", "MetricsRoleARN",
+                          "MetricsCertificateIssuer", "MetricsPaused"] + fleetPolicyKeys
+    /// A configuration profile sets something for System Sentinel: an organisation manages this
+    /// installation (a Mac merely enrolled in MDM does not count).
+    static var isManaged: Bool { allKeys.contains(where: isSet) }
+    /// "Managed by Capitec Bank", or "Managed by your organisation" without OrganizationName.
+    static var managedLabel: String { "Managed by " + (organization ?? "your organisation") }
+    /// What the organisation turned off, in words.
+    static var restrictions: [String] {
+        var r: [String] = []
+        if noSelfUpdate { r.append("Self-update (IT deploys versions)") }
+        if noExplain { r.append("Explain with ChatGPT") }
+        if noPublicDNS { r.append("Public DNS lookups") }
+        if noProcessControl { r.append("Killing or slowing apps") }
+        if noAdminActions { r.append("Admin password actions") }
+        if packetCapture == false { r.append("Packet capture") }
+        return r
+    }
+    /// Fleet metrics in one line, for support.
+    static var fleetStatus: String {
+        if !metricsConfigured { return "Not set up" }
+        if metricsSetup.setup == nil { return "Incomplete: missing \(metricsSetup.missing.joined(separator: ", "))" }
+        if metricsPaused { return "Paused by IT" }
+        return "On, sending to \(metricsBucket ?? "?")" + (sendNetworkReports ? ", network checks too" : "")
+    }
+    /// The lines About copies and the diagnostics carry.
+    static var supportLines: [(String, String)] {
+        guard isManaged else { return [] }
+        var l = [("Managed by", organization ?? "An organisation (no OrganizationName set)"), ("Fleet metrics", fleetStatus)]
+        if let c = supportContact { l.append(("IT support", c)) }
+        if let u = updateURL { l.append(("Updates from", u.absoluteString)) }
+        let r = restrictions
+        if !r.isEmpty { l.append(("Turned off by IT", r.joined(separator: ", "))) }
+        return l
+    }
+
     /// No update checks, installs, reinstalls or "share with a friend": IT deploys versions.
     static var noSelfUpdate: Bool { on("DisableSelfUpdate") }
     /// No "Explain with ChatGPT".

@@ -290,7 +290,10 @@ struct MenuView: View {
                 HStack(spacing: 10) {
                     SymbolTile(symbol: "cpu", color: Color(hex: "#dc2626"), size: 28)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("System Sentinel").font(.headline).dazzleText(dazzle)
+                        HStack(spacing: 8) {
+                            Text("System Sentinel").font(.headline).dazzleText(dazzle)
+                            ManagedBadge()
+                        }
                         if let rel = model.update {
                             Text("v\(Model.appVersion) is out of date  ·  v\(rel.version) is out").font(.caption.weight(.semibold)).foregroundStyle(Self.updateColor)
                         } else {
@@ -301,7 +304,7 @@ struct MenuView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .tip("About System Sentinel: version, updates and who made it")
+            .tip(Managed.isManaged ? "About System Sentinel: who manages it, version and updates" : "About System Sentinel: version, updates and who made it")
             .fixedSize()
     }
 

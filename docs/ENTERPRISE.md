@@ -15,6 +15,8 @@ and launch arguments are ignored, so a person cannot turn a policy off.
 | `DisableProcessControl` | No Kill, Kill many at once, Force kill, Auto-kill, memory quit rules or lowering priority. Monitoring and alerts stay. |
 | `DisableAdminActions` | Nothing asks for the admin password: no root kills, Free up memory (purge), Low Power Mode, Checkup admin fixes, removing system startup items, or sudo kill commands for Terminal. |
 | `PacketCapture` | `true` sets up the packet capture helper at launch (pair it with the managed login item rule below so no one is asked to approve it). `false` removes it and hides its setup. Not set: a user may set it up, and an admin approves it once. See "Network fault check and packet capture". |
+| `OrganizationName` | A string: whose installation this is, e.g. `Capitec Bank`. The app shows "Managed by Capitec Bank" as a purple tag under its name, at the top of About (with the fleet metrics status, what IT turned off and the serial number, and a Copy for support button), in copied details and diagnostics, and the assistant's `mac_status` returns it. Without it, any key here still shows "Managed by your organisation". |
+| `SupportContact` | A string: how to reach IT support: an email address, a web address or words such as `Call 0800 123 456`. Shown in About; an email or web address gets a Contact IT support button. |
 | `autoUpdateCheck` | `false` stops the daily update check (also covered by `DisableSelfUpdate`). |
 | `UpdateURL` | A string, not a boolean: an HTTPS folder (your S3 bucket) the app updates from instead of GitHub. See [`SELF-HOSTING.md`](SELF-HOSTING.md). |
 
@@ -29,6 +31,8 @@ Example payload:
     <key>PayloadIdentifier</key><string>com.example.systemsentinel.settings</string>
     <key>PayloadUUID</key><string>REPLACE-WITH-A-UUID</string>
     <key>PayloadVersion</key><integer>1</integer>
+    <key>OrganizationName</key><string>Example Corp</string>
+    <key>SupportContact</key><string>it-support@example.com</string>
     <key>DisableSelfUpdate</key><true/>
     <key>DisableExplain</key><true/>
     <key>DisablePublicDNSLookups</key><true/>
