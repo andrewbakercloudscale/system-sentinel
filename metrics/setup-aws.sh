@@ -26,7 +26,8 @@
 #   --keep-days N    days the merged reports the console reads are kept (default 760: two years for the Mac types and Power views)
 #   --raw-days N     days each Mac's own uploads are kept once merged (default 7). These hold
 #                    the serial number in their names, even from Macs set to MetricsAnonymous.
-#                    Left out on a later run, both keep the value they had.
+#   --netdiag-days N days the network checks people run ("Diagnose my network") are kept (default 90)
+#                    Left out on a later run, these keep the value they had.
 #   --site-only      just upload the console's files
 #
 # Passkeys belong to the console's address. Moving to a new --domain means each person
@@ -40,7 +41,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-AWSP="" REGION="" STACK="system-sentinel" EMAIL="" DOMAIN="" CACERT="" PILOT=0 MAILFROM="" INVITE="" REMOVE="" TZ_="Africa/Johannesburg" SITEONLY=0 KEEPDAYS="" RAWDAYS=""
+AWSP="" REGION="" STACK="system-sentinel" EMAIL="" DOMAIN="" CACERT="" PILOT=0 MAILFROM="" INVITE="" REMOVE="" TZ_="Africa/Johannesburg" SITEONLY=0 KEEPDAYS="" RAWDAYS="" NETDIAGDAYS=""
 die() { echo "!! $*" >&2; exit 1; }
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -57,14 +58,16 @@ while [[ $# -gt 0 ]]; do
         --time-zone) TZ_=$2; shift 2 ;;
         --keep-days) KEEPDAYS=$2; shift 2 ;;
         --raw-days) RAWDAYS=$2; shift 2 ;;
+        --netdiag-days) NETDIAGDAYS=$2; shift 2 ;;
         --site-only) SITEONLY=1; shift ;;
-        -h|--help) sed -n '2,37p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,38p' "$0"; exit 0 ;;
         *) die "unknown option $1 (see --help)" ;;
     esac
 done
 [[ -n $REGION ]] || die "--region is required"
 [[ -z $KEEPDAYS || $KEEPDAYS =~ ^[1-9][0-9]*$ ]] || die "--keep-days must be a whole number of days"
 [[ -z $RAWDAYS || $RAWDAYS =~ ^[1-9][0-9]*$ ]] || die "--raw-days must be a whole number of days"
+[[ -z $NETDIAGDAYS || $NETDIAGDAYS =~ ^[1-9][0-9]*$ ]] || die "--netdiag-days must be a whole number of days"
 aws() { command aws --region "$REGION" ${AWSP:+--profile "$AWSP"} "$@"; }
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text) || die "not signed in to AWS"
 echo "== account $ACCOUNT, region $REGION, stack $STACK"
@@ -138,6 +141,7 @@ if [[ $SITEONLY == 0 ]]; then
     params=("MailFrom=$MAILFROM" "TimeZone=$TZ_" "ConsoleDomain=$DOMAIN" "CertificateArn=$CERTARN")
     [[ -z $KEEPDAYS ]] || params+=("KeepDays=$KEEPDAYS")
     [[ -z $RAWDAYS ]] || params+=("RawDays=$RAWDAYS")
+    [[ -z $NETDIAGDAYS ]] || params+=("NetDiagDays=$NETDIAGDAYS")
     # Left out, a parameter keeps its value from the last run (the authority, here).
     [[ $CAPARAM == "CACertificate=__keep__" ]] || params+=("$CAPARAM")
     aws cloudformation deploy --stack-name "$STACK" --template-file "$T/packaged.yaml" --capabilities CAPABILITY_IAM \

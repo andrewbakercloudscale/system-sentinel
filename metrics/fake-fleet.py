@@ -7,9 +7,9 @@
     python3 metrics/fake-fleet.py --delete --stack STACK --aws-profile P --region R
 
 Every made-up Mac's ID starts with ZZTEST, so test data is never mixed up with a real Mac.
---upload sends raw/*/*/ZZTEST*.json.gz, the made-up people to directory/zztest-people.csv, and
-runs the merge job over those days (it keeps made-up Macs in merged/*/HHMM-test.json.gz).
---delete removes exactly those three kinds of file and nothing else.
+--upload sends raw/*/*/ZZTEST*.json.gz, the made-up people to directory/zztest-people.csv, the
+network checks to netdiag/ZZTEST*/, and runs the merge job over those days (it keeps made-up Macs
+in merged/*/HHMM-test.json.gz). --delete removes exactly those four kinds of file and nothing else.
 
 Same format as the app (schema 2, one report every 2 minutes, one JSON object a line, Sources/SentinelCore/FleetMetrics.swift). Built in so the
 console has something to find:
@@ -26,6 +26,9 @@ console has something to find:
     Microsoft AutoUpdate starting processes on most Macs yesterday 13:00-14:30, and an MDM
     (jamf) policy loop on the Johannesburg office's Macs in the last 45 minutes
   - three light office Macs are MacBook Neos (Mac17,1, A18 Pro, 8 GB, 256 GB)
+  - five "Diagnose my network" checks (netdiag/ZZTEST*/STAMP/: summary.json, report.txt, and for
+    the Full ones a tiny capture.pcapng): two from Stellenbosch during its slowdown, one run by
+    the person's AI assistant on a hotspot, one on Zscaler that found nothing, one an hour ago
   - "it suddenly got slow", one Mac each, healthy before and worse from then on (onsets SAST):
     - a MacBook Neo, 3 days ago 14:00: a FortiDLP policy push. Same FortiDLP version, but it now
       uses ~30% of a core and ~900 MB, reads from disk, runs more processes and starts 20-35
@@ -438,6 +441,91 @@ def changed(m, t0, rep, xr):
                 n["upMbps"] = r(xr.uniform(6, 12))
 
 
+# An empty but valid pcapng file: a section header and one Ethernet interface, no packets.
+PCAPNG = bytes.fromhex("0a0d0d0a1c0000004d3c2b1a01000000ffffffffffffffff1c000000"
+                       "01000000140000000100000000000000" "14000000")
+KIND_TEXT = {"noAnswer": "Connection attempts got no answer", "reset": "Connections were reset",
+             "slow": "Slow to answer", "retransmits": "Data had to be sent again", "dns": "Name lookups failed"}
+
+
+def netdiag_checks(macs, end, outage_day, rnd, out):
+    """A few made-up "Diagnose my network" checks, in the folders the app uploads:
+    netdiag/SERIAL/STAMP/ with report.txt, capture.pcapng (Full only) and summary.json."""
+    sten = [m for m in macs if m["office"] == "Stellenbosch"] or macs
+    zs = [m for m in macs if m["zscaler"] and m not in sten[:2]] or macs
+    hot = [m for m in macs if m["hotspot"] and m not in sten[:2]] or macs
+    outage = datetime.combine(outage_day, datetime.min.time(), SAST).replace(hour=10, minute=25).astimezone(timezone.utc)
+    cases = [
+        (sten[0], outage, "full", "app", [("Microsoft Teams", "52.112.0.5", 443, "teams.microsoft.com", "AS8075 Microsoft", ["noAnswer", "slow"], 4),
+                                          ("Google Chrome", "142.250.74.36", 443, "www.google.com", "AS15169 Google", ["slow", "retransmits"], 7)]),
+        (sten[min(1, len(sten) - 1)], outage + timedelta(minutes=20), "light", "app",
+         [("Microsoft Outlook", "52.97.146.2", 443, "outlook.office365.com", "AS8075 Microsoft", ["reset"], 3)]),
+        (hot[0], end - timedelta(days=1, hours=3), "full", "assistant",
+         [("Zoom", "170.114.52.2", 8801, "zoom.us", "AS30103 Zoom", ["retransmits", "slow"], 2)]),
+        (zs[0], end - timedelta(days=2, hours=5), "light", "app", []),
+        (zs[min(1, len(zs) - 1)], end - timedelta(hours=1), "full", "assistant",
+         [("Safari", "203.0.113.9", 443, "intranet.example.com", "AS64500 Example", ["dns", "noAnswer"], 1)]),
+    ]
+    n = 0
+    for m, t0, flavour, source, troubles in cases:
+        t0 = t0.replace(microsecond=0)
+        secs = 120 if flavour == "light" else 180
+        t1 = t0 + timedelta(seconds=secs)
+        iso = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ")
+        vpn = "Zscaler" if m["zscaler"] and not m["hotspot"] else None
+        net = f"Wi-Fi \u201c{'iPhone' if m in hot[:1] else m['office']}\u201d" + (f" via {vpn}" if vpn else "")
+        tr = []
+        for proc, host, port, name, owner, kinds, conns in troubles:
+            a = t0 + timedelta(seconds=rnd.randint(10, 40))
+            tr.append({"process": proc, "pid": rnd.randint(400, 9000), "host": host, "port": port, "name": name, "owner": owner,
+                       "worst": kinds[0], "kinds": kinds, "connections": conns, "from": iso(a), "to": iso(a + timedelta(seconds=rnd.randint(30, 90))),
+                       "lines": [f"{KIND_TEXT[k]}: {rnd.randint(1, conns)} of {conns} connection{'s' if conns > 1 else ''}" for k in kinds]})
+        if tr:
+            first = tr[0]
+            headline = (f"{len(tr)} connection{'s' if len(tr) > 1 else ''} in trouble: {first['process']} to "
+                        f"{first['host']}:{first['port']} {KIND_TEXT[first['worst']].lower()}")
+        else:
+            headline = "No connection in trouble: every app's connections answered normally"
+        capture = None
+        if flavour == "full":
+            capture = {"packets": rnd.randint(20, 900), "seconds": round(secs - rnd.uniform(1, 3), 1),
+                       "flows": [{"process": x["process"], "host": x["host"], "port": x["port"],
+                                  "lines": [f"{rnd.randint(1, 4)} resets received" if "reset" in x["kinds"] else
+                                            f"{rnd.randint(2, 9)} SYNs sent, no SYN-ACK" if "noAnswer" in x["kinds"] else
+                                            f"{rnd.randint(3, 30)} retransmissions"]} for x in tr],
+                       "dns_failures": [{"name": "intranet.example.com", "rcode": "NXDomain", "process": "Safari"}] if any("dns" in x["kinds"] for x in tr) else []}
+        summary = {"version": 1, "device": m["id"], "mac_name": f"{m['person']}'s MacBook", "os": f"Version {m['macos']}",
+                   "app_version": "3.4.0", "source": source, "flavour": flavour, "started": iso(t0), "ended": iso(t1), "seconds": secs,
+                   "headline": headline,
+                   "link": {"interface": "en0", "gateway": "172.20.10.1" if m in hot[:1] else "192.168.1.1", "address": "192.168.1.23",
+                            "dns": ["192.168.1.1"], "vpn": vpn, "network": net},
+                   "troubles": tr, "capture": capture,
+                   "capture_note": None if capture else "Light check: no packet capture, so resets and silent drops are inferred from the connection counters.",
+                   "has_capture": capture is not None}
+        report = [f"Network check, {flavour.title()}, {iso(t0)} to {iso(t1)} ({secs} s)", f"Mac: {summary['mac_name']} ({m['id']}), {summary['os']}",
+                  f"Run from: {'the AI assistant' if source == 'assistant' else 'System Sentinel'}", "", headline, "",
+                  f"Network: {net}", f"Interface en0, gateway {summary['link']['gateway']}, DNS 192.168.1.1", ""]
+        for x in tr:
+            report += [f"{x['process']} (pid {x['pid']}) to {x['host']}:{x['port']} {x['name']}, {x['owner']}"] + [f"  - {l}" for l in x["lines"]] + [""]
+        if capture:
+            report += [f"Packet capture: {capture['packets']} packets over {capture['seconds']} s (headers only)"]
+            for f_ in capture["flows"]:
+                report += [f"  {f_['process']} {f_['host']}:{f_['port']}: {'; '.join(f_['lines'])}"]
+        else:
+            report += [summary["capture_note"]]
+        d = os.path.join(out, "netdiag", m["id"], t0.strftime("%Y%m%dT%H%M%SZ"))
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "report.txt"), "w", encoding="utf-8") as f:
+            f.write("\n".join(report) + "\n")
+        if capture:
+            with open(os.path.join(d, "capture.pcapng"), "wb") as f:
+                f.write(PCAPNG)
+        with open(os.path.join(d, "summary.json"), "w", encoding="utf-8") as f:
+            json.dump(summary, f, indent=1, ensure_ascii=False)
+        n += 1
+    return n
+
+
 def aws(args, a):
     base = ["aws", "--region", args.region] + (["--profile", args.aws_profile] if args.aws_profile else [])
     subprocess.run(base + a, check=True)
@@ -475,9 +563,10 @@ def main():
         aws(args, ["s3", "rm", f"s3://{args.bucket}/raw/", "--recursive", "--only-show-errors", "--exclude", "*", "--include", f"*/{PREFIX}*.json.gz"])
         aws(args, ["s3", "rm", f"s3://{args.bucket}/merged/", "--recursive", "--only-show-errors", "--exclude", "*", "--include", "*-test.json.gz"])
         aws(args, ["s3", "rm", f"s3://{args.bucket}/directory/zztest-people.csv", "--only-show-errors"])
+        aws(args, ["s3", "rm", f"s3://{args.bucket}/netdiag/", "--recursive", "--only-show-errors", "--exclude", "*", "--include", f"{PREFIX}*"])
         if os.path.isdir(args.out):
             shutil.rmtree(args.out)
-        print(f"== deleted the made-up Macs from s3://{args.bucket} (raw/ {PREFIX}*, merged/ *-test, directory/zztest-people.csv) and {args.out}")
+        print(f"== deleted the made-up Macs from s3://{args.bucket} (raw/ {PREFIX}*, merged/ *-test, directory/zztest-people.csv, netdiag/{PREFIX}*) and {args.out}")
         return
 
     rnd = random.Random(args.seed)
@@ -584,6 +673,7 @@ def main():
             files += 1; size += len(data)
         t += timedelta(minutes=2)
 
+    checks = netdiag_checks(macs, end, outage_day, random.Random(args.seed + 3), args.out)
     with open(os.path.join(args.out, "devices.csv"), "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["serial", "person", "department", "office", "persona"])
@@ -592,6 +682,7 @@ def main():
     print(f"== {files} reports from {len(macs)} made-up Macs over {args.days} days, {size / 1e6:.1f} MB gzipped, in {args.out}")
     print(f"   Stellenbosch slowdown: {outage_day} 10:00-11:30 SAST; Zscaler 4.5.0.12 rollout from {rollout:%Y-%m-%d %H:%M} SAST")
     print(f"   MacBook Neos: {', '.join(m['id'] for m in neos)}")
+    print(f"   {checks} network checks in {os.path.join(args.out, 'netdiag')}")
     for m in macs:
         if "case" in m:
             print(f"   {m['case'][0]}: {m['id']} from {m['case'][1]:%Y-%m-%d %H:%M} SAST")
@@ -599,6 +690,12 @@ def main():
         aws(args, ["s3", "sync", os.path.join(args.out, "raw"), f"s3://{args.bucket}/raw/", "--only-show-errors",
                    "--exclude", "*", "--include", f"*/{PREFIX}*.json.gz"])
         aws(args, ["s3", "cp", os.path.join(args.out, "devices.csv"), f"s3://{args.bucket}/directory/zztest-people.csv", "--only-show-errors"])
+        # The network checks, summary.json last as the app does (its presence means the set is complete).
+        nd = os.path.join(args.out, "netdiag")
+        aws(args, ["s3", "sync", nd, f"s3://{args.bucket}/netdiag/", "--only-show-errors", "--exclude", "*",
+                   "--include", f"{PREFIX}*/*/report.txt", "--include", f"{PREFIX}*/*/capture.pcapng"])
+        aws(args, ["s3", "sync", nd, f"s3://{args.bucket}/netdiag/", "--only-show-errors", "--exclude", "*",
+                   "--include", f"{PREFIX}*/*/summary.json"])
         print(f"== uploaded to s3://{args.bucket}/raw/ (delete with --delete); merging")
         first = end - timedelta(days=args.days) - timedelta(days=int(args.history * 30.5) + 1 if args.history else 0)
         frm = first.strftime("%Y-%m-%dT%H:%M:%SZ")

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """System Sentinel Fleet MCP: lets an AI assistant (Claude Desktop, Claude Code, Cursor and others)
 ask your fleet console questions: how the fleet is doing, who is struggling and why, what needs
-attention now, one person's Mac, crashing apps, security tools and the network.
+attention now, one person's Mac, crashing apps, security tools, the network, and the network
+checks people ran on their Macs.
 
 Model Context Protocol over stdio, one JSON-RPC message a line. Python 3 standard library and the
 AWS CLI only: nothing to pip install.
@@ -258,6 +259,34 @@ def network(a):
                        "wifi_rssi": r1(x.get("rssi")), "weak_wifi_percent": r1(x.get("weak_pct"))} for x in d.get("paths", [])]}
 
 
+def network_diagnostics(a):
+    """The "Diagnose my network" checks people ran on their Macs: a list, or one in full."""
+    cid = str(a.get("id") or "").strip()
+    if cid:
+        serial, _, stamp = cid.partition("/")
+        d = api("netdiag-one", serial=serial.upper(), stamp=stamp.upper())
+        out = {"id": cid, "person": d.get("person"), "serial": d.get("serial"), "at": d.get("at"), "summary": d.get("summary"),
+               "report": d.get("report"), "has_capture": d.get("has_capture"), "capture_bytes": d.get("capture_bytes")}
+        if d.get("has_capture"):
+            f = api("netdiag-file", serial=serial.upper(), stamp=stamp.upper(), file="capture")
+            out["capture_download_url"] = f.get("url")
+            out["capture_note"] = "The link works for 5 minutes. The file is a headers-only packet capture (pcapng) for Wireshark."
+        return out
+    serial, who = a.get("serial"), str(a.get("mac") or "").strip().lower()
+    days = max(1, min(366, int(a.get("days", 30))))
+    d = api("netdiag", range=days, **({"serial": str(serial).upper()} if serial else {}))
+    rows = d.get("checks", [])
+    if who:
+        rows = [r for r in rows if any(who in str(r.get(k) or "").lower() for k in ("person", "mac_name", "serial"))]
+    limit = max(1, min(100, int(a.get("limit", 25))))
+    return {"days": days, "count": len(rows), "total_in_period": (d.get("meta") or {}).get("total"),
+            "checks": [{"id": f"{r['serial']}/{r['stamp']}", "at": r.get("at"), "person": r.get("person"), "mac_name": r.get("mac_name"),
+                        "serial": r.get("serial"), "run_by": {"app": "person", "assistant": "AI assistant"}.get(r.get("source")),
+                        "check": r.get("flavour"), "headline": r.get("headline"), "connections_in_trouble": r.get("troubles"),
+                        "worst_problem": r.get("worst"), "network": r.get("network"), "has_capture": r.get("has_capture")} for r in rows[:limit]],
+            "note": "Pass id to read one check in full: its summary, the whole report and a capture download link."}
+
+
 DAYS = {"type": "integer", "minimum": 1, "maximum": 90, "default": 7, "description": "period in days"}
 BY = {"type": "string", "enum": ["office", "department"], "default": "office"}
 TOOLS = {
@@ -273,6 +302,12 @@ TOOLS = {
     "apps": (apps, "Apps across the fleet: the heaviest, the ones crashing on the most Macs, and process storms.", {"days": DAYS}),
     "security_tools": (security, "Security tools on the fleet (endpoint protection, DLP, web gateways, agents): what each costs the Macs, versions, and Macs with two or more.", {"days": DAYS}),
     "network": (network, "Network quality by office or department: internet and office network round trip, loss, download speed, DNS and Wi-Fi.", {"days": DAYS, "by": BY}),
+    "network_diagnostics": (network_diagnostics, "The \"Diagnose my network\" checks people (or their AI assistant) ran on their Macs, newest first: which app's connections failed, to where and how. "
+                            "Filter by serial or by part of a person's or Mac's name; pass id (SERIAL/STAMP, from the list) to read one in full with the whole report and, for Full checks, a 5-minute download link for the packet capture.",
+                            {"serial": {"type": "string"}, "mac": {"type": "string", "description": "part of a person's name, the Mac's name or serial"},
+                             "id": {"type": "string", "description": "SERIAL/STAMP of one check, e.g. C02XXXX/20250611T093012Z"},
+                             "days": {"type": "integer", "minimum": 1, "maximum": 366, "default": 30, "description": "how far back to list"},
+                             "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25}}),
 }
 REQUIRED = {"find_mac": ["query"], "mac_detail": ["serial"]}
 

@@ -8,6 +8,10 @@ Parameters:
     Type: Number
     Default: 7
     Description: Days to keep the Macs' uploads once merged
+  NetDiagDays:
+    Type: Number
+    Default: 90
+    Description: Days to keep the network checks people run on their Macs ("Diagnose my network", netdiag/)
   KeepDays:
     Type: Number
     Default: 760
@@ -54,6 +58,7 @@ Resources:
           - {Id: pqtmp, Status: Enabled, Prefix: pqtmp/, ExpirationInDays: 1}
           - {Id: roll, Status: Enabled, Prefix: roll/, ExpirationInDays: !Ref KeepDays}
           - {Id: cache, Status: Enabled, Prefix: cache/, ExpirationInDays: 1}
+          - {Id: netdiag, Status: Enabled, Prefix: netdiag/, ExpirationInDays: !Ref NetDiagDays, AbortIncompleteMultipartUpload: {DaysAfterInitiation: 1}}
   BucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:
@@ -96,8 +101,11 @@ Resources:
               - Effect: Allow
                 Action: "s3:PutObject"
                 # ${!...} is CloudFormation's escape: IAM sees ${aws:PrincipalTag/x509Subject/CN},
-                # the name in the certificate that signed in.
-                Resource: !Sub "${Bucket.Arn}/raw/*/${!aws:PrincipalTag/x509Subject/CN}.json.gz"
+                # the name in the certificate that signed in. netdiag/: the network checks people
+                # run ("Diagnose my network"), each a folder of its own under the Mac's serial.
+                Resource:
+                  - !Sub "${Bucket.Arn}/raw/*/${!aws:PrincipalTag/x509Subject/CN}.json.gz"
+                  - !Sub "${Bucket.Arn}/netdiag/${!aws:PrincipalTag/x509Subject/CN}/*"
   Profile:
     Type: AWS::RolesAnywhere::Profile
     Properties:
@@ -552,6 +560,8 @@ Resources:
               - {Effect: Allow, Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Resource: !Sub "${Bucket.Arn}/cache/*"}
               # Big answers, fetched by the browser through CloudFront (see reply() in api.py).
               - {Effect: Allow, Action: "s3:PutObject", Resource: !Sub "${SiteBucket.Arn}/r/*"}
+              # Network checks the Macs upload: read here, and downloaded by the console through links signed here.
+              - {Effect: Allow, Action: "s3:GetObject", Resource: !Sub "${Bucket.Arn}/netdiag/*"}
               # The company's own security tools, kept and changed from the Security page.
               - {Effect: Allow, Action: ["s3:GetObject", "s3:PutObject"], Resource: !Sub "${Bucket.Arn}/config/*"}
               - {Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: !Ref SessionSecret}

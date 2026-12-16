@@ -56,6 +56,12 @@ variable "raw_days" {
   default     = 7
 }
 
+variable "netdiag_days" {
+  description = "Days to keep the network checks people run on their Macs (\"Diagnose my network\", netdiag/ in the bucket)"
+  type        = number
+  default     = 90
+}
+
 variable "database_name" {
   description = "Athena database; unique per account and region (change it for a second installation)"
   type        = string

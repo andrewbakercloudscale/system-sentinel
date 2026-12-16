@@ -1,8 +1,8 @@
 # System Sentinel Fleet MCP
 
 An MCP server for the fleet console, so Claude, Cursor or any MCP client can answer questions such as
-"how is the fleet doing this week?", "who is short of memory?", "what is wrong with Thandi's Mac?" or
-"is anything on fire right now?". Read-only: the console API only answers questions.
+"how is the fleet doing this week?", "who is short of memory?", "what is wrong with Thandi's Mac?",
+"what did Thandi's network check find?" or "is anything on fire right now?". Read-only: the console API only answers questions.
 
 | Tool | What it answers |
 |---|---|
@@ -14,6 +14,7 @@ An MCP server for the fleet console, so Claude, Cursor or any MCP client can ans
 | `apps` | The heaviest apps, the ones crashing on the most Macs, process storms |
 | `security_tools` | What each security tool costs the Macs, versions, Macs with two or more |
 | `network` | Internet and office network round trip, loss, speed, DNS and Wi-Fi by office or department |
+| `network_diagnostics` | The "Diagnose my network" checks people ran on their Macs, newest first (filter by `serial` or `mac`); `id` reads one in full: summary, the whole report, and a 5-minute download link for a Full check's packet capture |
 
 ## How it signs in
 

@@ -1,0 +1,153 @@
+"use strict";
+// System Sentinel Fleet: "Diagnose my network" checks. A person (or their AI assistant, at their
+// request) runs a check on their Mac: Light watches each app's connections, Full adds a headers-only
+// packet capture. The Mac uploads it to netdiag/SERIAL/STAMP/ and it shows here: a list across the
+// fleet, one check in full (what it found, the whole report, downloads), and a card on the Mac's page.
+// Loaded after app.js; uses its helpers only when a view runs.
+
+const ND_KIND = { noAnswer: "No answer", reset: "Reset", refused: "Refused", slow: "Slow", retransmits: "Data sent again", dns: "Name lookup failed",
+  unreachable: "Unreachable", timeout: "Timed out", lossy: "Packets lost" };
+const ND_BAD = new Set(["noAnswer", "reset", "refused", "unreachable", "dns", "timeout"]);
+const ndKind = k => ND_KIND[k] || (k ? String(k).replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, c => c.toUpperCase()) : "");
+const ndKindPill = k => k ? `<span class="pill ${ND_BAD.has(k) ? "bad" : "warn"}">${esc(ndKind(k))}</span>` : `<span class="pill good">Nothing wrong</span>`;
+const ndFlavour = f => f === "full" ? "Full" : f === "light" ? "Light" : "–";
+const ndSource = s => s === "assistant" ? "AI assistant" : s === "app" ? "The person" : "–";
+const ndWho = r => r.person || r.mac_name || r.serial;
+const ndHref = r => `#netdiag/${encodeURIComponent(r.serial)}/${encodeURIComponent(r.stamp)}`;
+const ndSize = b => b == null ? "" : b >= 1048576 ? `${f1(b / 1048576)} MB` : `${f0(Math.max(1, b / 1024))} KB`;
+const ND_RANGES = [[7, "7 days"], [30, "30 days"], [90, "90 days"]];
+let ndRange = 30;
+try { ndRange = +(localStorage.getItem("ndRange") || 30) || 30; } catch { }
+const ndRangeSeg = () => `<div class="seg period" role="group" aria-label="Period">${ND_RANGES.map(([d, l]) => `<button data-ndrange="${d}" class="${ndRange === d ? "on" : ""}">${l}</button>`).join("")}</div>`;
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-ndrange]");
+  if (b && !b.classList.contains("on")) { ndRange = +b.dataset.ndrange; try { localStorage.setItem("ndRange", ndRange); } catch { } route(); }
+});
+
+// A link that downloads the report or the capture: asked for when clicked, so it is never stale
+// (the API signs it for 5 minutes; answers kept in the browser would outlive it).
+async function ndDownload(btn) {
+  const { serial, stamp, file } = btn.dataset;
+  const was = btn.textContent;
+  btn.disabled = true; btn.textContent = "Preparing…";
+  try {
+    const r = await fetch(`/api/netdiag-file?${new URLSearchParams({ serial, stamp, file })}`);
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401 && !config.local) { signInPage("Your session ended. Sign in again."); return; }
+    if (!r.ok || !j.url) throw new Error(j.error || `HTTP ${r.status}`);
+    const a = document.createElement("a");
+    a.href = j.url; a.rel = "noopener"; a.download = j.file || "";
+    document.body.appendChild(a); a.click(); a.remove();
+  } catch (e) { alertBar(`Could not download: ${e.message}`); }
+  finally { btn.disabled = false; btn.textContent = was; }
+}
+document.addEventListener("click", e => { const b = e.target.closest("button[data-nd-file]"); if (b) ndDownload(b); });
+
+const ndCols = (withWho = true) => [
+  { key: "at", label: "When", fmt: r => `<b>${esc(when(r.at))}</b><span class="sub">${esc(ago(r.at))}</span>`, sort: r => r.at },
+  ...(withWho ? [{ key: "person", label: "Person", sort: r => ndWho(r).toLowerCase(),
+    fmt: r => `<span class="pc">${avatar(ndWho(r))}<span><b>${esc(ndWho(r))}</b><span class="sub">${esc(r.person && r.mac_name ? `${r.mac_name} · ${r.serial}` : r.serial)}</span></span></span>` }] : []),
+  { key: "headline", label: "What it found", fmt: r => `<div class="nd-wrap">${esc(r.headline || "No headline in this check.")}${r.network ? `<span class="sub">${esc(r.network)}</span>` : ""}</div>` },
+  { key: "source", label: "Run by", fmt: r => esc(ndSource(r.source)) },
+  { key: "flavour", label: "Check", fmt: r => `<b>${ndFlavour(r.flavour)}</b><span class="sub">${r.has_capture ? "with packet capture" : r.flavour === "full" ? "capture missing" : "connections only"}${r.seconds ? ` · ${r.seconds >= 60 ? `${f1(r.seconds / 60)} min` : `${f0(r.seconds)} s`}` : ""}</span>` },
+  { key: "worst", label: "Worst problem", sort: r => (r.worst ? (ND_BAD.has(r.worst) ? 0 : 1) : 2), fmt: r => r.troubles == null ? "–" : ndKindPill(r.worst) },
+  { key: "troubles", label: "In trouble", num: true, nobar: true, fmt: r => r.troubles == null ? "–" : r.troubles ? `<b class="warn">${f0(r.troubles)}</b>` : "0" },
+];
+
+async function netdiagView(filter = "") {
+  const j = await api("netdiag", { range: ndRange });
+  const all = j.checks || [];
+  const f = filter.toLowerCase();
+  const rows = f ? all.filter(r => [r.person, r.mac_name, r.serial, r.headline, r.network].some(x => String(x || "").toLowerCase().includes(f))) : all;
+  const macs = new Set(all.map(r => r.serial)).size, full = all.filter(r => r.has_capture).length, asst = all.filter(r => r.source === "assistant").length;
+  const cut = j.meta && j.meta.total > j.meta.shown ? ` The newest ${f0(j.meta.shown)} of ${f0(j.meta.total)} are listed.` : "";
+  view().innerHTML = pageHead(`Network diagnostics ${count(all.length)}`,
+    `Checks people ran with <b>Diagnose my network</b> in System Sentinel, in the last ${ndRange} days, newest first.${cut}`, ndRangeSeg()) +
+    `<div class="card">${explain(`Each row is one check from one Mac: which app's connections were in trouble, to where, and how (no answer, reset, slow, data sent again). A <b>Light</b> check watches each app's connections and needs no admin rights. A <b>Full</b> check also records packet headers (never their contents) for a closer look, and can be downloaded for Wireshark. <b>Run by</b> says whether the person ran it, or their AI assistant did on their request. Click a row for the whole check.`,
+      "When someone says \"Teams keeps dropping\" or \"the VPN is slow\", this is what their Mac saw at that moment: the app, the server and the kind of failure, so the call starts with evidence instead of questions.")}
+      <div class="nd-kpis facts">
+        <div><b>${f0(all.length)} check${all.length === 1 ? "" : "s"}</b>from ${f0(macs)} Mac${macs === 1 ? "" : "s"}</div>
+        <div><b>${f0(all.filter(r => r.troubles).length)} found trouble</b>${f0(all.filter(r => r.troubles === 0).length)} found nothing wrong</div>
+        <div><b>${f0(full)} with a packet capture</b>Full checks, downloadable</div>
+        <div><b>${f0(asst)} by an AI assistant</b>${f0(all.length - asst)} run by the person</div>
+      </div>
+      <div class="nd-filter"><label for="ndf">Find a check</label><input id="ndf" type="search" autocomplete="off" placeholder="Name, serial, app or network" value="${esc(filter)}"></div>
+      <div id="ndt"></div></div>`;
+  $("#ndf").oninput = e => { clearTimeout(netdiagView.t); netdiagView.t = setTimeout(() => netdiagView(e.target.value).then(() => { const i = $("#ndf"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }), 200); };
+  table($("#ndt"), rows, ndCols(), { sort: "at", dir: -1, click: r => { location.hash = ndHref(r); } });
+}
+
+function ndTroubleRows(troubles) {
+  return troubles.map(t => ({ ...t, n: num(t.connections), when: t.from || "" }));
+}
+
+async function netdiagOne(serial, stamp) {
+  serial = decodeURIComponent(serial || ""); stamp = decodeURIComponent(stamp || "");
+  let j;
+  try { j = await api("netdiag-one", { serial, stamp }); }
+  catch (e) {
+    view().innerHTML = pageHead("Network check", esc(e.message), `<a class="btn" href="#netdiag">All network checks</a>`);
+    return;
+  }
+  const d = j.summary || {}, link = (d.link && typeof d.link === "object") ? d.link : {};
+  const told = Array.isArray(d.troubles);   // false: the check said nothing about connections
+  const troubles = (told ? d.troubles : []).filter(t => t && typeof t === "object");
+  const cap = d.capture && typeof d.capture === "object" ? d.capture : null;
+  const arr = v => Array.isArray(v) ? v : [];
+  const dl = (file, label) => `<button class="btn" data-nd-file="1" data-file="${file}" data-serial="${esc(serial)}" data-stamp="${esc(stamp)}">${label}</button>`;
+  const buttons = [j.has_report ? dl("report", "Download report") : "", j.has_capture ? dl("capture", `Download capture (.pcapng${j.capture_bytes ? `, ${ndSize(j.capture_bytes)}` : ""})`) : "",
+    `<a class="btn" href="#netdiag">All checks</a>`].join("");
+  const fact = (b, sub, c = "") => `<div class="${c}"><b>${b}</b>${sub}</div>`;
+  const dur = num(d.seconds);
+  const facts = [
+    fact(esc(link.network || "Network not named"), link.vpn ? `VPN or proxy: ${esc(link.vpn)}` : "no VPN seen"),
+    fact(`Interface ${esc(link.interface || "–")}`, `address ${esc(link.address || "–")}`),
+    fact(`Router ${esc(link.gateway || "–")}`, `name servers ${esc(arr(link.dns).join(", ") || "–")}`),
+    fact(`${ndFlavour(d.flavour)} check`, `${dur ? (dur >= 90 ? `${f1(dur / 60)} min` : `${f0(dur)} s`) : "–"}, ${esc(when(d.started || j.at))} to ${esc(d.ended ? new Date(d.ended).toLocaleTimeString(undefined, { timeZone: tz(), hour: "2-digit", minute: "2-digit" }) : "–")}`),
+    fact(esc(ndSource(d.source)), d.source === "assistant" ? "ran it on the person's request" : d.source === "app" ? "ran it from System Sentinel" : "not recorded"),
+    fact(esc(d.os ? `macOS ${String(d.os).replace(/^Version\s*/, "")}` : "macOS –"), `System Sentinel ${esc(d.app_version || "–")}`),
+  ];
+  const who = ndWho(j);
+  view().innerHTML = pageHead(`Network check: ${esc(who)}`,
+    `${esc(when(j.at))} · ${esc(j.mac_name || "")}${j.mac_name ? " · " : ""}<a href="#mac/${esc(serial)}">${esc(serial)}</a>`, `<div class="nd-actions">${buttons}</div>`) + `
+    <div class="card"><div class="nd-headline ${troubles.length ? "warn" : ""}">${troubles.length ? ndKindPill(troubles[0].worst) : told ? ndKindPill(null) : ""}<p>${esc(d.headline || "This check has no headline.")}</p></div>
+      <div class="facts">${facts.join("")}</div></div>
+    <div class="card">${cardHead(`Connections in trouble ${count(troubles.length)}`, "Each app connection that failed or struggled during the check: which app, to which server, and how.")}${troubles.length ? `<div id="ndtr"></div>` : `<p>${told ? "None: every app's connections answered normally during the check." : "This check did not list any connections."}</p>`}</div>
+    <div class="card">${cardHead("Packet capture", cap ? `${f0(num(cap.packets))} packet headers over ${f1(num(cap.seconds))} s. Contents are never recorded.` : "")}
+      ${cap ? `${arr(cap.flows).length ? `<ul class="nd-flows">${arr(cap.flows).map(x => `<li><b>${esc(x.process || "Unknown app")}</b> to ${esc(x.host || "–")}${x.port ? `:${esc(x.port)}` : ""}<ul>${arr(x.lines).map(l => `<li>${esc(l)}</li>`).join("")}</ul></li>`).join("")}</ul>` : `<p>The packets showed nothing wrong with any connection.</p>`}
+        <h3 class="nd-h3">Failed name lookups ${count(arr(cap.dns_failures).length)}</h3>${arr(cap.dns_failures).length ? `<div id="nddns"></div>` : `<p>Every name lookup in the capture was answered.</p>`}`
+        : `<div class="callout">${esc(j.capture_expected && !j.has_capture ? "The Mac made a packet capture, but it has not arrived (the upload may have failed)." : d.capture_note || "No packet capture in this check.")}</div>`}</div>
+    <div class="card">${cardHead("The whole report", "Exactly what the person's Mac wrote, as they see it in System Sentinel.", j.has_report ? dl("report", "Download report") : "")}
+      ${j.report != null ? `<pre class="nd-report">${esc(j.report)}</pre>` : `<p class="empty">The report did not arrive with this check.</p>`}</div>`;
+  if ($("#ndtr")) table($("#ndtr"), ndTroubleRows(troubles), [
+    { key: "process", label: "App", fmt: r => `<b>${esc(r.process || "Unknown")}</b><span class="sub">${r.pid ? `process ${esc(r.pid)}` : ""}</span>` },
+    { key: "host", label: "To", fmt: r => `<b>${esc(r.name || r.host || "–")}</b><span class="sub">${esc(r.host || "")}${r.port ? `:${esc(r.port)}` : ""}${r.owner ? ` · ${esc(r.owner)}` : ""}</span>` },
+    { key: "worst", label: "Problem", sort: r => (ND_BAD.has(r.worst) ? 0 : 1), fmt: r => arr(r.kinds).length ? arr(r.kinds).map(ndKindPill).join(" ") : ndKindPill(r.worst) },
+    { key: "n", label: "Connections", num: true, nobar: true, fmt: r => f0(r.n) },
+    { key: "when", label: "When", fmt: r => r.from ? `${esc(new Date(r.from).toLocaleTimeString(undefined, { timeZone: tz(), hour: "2-digit", minute: "2-digit", second: "2-digit" }))}${r.to ? ` to ${esc(new Date(r.to).toLocaleTimeString(undefined, { timeZone: tz(), hour: "2-digit", minute: "2-digit", second: "2-digit" }))}` : ""}` : "–" },
+    { key: "lines", label: "What happened", fmt: r => `<div class="nd-wrap">${arr(r.lines).map(l => esc(l)).join("<br>") || "–"}</div>` },
+  ], { sort: "worst", dir: 1, keep: false });
+  if ($("#nddns")) table($("#nddns"), arr(cap.dns_failures), [
+    { key: "name", label: "Name", fmt: r => `<b>${esc(r.name || "–")}</b>` },
+    { key: "rcode", label: "Answer", fmt: r => esc(r.rcode || "–") },
+    { key: "process", label: "App", fmt: r => esc(r.process || "–") },
+  ], { sort: "name" });
+}
+
+// On a Mac's page: its checks, newest first. Filled in after the page draws, so a slow or failed
+// answer never holds up the rest of the page.
+const ndMacSlot = () => `<div class="card" id="nd-mac">${cardHead("Network checks", "Checks this Mac ran with Diagnose my network, the last 90 days.")}<p class="empty">Looking…</p></div>`;
+async function ndFillMac(serial) {
+  const el = $("#nd-mac");
+  if (!el) return;
+  try {
+    const j = await api("netdiag", { serial, range: 90 });
+    if (!document.body.contains(el)) return;
+    const rows = j.checks || [];
+    el.innerHTML = cardHead(`Network checks ${count(rows.length)}`, "Checks this Mac ran with Diagnose my network, the last 90 days. Click one for the whole check and its downloads.") +
+      (rows.length ? `<div id="nd-mac-t"></div>` : `<p class="empty">None. People run one from System Sentinel: Diagnose my network.</p>`);
+    if (rows.length) table($("#nd-mac-t"), rows, ndCols(false), { sort: "at", dir: -1, limit: 5, click: r => { location.hash = ndHref(r); } });
+  } catch (e) {
+    if (document.body.contains(el)) el.innerHTML = cardHead("Network checks") + `<p class="error nd-err">Could not load them: ${esc(e.message)}</p>`;
+  }
+}

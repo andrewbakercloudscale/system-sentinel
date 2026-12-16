@@ -12,6 +12,9 @@ GET /api/hardware?days=7&months=12  Mac types: performance by model, chip and me
 GET /api/trends?months=12          versions over up to 24 months: macOS, and each security tool
 GET /api/security?days=7          security tooling: each tool's cost to the Macs running it, per Mac, by hour
 GET /api/urgent?minutes=60         the last 10 minutes, hour, day, week or month, against the 7 days before: what needs attention now
+GET /api/netdiag?range=30          "Diagnose my network" checks across the fleet, newest first (serial=X: one Mac's)
+GET /api/netdiag-one?serial=X&stamp=S   one check: its summary and the whole report
+GET /api/netdiag-file?serial=X&stamp=S&file=capture   a 5-minute download link (file=report or capture)
 
 No SQL comes from the browser: every query is built here from checked parameters.
 
@@ -963,8 +966,188 @@ def job_get(key):
     return None
 
 
+# ---- Network diagnostics: "Diagnose my network" checks the Macs upload themselves ----
+# netdiag/<SERIAL>/<STAMP>/summary.json, report.txt and (Full checks) capture.pcapng, STAMP the UTC
+# start as YYYYMMDDTHHMMSSZ. A Mac writes summary.json last, so a set without it is still arriving
+# and is not shown. Read straight from S3 (no Athena): a set is a few files, kept 90 days.
+NETDIAG = "netdiag/"
+STAMP_OK = re.compile(r"\d{8}T\d{6}Z")
+SERIAL_OK = re.compile(r"[A-Z0-9]{6,20}")
+ND_FILES = {"report": ("report.txt", "text/plain; charset=utf-8"), "capture": ("capture.pcapng", "application/octet-stream")}
+ND_LIST_MAX = 300      # sets in one list (newest first); summaries are read for these only
+ND_LIST_PAGES = 60     # 60,000 keys (20,000 sets) at most per listing
+_nd_summaries = {}     # key -> summary: a set never changes once its summary is there
+_nd_dir = {"at": 0, "people": {}}
+
+
+def nd_stamp_time(stamp):
+    return datetime.strptime(stamp, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+
+
+def nd_sets(serial=None):
+    """(serial, stamp, has_capture) of every complete set, newest first."""
+    prefix = NETDIAG + (serial + "/" if serial else "")
+    seen, cap, token = set(), set(), None
+    for _ in range(ND_LIST_PAGES):
+        kw = {"Bucket": BUCKET, "Prefix": prefix}
+        if token:
+            kw["ContinuationToken"] = token
+        r = s3.list_objects_v2(**kw)
+        for o in r.get("Contents", []):
+            parts = o["Key"].split("/")
+            if len(parts) != 4 or not SERIAL_OK.fullmatch(parts[1]) or not STAMP_OK.fullmatch(parts[2]):
+                continue
+            if parts[3] == "summary.json":
+                seen.add((parts[1], parts[2]))
+            elif parts[3] == "capture.pcapng" and o.get("Size", 0) > 0:
+                cap.add((parts[1], parts[2]))
+        if not r.get("IsTruncated"):
+            break
+        token = r["NextContinuationToken"]
+    return sorted(((s, t, (s, t) in cap) for s, t in seen), key=lambda x: x[1], reverse=True)
+
+
+def nd_summary(serial, stamp):
+    """The set's summary.json ({} if missing or unreadable), kept in memory once read."""
+    key = f"{NETDIAG}{serial}/{stamp}/summary.json"
+    if key in _nd_summaries:
+        return _nd_summaries[key]
+    try:
+        body = s3.get_object(Bucket=BUCKET, Key=key)["Body"].read(1_000_001)
+        d = json.loads(body) if len(body) <= 1_000_000 else {}
+    except (ClientError, ValueError):
+        return {}
+    d = d if isinstance(d, dict) else {}
+    if len(_nd_summaries) > 5000:
+        _nd_summaries.clear()
+    _nd_summaries[key] = d
+    return d
+
+
+def nd_people():
+    """serial -> person from directory/*.csv (the same file Athena's directory table reads), every 10 minutes."""
+    if time.time() - _nd_dir["at"] > 600:
+        people = {}
+        try:
+            for o in s3.list_objects_v2(Bucket=BUCKET, Prefix="directory/").get("Contents", [])[:50]:
+                if not o["Key"].endswith(".csv"):
+                    continue
+                text = s3.get_object(Bucket=BUCKET, Key=o["Key"])["Body"].read().decode("utf-8", "replace")
+                for row in csv.DictReader(io.StringIO(text)):
+                    s, p = (row.get("serial") or "").strip(), (row.get("person") or "").strip()
+                    if s and p:
+                        people[s] = p
+        except Exception as e:  # noqa: BLE001 - no directory: show the Mac's own name
+            print(json.dumps({"netdiag_directory": str(e)[:200]}))
+        _nd_dir.update(at=time.time(), people=people)
+    return _nd_dir["people"]
+
+
+def nd_text(v, n=300):
+    return v[:n] if isinstance(v, str) else None
+
+
+def nd_row(serial, stamp, has_capture, d, people):
+    """A set as one list row: the summary's headline facts, never its full detail."""
+    troubles = [t for t in d.get("troubles") or [] if isinstance(t, dict)]
+    link = d.get("link") if isinstance(d.get("link"), dict) else {}
+    return {"serial": serial, "stamp": stamp, "at": nd_stamp_time(stamp).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "person": people.get(serial), "mac_name": nd_text(d.get("mac_name"), 120),
+            "source": d.get("source") if d.get("source") in ("app", "assistant") else None,
+            "flavour": d.get("flavour") if d.get("flavour") in ("light", "full") else None,
+            "seconds": d.get("seconds") if isinstance(d.get("seconds"), (int, float)) else None,
+            # None: the check said nothing about connections (not the same as none in trouble).
+            "headline": nd_text(d.get("headline"), 400), "troubles": len(troubles) if isinstance(d.get("troubles"), list) else None,
+            "worst": nd_text(troubles[0].get("worst"), 40) if troubles else None,
+            "network": nd_text(link.get("network"), 160), "app_version": nd_text(d.get("app_version"), 40),
+            # What is in the bucket, not what the summary says: a capture that never arrived is not offered.
+            "has_capture": bool(has_capture), "capture_expected": d.get("has_capture") is True}
+
+
+def netdiag_list(q):
+    """GET netdiag?range=30 (every Mac) or netdiag?serial=X: the checks, newest first."""
+    serial = q.get("serial")
+    if serial is not None and not SERIAL_OK.fullmatch(serial):
+        return reply(400, {"error": "serial must be 6-20 capital letters and digits"})
+    try:
+        days = min(366, max(1, int(q.get("range", "30"))))
+    except ValueError:
+        days = 30
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y%m%dT%H%M%SZ")
+    sets = [x for x in nd_sets(serial) if x[1] >= since]
+    total, sets = len(sets), sets[:ND_LIST_MAX if not serial else 100]
+    with ThreadPoolExecutor(16) as pool:
+        sums = list(pool.map(lambda x: nd_summary(x[0], x[1]), sets))
+    people = nd_people()
+    # An unreadable summary (not JSON, or empty) is left out: there is nothing to show for it.
+    return reply(200, {"checks": [nd_row(s, t, c, d, people) for (s, t, c), d in zip(sets, sums) if d],
+                       "meta": {"range": days, "total": total, "shown": len(sets), "serial": serial, "timeZone": TZ,
+                                "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}})
+
+
+def nd_key(q, name):
+    serial, stamp = q.get("serial", ""), q.get("stamp", "")
+    if not SERIAL_OK.fullmatch(serial) or not STAMP_OK.fullmatch(stamp):
+        return None
+    return f"{NETDIAG}{serial}/{stamp}/{name}"
+
+
+def netdiag_one(q):
+    """GET netdiag-one?serial=X&stamp=S: one check in full, its summary and the whole report."""
+    key = nd_key(q, "summary.json")
+    if not key:
+        return reply(400, {"error": "serial and stamp (YYYYMMDDTHHMMSSZ) are required"})
+    serial, stamp = q["serial"], q["stamp"]
+    d = nd_summary(serial, stamp)
+    if not d:
+        return reply(404, {"error": "no such check, or it is still uploading"})
+    report, cap = None, 0
+    try:
+        o = s3.get_object(Bucket=BUCKET, Key=nd_key(q, "report.txt"))
+        report = o["Body"].read(2_000_001).decode("utf-8", "replace")
+        if len(report) > 2_000_000:
+            report = report[:2_000_000] + "\n\n[cut here: download the report for the rest]"
+    except ClientError:
+        pass
+    try:
+        cap = s3.head_object(Bucket=BUCKET, Key=nd_key(q, "capture.pcapng"))["ContentLength"]
+    except ClientError:
+        pass
+    row = nd_row(serial, stamp, cap > 0, d, nd_people())
+    return reply(200, {**row, "summary": d, "report": report, "has_report": report is not None, "capture_bytes": cap or None,
+                       "meta": {"timeZone": TZ, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}})
+
+
+_presigner = None
+
+
+def netdiag_file(q, who=None):
+    """GET netdiag-file?serial=X&stamp=S&file=report|capture: a link to download it, good for 5 minutes.
+    Signed for the bucket's own region, so it works in opt-in regions (af-south-1) too."""
+    global _presigner
+    name, ctype = ND_FILES.get(q.get("file", ""), (None, None))
+    key = nd_key(q, name) if name else None
+    if not key:
+        return reply(400, {"error": "serial, stamp and file (report or capture) are required"})
+    try:
+        size = s3.head_object(Bucket=BUCKET, Key=key)["ContentLength"]
+    except ClientError:
+        return reply(404, {"error": f"this check has no {name}"})
+    if _presigner is None:
+        region = os.environ.get("AWS_REGION") or s3.meta.region_name
+        _presigner = boto3.client("s3", region_name=region, endpoint_url=f"https://s3.{region}.amazonaws.com",
+                                  config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}))
+    fname = f"{q['serial']}-{q['stamp']}-{name}"
+    url = _presigner.generate_presigned_url("get_object", ExpiresIn=300, Params={
+        "Bucket": BUCKET, "Key": key, "ResponseContentType": ctype,
+        "ResponseContentDisposition": f'attachment; filename="{fname}"'})
+    print(json.dumps({"netdiag_download": key, "by": who}))
+    return reply(200, {"url": url, "file": fname, "bytes": size, "expires_in": 300})
+
+
 def handler(event, context):
-    if not signed_in(event):
+    who = signed_in(event)
+    if not who:
         return reply(401, {"error": "signed out"})
     path = event.get("rawPath", "").rstrip("/").rsplit("/", 1)[-1]
     method = event.get("requestContext", {}).get("http", {}).get("method", "GET")
@@ -973,6 +1156,18 @@ def handler(event, context):
     if method != "GET":
         return reply(405, {"error": "GET only"})
     q = event.get("queryStringParameters") or {}
+    if path.startswith("netdiag"):
+        try:
+            if path == "netdiag":
+                return netdiag_list(q)
+            if path == "netdiag-one":
+                return netdiag_one(q)
+            if path == "netdiag-file":
+                return netdiag_file(q, who)
+            return reply(404, {"error": "unknown"})
+        except Exception as e:  # noqa: BLE001 - shown to the signed-in admin as is
+            print(json.dumps({"path": path, "error": str(e)}))
+            return reply(500, {"error": str(e)})
     try:
         days = min(90, max(1, int(q.get("days", "7"))))
     except ValueError:

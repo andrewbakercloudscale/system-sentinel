@@ -1164,7 +1164,7 @@ async function macView(serial) {
   const [j, care] = await Promise.all([api("device", { serial }), careData().catch(() => ({ macs: [], ctx: {} }))]);
   const macs = care.macs;
   const i = j.info[0] || {};
-  if (!i.last_seen) { view().innerHTML = pageHead(esc(serial), "No reports from this Mac in the period.", `<a href="#macs">All Macs</a>`); return; }
+  if (!i.last_seen) { view().innerHTML = pageHead(esc(serial), "No reports from this Mac in the period.", `<a href="#macs">All Macs</a>`) + ndMacSlot(); ndFillMac(serial); return; }
   const lc = o => (o ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k.toLowerCase(), v])) : null);
   const dev = lc(JSON.parse(i.device || "{}")), sto = lc(JSON.parse(i.storage || "{}")), scan = lc(i.scan ? JSON.parse(i.scan) : null);
   const diskTotal = num(sto.totalgb) || num(dev.diskgb) || null;
@@ -1251,6 +1251,7 @@ async function macView(serial) {
           .map(([id, h, t]) => `<div class="tl-chart"><h3>${h}</h3><p>${t}</p><div id="${id}"></div></div>`).join("")}
       </div></div>
     ${diagnosisCard(me, care.ctx, macs, j, tl, serial)}
+    ${ndMacSlot()}
     <div class="card">${cardHead(`Why it scores ${f0(score)}`, "Average points lost per 2-minute report, by cause.")}${causeBar(parts)}
       <div class="callout">${parts[top] > 1 ? `<b>${CAUSES[top].name}</b>: ${CAUSES[top].what}` : "Nothing is costing this Mac much."} ${change}</div></div>
     ${macSecurityCard(me)}
@@ -1264,7 +1265,7 @@ async function macView(serial) {
       ${explain("Each chart is one folder's size at each scan (the Mac scans every few hours). The figure is its size now; the change is since the first scan in the period.", "A folder that keeps growing is what fills the disk: Docker images, Xcode build files and Downloads are the usual ones. The ones that could be cleaned up show what the person could get back today.")}
       <h3>Biggest folders</h3><div class="folds">${foldTiles(scans, "folders", 12)}</div>
       <h3>Could be cleaned up</h3><div class="folds">${foldTiles(scans, "recoverable", 8) || `<p class="empty">Nothing.</p>`}</div></div>` : ""}`;
-  wireDiagnosis(); wireSlowdown();
+  wireDiagnosis(); wireSlowdown(); ndFillMac(serial);
   const C = n => css(n);
   const H = 170;
   lineChart($("#c-score"), [{ name: "Score", color: C("--accent"), points: S("score") }], { min: 0, max: 100, fmt: f0, height: H,
@@ -1342,6 +1343,8 @@ async function route(quiet = false) {
     else if (h === "macs") await macsView();
     else if (h === "about") aboutView();
     else if (h.startsWith("mac/")) await macView(h.slice(4));
+    else if (h === "netdiag") await netdiagView();
+    else if (h.startsWith("netdiag/")) await netdiagOne(...h.split("/").slice(1, 3));
     else await overview();
     polish();
     warmUp();

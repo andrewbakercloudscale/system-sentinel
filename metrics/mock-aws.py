@@ -59,9 +59,12 @@ class H(BaseHTTPRequestHandler):
         text = "\n".join([alg, self.headers["X-Amz-Date"], scope, sha(self.canonical(sha(body), signed).encode())])
         # 401, not 403: a broken signature must not look like a refusal by the access rule.
         if hmac.new(k, text.encode(), hashlib.sha256).hexdigest() != sig: return self.answer(401, b"bad signature")
-        mine = re.match(r"/[^/]+/raw/.*/" + re.escape(sessions[who]) + r"\.json\.gz$", self.path)
-        if self.command != "PUT" or not mine: return self.answer(403, b"AccessDenied")
-        print("stored", self.path, gzip.decompress(body).decode(), flush=True)
+        cn = re.escape(sessions[who])
+        mine = re.match(r"/[^/]+/raw/.*/" + cn + r"\.json\.gz$", self.path)
+        # netdiag/<CN>/...: the network checks ("Diagnose my network"), any file in the Mac's own folder.
+        diag = re.match(r"/[^/]+/netdiag/" + cn + r"/.+", urlsplit(self.path).path)
+        if self.command != "PUT" or not (mine or diag): return self.answer(403, b"AccessDenied")
+        print("stored", self.path, gzip.decompress(body).decode() if mine else f"{len(body)} bytes", flush=True)
         self.answer(200)
 
 HTTPServer(("127.0.0.1", PORT), H).serve_forever()

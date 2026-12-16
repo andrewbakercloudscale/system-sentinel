@@ -902,3 +902,25 @@ select:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 40%, 
 .forecast .fc-conf > span { font-weight: 700; }
 .forecast .fc-conf small { color: var(--muted); font-size: 14px; }
 .fc-newrow td { background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
+
+/* ---------- network checks (netdiag.js) ---------- */
+.pill.good { background: var(--good-bg); color: var(--good-fg); }
+.page-head a.btn { text-decoration: none; }
+.nd-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.nd-actions .btn { padding: 8px 14px; cursor: pointer; }
+.card-head .btn { padding: 7px 14px; cursor: pointer; }
+.nd-kpis { margin: 0 0 16px; }
+.nd-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }
+.nd-filter label { font-weight: 600; }
+.nd-filter input { flex: 1 1 260px; max-width: 420px; }
+.nd-wrap { white-space: normal; min-width: 260px; max-width: 460px; }
+.nd-headline { display: flex; align-items: flex-start; gap: 12px; font-size: 17px; font-weight: 600; }
+.nd-headline .pill { flex: none; margin-top: 2px; }
+.nd-flows { margin: 0; padding-left: 20px; display: grid; gap: 8px; }
+.nd-flows ul { margin: 4px 0 0; padding-left: 18px; color: var(--text); }
+.nd-h3 { margin: 18px 0 8px; }
+.nd-report { margin: 0; padding: 14px 16px; max-height: 70vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: 14px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--text); background: var(--panel-2);
+  border: 1px solid var(--line); border-radius: 10px; }
+.nd-err { padding: 0; text-align: left; font-size: 15px; }
+@media print { .nd-report { max-height: none; overflow: visible; } .nd-actions, .card-head .btn { display: none !important; } }

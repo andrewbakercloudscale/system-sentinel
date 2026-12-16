@@ -91,6 +91,7 @@ resource "aws_cloudformation_stack" "sentinel" {
     TimeZone       = var.time_zone
     KeepDays       = var.keep_days
     RawDays        = var.raw_days
+    NetDiagDays    = var.netdiag_days
     DatabaseName   = var.database_name
   }
   timeouts {

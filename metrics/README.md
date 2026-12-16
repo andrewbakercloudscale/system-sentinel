@@ -14,6 +14,11 @@ A Mac proves who it is with a certificate its MDM issued (name = the Mac's seria
 gets AWS credentials for an hour from IAM Roles Anywhere, and can then write its own file in
 the metrics bucket. It cannot read, list, delete, or write as another Mac.
 
+The same sign-in uploads the network checks people run ("Diagnose my network") to
+`netdiag/<SERIAL>/<STAMP>/` (summary.json last, report.txt, and capture.pcapng for a Full check),
+kept 90 days (`NetDiagDays`, `--netdiag-days`). The merge job never reads them; the console's
+Network checks page and the fleet MCP's `network_diagnostics` tool do (CONSOLE.md).
+
 | File | What it is |
 |---|---|
 | `Sources/SentinelCore/AWSDeviceAuth.swift` | Finds the certificate, signs in, signs the upload |
@@ -53,6 +58,8 @@ keeps the bucket; empty and delete it by hand.
 - Any program on the Mac can use a certificate shared with all apps. It can only write false
   figures for that Mac.
 - IAM cannot limit the size of an upload. The merge job must skip files that are too large.
+  A Mac can also put any number of files of any size under its own `netdiag/<SERIAL>/`; the
+  lifecycle rule removes them after `NetDiagDays`, and the console reads only the three names it knows.
 - The certificate authority must make sure a Mac can only get a certificate in its own name.
 
 ## Setup files
