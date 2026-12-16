@@ -555,3 +555,107 @@ extension NetworkAnalysis {
         return out
     }
 }
+
+// MARK: DNS: where a slow lookup comes from
+
+/// A lookup through macOS that was slow or failed, and what each DNS server said when asked
+/// directly straight afterwards: tells a slow server from a slow Mac, and names who runs each.
+public struct DNSProbe: Equatable, Sendable {
+    public struct Server: Equatable, Sendable {
+        public let address: String
+        /// Milliseconds, or nil when it did not answer within 2 seconds.
+        public let ms: Int?
+        /// NOERROR, SERVFAIL… nil when it did not answer.
+        public let status: String?
+        public init(address: String, ms: Int?, status: String?) { self.address = address; self.ms = ms; self.status = status }
+        public var answered: Bool { status == "NOERROR" && ms != nil }
+    }
+    /// The name looked up.
+    public var name: String
+    /// The lookup through macOS, as an app or browser makes it.
+    public var macMs: Int
+    public var resolved: Bool
+    /// The same lookup again straight afterwards: fast means the first one was a one-off.
+    public var againMs: Int?
+    /// The servers macOS asks, in its order.
+    public var servers: [Server]
+    public init(name: String, macMs: Int, resolved: Bool, againMs: Int? = nil, servers: [Server]) {
+        self.name = name; self.macMs = macMs; self.resolved = resolved; self.againMs = againMs; self.servers = servers
+    }
+
+    /// Under this a server answered quickly.
+    public static let quickMs = 150
+
+    /// Who runs a DNS server, in words: the router, a VPN, Cloudflare, the internet provider…
+    public static func owner(_ a: String, gateway: String?, vpn: String?) -> String {
+        let known: [String: String] = [
+            "1.1.1.1": "Cloudflare public DNS", "1.0.0.1": "Cloudflare public DNS",
+            "8.8.8.8": "Google public DNS", "8.8.4.4": "Google public DNS",
+            "9.9.9.9": "Quad9 public DNS", "149.112.112.112": "Quad9 public DNS",
+            "208.67.222.222": "Cisco OpenDNS", "208.67.220.220": "Cisco OpenDNS",
+            "2606:4700:4700::1111": "Cloudflare public DNS", "2606:4700:4700::1001": "Cloudflare public DNS",
+            "2001:4860:4860::8888": "Google public DNS", "2001:4860:4860::8844": "Google public DNS",
+        ]
+        if let k = known[a] { return k }
+        let bare = a.split(separator: "%").first.map(String.init) ?? a
+        if bare == gateway { return "your router" }
+        if bare.lowercased().hasPrefix("fe80:") { return "your router (IPv6)" }
+        let parts = bare.split(separator: ".").compactMap { Int($0) }
+        if parts.count == 4, parts[0] == 100, (64...127).contains(parts[1]) {
+            return vpn.map { "\($0) (its tunnel address)" } ?? "a VPN or your provider's shared address range"
+        }
+        if DNSMap.isPrivate(bare) || bare.lowercased().hasPrefix("fd") {
+            return vpn.map { "a private server, likely \($0) or the company network" } ?? "a server on this local network"
+        }
+        return vpn.map { "a public server, set by your internet provider or \($0)" } ?? "a public server, most likely your internet provider's"
+    }
+
+    /// What it means, in words: one line, a longer why, and what to do.
+    public func explain(gateway: String?, vpn: String?, at: Date) -> (detail: String, why: String, steps: [String]) {
+        func who(_ s: Server) -> String { "\(s.address) (\(Self.owner(s.address, gateway: gateway, vpn: vpn)))" }
+        func said(_ s: Server) -> String {
+            guard let ms = s.ms, let st = s.status else { return "no answer within 2 s" }
+            return st == "NOERROR" ? "answered in \(ms) ms" : "\(st) in \(ms) ms"
+        }
+        let when = at.formatted(date: .omitted, time: .shortened)
+        var why = "At \(when) System Sentinel looked up \(name) the way apps do, through macOS: \(resolved ? "\(macMs) ms" : "it failed after \(macMs) ms")."
+        if let a = againMs { why += " Again straight after: \(a) ms." }
+        if servers.isEmpty {
+            why += " This Mac has no DNS server set."
+        } else {
+            why += " Then it asked each DNS server directly, in the order macOS uses them:\n"
+                + servers.enumerated().map { "\($0.offset + 1). \(who($0.element)): \(said($0.element))" }.joined(separator: "\n")
+        }
+        let quick = servers.filter { $0.answered && ($0.ms ?? .max) < Self.quickMs }
+        let first = servers.first
+        var detail: String
+        var steps: [String] = []
+        if servers.isEmpty {
+            detail = "No DNS server is set, so nothing can be looked up."
+            steps = ["Turn Wi-Fi off and on, or set DNS 1.1.1.1 in System Settings, Network, Details, DNS."]
+        } else if let f = first, !f.answered || (f.ms ?? 0) >= Self.quickMs, let q = quick.first {
+            detail = "Coming from \(who(f)): it \(said(f)), and macOS waits for it before trying the next. \(q.address) (\(Self.owner(q.address, gateway: gateway, vpn: vpn))) \(said(q))."
+            steps = [f.address == gateway || Self.owner(f.address, gateway: gateway, vpn: vpn).hasPrefix("your router") ? "Restart the router: its DNS is struggling." : "Ask whoever runs \(f.address) (\(Self.owner(f.address, gateway: gateway, vpn: vpn))), or IT if it is a company server.",
+                     "Or put \(q.address) first in System Settings, Network, Details, DNS."]
+        } else if !quick.isEmpty {
+            let mac = "The DNS servers answer quickly (\(quick.map { "\($0.address) in \($0.ms ?? 0) ms" }.joined(separator: ", "))), so the delay is on this Mac"
+            if let a = againMs, a < Self.quickMs {
+                detail = mac + ", and only that first time: a lookup straight after took \(a) ms. A one-off, often the Mac waking the network up or a name not yet cached."
+                steps = ["Nothing to do unless it keeps happening; if it does, flush the DNS cache (Checkup, Quick fixes)."]
+            } else {
+                detail = mac + ": " + (vpn.map { "most likely \($0), which inspects or redirects lookups before they leave" } ?? "its DNS cache, or a security, filter or VPN app that checks lookups") + "."
+                steps = ["Flush the DNS cache (Checkup, Quick fixes)."]
+                if let v = vpn { steps.append("If it stays slow, quit or reconnect \(v) and check again; if that fixes it, tell IT.") }
+                else { steps.append("If it stays slow, check for a content filter or VPN app in System Settings, Network, Filters & Proxies.") }
+            }
+        } else if servers.allSatisfy({ !$0.answered }) {
+            detail = "No DNS server answered directly: \(servers.map(who).joined(separator: ", ")). The network is blocking or dropping lookups."
+            steps = ["Turn Wi-Fi off and on.", "If on a VPN, reconnect it; otherwise restart the router."]
+        } else {
+            let slowest = servers.compactMap(\.ms).max() ?? 0
+            detail = "Every DNS server is slow (up to \(slowest) ms): \(servers.map { "\(who($0)) \(said($0))" }.joined(separator: "; ")). The delay is on the way to them: the router, the line or the provider."
+            steps = ["Restart the router.", "Try DNS 1.1.1.1 in System Settings, Network, Details, DNS. If that is also slow, the internet line itself is slow."]
+        }
+        return (detail, why, steps)
+    }
+}

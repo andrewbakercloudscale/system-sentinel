@@ -252,6 +252,7 @@ final class NetworkStore: ObservableObject {
         // The packet-size sweep sends up to 9 pings; every half hour is plenty.
         let sweep = mtuAt.map { Date().timeIntervalSince($0) >= 1800 } ?? true
         let known = (health?.pathMTU, health?.interfaceMTU)
+        let knownTrace = health?.mtuTrace
         let knownTunnel = lastTunnel
         let vpn = link.vpn
         let open = tracker.open
@@ -274,30 +275,61 @@ final class NetworkStore: ObservableObject {
             let resolved = !sh("/usr/bin/dscacheutil", ["-q", "host", "-a", "name", DNSHistory.probeName], timeout: 6).isEmpty
             let dnsMs = Date().timeIntervalSince(t0) * 1000
             // On a failure, ask each server straight away, so the history says which one failed and how.
+            // Slow too: then the card says which server, or the Mac itself, held it up.
             var servers: [String]?
-            if !resolved {
+            var probe: DNSProbe?
+            if !resolved || dnsMs >= 300 {
                 let list = Array(NetParse.mainServers(NetParse.resolvers(sh("/usr/sbin/scutil", ["--dns"], timeout: 4))).prefix(4))
-                servers = await withTaskGroup(of: (Int, String).self) { group in
+                let answers = await withTaskGroup(of: (Int, String, DigResult?).self) { group in
                     for (n, a) in list.enumerated() {
                         group.addTask {
-                            (n, NetParse.serverLine(a, NetParse.dig(sh("/usr/bin/dig", ["@\(a)", DNSHistory.probeName, "+time=2", "+tries=1"], timeout: 4))))
+                            (n, a, NetParse.dig(sh("/usr/bin/dig", ["@\(a)", DNSHistory.probeName, "+time=2", "+tries=1"], timeout: 4)))
                         }
                     }
-                    var out: [(Int, String)] = []
+                    var out: [(Int, String, DigResult?)] = []
                     for await x in group { out.append(x) }
-                    return out.sorted { $0.0 < $1.0 }.map(\.1)
+                    return out.sorted { $0.0 < $1.0 }
                 }
+                if !resolved { servers = answers.map { NetParse.serverLine($0.1, $0.2) } }
+                let t1 = Date()
+                let again = !sh("/usr/bin/dscacheutil", ["-q", "host", "-a", "name", DNSHistory.probeName], timeout: 6).isEmpty
+                let againMs = Date().timeIntervalSince(t1) * 1000
+                probe = DNSProbe(name: DNSHistory.probeName, macMs: Int(dnsMs), resolved: resolved,
+                                 againMs: again ? Int(againMs) : nil,
+                                 servers: answers.map { DNSProbe.Server(address: $0.1, ms: $0.2?.ms, status: $0.2?.status) })
             }
             let (r, icmp) = await (router, internet)
             // Zero trust networks drop pings: time TCP handshakes instead, as tcping does.
             let tcp = (icmp?.loss ?? 100) >= 100 ? { let r = TCPPing.internet(); return (loss: r.loss, avg: r.avg) }() : nil
             let i = (tcp?.loss ?? 100) < 100 ? tcp : icmp
             var mtu = known
+            var trace = knownTrace
             if sweep, let icmp, icmp.loss < 100, let iface, let ifMTU = CheckParse.mtu(sh("/sbin/ifconfig", [iface], timeout: 3)) {
-                let path = PathMTU.find(interfaceMTU: ifMTU) { size in
-                    (CheckParse.ping(sh("/sbin/ping", ["-D", "-c", "1", "-t", "2", "-s", String(size), "1.1.1.1"], timeout: 4))?.loss ?? 100) < 100
+                // As by hand: ping -D -s size, halving the gap each time, to three hosts on
+                // different networks, so one far server's limit is not mistaken for the line's.
+                let hosts = ["1.1.1.1", "8.8.8.8", "9.9.9.9"]
+                let swept = await withTaskGroup(of: (Int, MTUTrace.Host).self) { group in
+                    for (n, host) in hosts.enumerated() {
+                        group.addTask {
+                            var told: (from: String, mtu: Int?)?
+                            let r = PathMTU.trace(interfaceMTU: ifMTU) { size in
+                                let out = sh("/sbin/ping", ["-D", "-c", "1", "-t", "2", "-s", String(size), host], timeout: 4)
+                                if told == nil { told = MTUTrace.tooBig(out) }
+                                return (CheckParse.ping(out)?.loss ?? 100) < 100
+                            }
+                            return (n, MTUTrace.Host(host: host, pathMTU: r.mtu, trials: r.trials, tooBigFrom: told?.from, tooBigMTU: told?.mtu ?? nil))
+                        }
+                    }
+                    var out: [(Int, MTUTrace.Host)] = []
+                    for await x in group { out.append(x) }
+                    return out.sorted { $0.0 < $1.0 }.map(\.1).filter { !$0.trials.isEmpty && $0.trials.contains(where: \.ok) || $0.host == "1.1.1.1" }
                 }
-                mtu = (path, ifMTU)
+                // Too big for any path: it must be split to arrive at all.
+                let split = (CheckParse.ping(sh("/sbin/ping", ["-c", "2", "-t", "3", "-s", "1600", "1.1.1.1"], timeout: 5))?.loss ?? 100) < 100
+                let mss = TCPPing.mssHosts.compactMap { TCPPing.agreedSegment($0) }
+                let t = MTUTrace(interfaceMTU: ifMTU, hosts: swept, splitGetsThrough: split, mss: mss)
+                trace = t
+                mtu = (t.pathMTU, ifMTU)
             }
             // A tunnel (Zscaler, a VPN) carrying the internet: its packets, once wrapped, must fit the
             // path to its server. Pings inside the tunnel are dropped, but its server answers pings
@@ -324,9 +356,11 @@ final class NetworkStore: ObservableObject {
                                        fragmentsMade: prevFragments.map { frag.made >= $0.made ? frag.made - $0.made : 0 } ?? 0,
                                        fragmentsLost: prevFragments.map { frag.lost >= $0.lost ? frag.lost - $0.lost : 0 } ?? 0,
                                        tunnel: tunnel)
-            let h = LinkHealth(routerMs: r?.avg, routerLoss: r?.loss, internetMs: i?.avg, internetLoss: i?.loss,
+            var h = LinkHealth(routerMs: r?.avg, routerLoss: r?.loss, internetMs: i?.avg, internetLoss: i?.loss,
                                dnsMs: resolved ? dnsMs : nil, dnsOK: resolved, pathMTU: mtu.0, interfaceMTU: mtu.1,
                                icmpBlocked: (tcp?.loss ?? 100) < 100, packets: packets, at: Date())
+            h.dnsProbe = probe
+            h.mtuTrace = trace
             await MainActor.run {
                 if sweep { self.mtuAt = Date() }
                 self.lastTunnel = tunnel

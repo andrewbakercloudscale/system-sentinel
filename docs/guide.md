@@ -426,7 +426,14 @@ Is the connection healthy, and which app is using it.
   Netskope, GlobalProtect and others) and the speed now.
 - **Speed, last hour**, **Connection** (interface, router, address, DNS, VPN or proxy) and
   **Quality:** delay, loss and jitter to the router and the internet, tested every 3 minutes,
-  resent packets and the largest packet that fits (MTU), inside a tunnel too.
+  resent packets and the largest packet that fits (MTU), inside a tunnel too. Every 30 minutes
+  it runs the do-not-split ping sweep you would run by hand (`ping -D -s size host`) to
+  1.1.1.1, 8.8.8.8 and 9.9.9.9, and the Packets card shows every size tried, whether the
+  router sends "too big" messages back (path MTU discovery), whether a 1600-byte packet still
+  arrives split, and the TCP segment size real servers agree (www.apple.com, 1.1.1.1,
+  www.netflix.com), which shows whether the router clamps MSS to fit a PPPoE or VPN line.
+  When name lookups are slow, it asks each DNS server directly and says which one, who runs
+  it (router, VPN, Cloudflare, the provider), or that the delay is on the Mac itself.
 - **DNS doctor** (every 10 minutes): whether names resolve, how fast, a sign-in page in the
   way (hotel and airport Wi-Fi), and the **Work name to check** from Settings, which only
   resolves on the office network or VPN. **DNS map** shows where a name really goes.
@@ -829,6 +836,9 @@ Settings are kept by macOS in its preferences, under `consulting.cloudscale.syst
 no tracking. The checks themselves have to reach the internet:
 
 - a ping (or a TCP handshake where pings are blocked) to 1.1.1.1 every 3 minutes;
+- every 30 minutes, do-not-split pings to 1.1.1.1, 8.8.8.8 and 9.9.9.9 and a TCP handshake
+  with www.apple.com, 1.1.1.1 and www.netflix.com (packet size and MSS); when lookups are
+  slow, a direct DNS query to each of the Mac's DNS servers;
 - a lookup of www.apple.com and a load of captive.apple.com every 10 minutes (DNS doctor);
 - the certificates of github.com, registry.npmjs.org and pypi.org every 30 minutes (HTTPS
   inspection);

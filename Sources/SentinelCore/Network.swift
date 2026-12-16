@@ -545,6 +545,10 @@ public struct LinkHealth: Equatable, Sendable {
     public var icmpBlocked = false
     /// Loss, resends and fragmentation judged together; nil until the first full test.
     public var packets: PacketHealth?
+    /// A slow or failed lookup traced: each DNS server asked directly. Nil when lookups were quick.
+    public var dnsProbe: DNSProbe?
+    /// The packet size sweep in full, from the last time it ran.
+    public var mtuTrace: MTUTrace?
     public var at: Date
 
     /// Packets bigger than the path allows get split or dropped: a path well short of the
@@ -705,6 +709,134 @@ public enum PathMTU {
         }
         return best > 0 ? best + 28 : nil
     }
+
+    /// The same search, keeping every size tried and whether it got through, so the steps can be shown.
+    public static func trace(interfaceMTU: Int, probe: (Int) -> Bool) -> (mtu: Int?, trials: [MTUTrace.Trial]) {
+        var trials: [MTUTrace.Trial] = []
+        let mtu = find(interfaceMTU: interfaceMTU) { size in
+            let ok = probe(size)
+            trials.append(MTUTrace.Trial(payload: size, ok: ok))
+            return ok
+        }
+        return (mtu, trials)
+    }
+}
+
+/// The do-not-split ping sweep to several hosts, as `ping -D -s size host` by hand, plus whether
+/// split packets still get through and what TCP segment size connections actually agree.
+public struct MTUTrace: Equatable, Sendable {
+    public struct Trial: Equatable, Sendable {
+        /// Ping data bytes; the packet is 28 more (IP and ICMP headers).
+        public let payload: Int
+        public let ok: Bool
+        public init(payload: Int, ok: Bool) { self.payload = payload; self.ok = ok }
+    }
+    public struct Host: Equatable, Sendable {
+        public let host: String
+        public let pathMTU: Int?
+        public let trials: [Trial]
+        /// Who said "too big" (ICMP frag needed), and the size it gave: path MTU discovery working.
+        public var tooBigFrom: String?
+        public var tooBigMTU: Int?
+        public init(host: String, pathMTU: Int?, trials: [Trial], tooBigFrom: String? = nil, tooBigMTU: Int? = nil) {
+            self.host = host; self.pathMTU = pathMTU; self.trials = trials; self.tooBigFrom = tooBigFrom; self.tooBigMTU = tooBigMTU
+        }
+    }
+
+    /// ping's "556 bytes from router.lan (10.71.0.1): frag needed and DF set (MTU 1492)".
+    public static func tooBig(_ ping: String) -> (from: String, mtu: Int?)? {
+        for line in ping.split(separator: "\n") where line.contains("frag needed") {
+            guard let r = line.range(of: "bytes from ") else { continue }
+            let rest = line[r.upperBound...]
+            let from = String(rest.prefix { $0 != ":" })
+            var mtu: Int?
+            if let m = line.range(of: "(MTU ") { mtu = Int(line[m.upperBound...].prefix { $0.isNumber }) }
+            return (from, mtu)
+        }
+        return nil
+    }
+    /// One TCP connection's agreed segment size (TCP_CONNECTION_INFO): the smaller of what each
+    /// side announced, so a router clamping MSS shows here.
+    public struct MSS: Equatable, Sendable {
+        public let host: String
+        public let address: String
+        /// Data bytes per segment, after TCP options.
+        public let maxseg: Int
+        public let timestamps: Bool
+        public init(host: String, address: String, maxseg: Int, timestamps: Bool) {
+            self.host = host; self.address = address; self.maxseg = maxseg; self.timestamps = timestamps
+        }
+        /// The MSS announced, before the 12 bytes timestamps take from each segment.
+        public var mss: Int { maxseg + (timestamps ? 12 : 0) }
+    }
+    public var hosts: [Host] = []
+    /// A 1600-byte ping that must be split: did it get through? Nil if not tried.
+    public var splitGetsThrough: Bool?
+    public var mss: [MSS] = []
+    public var interfaceMTU: Int
+    public init(interfaceMTU: Int, hosts: [Host] = [], splitGetsThrough: Bool? = nil, mss: [MSS] = []) {
+        self.interfaceMTU = interfaceMTU; self.hosts = hosts; self.splitGetsThrough = splitGetsThrough; self.mss = mss
+    }
+
+    /// The smallest path found: what every connection must fit.
+    public var pathMTU: Int? { hosts.compactMap(\.pathMTU).min() }
+    /// The largest MSS any server agreed: servers that announce 1460 show what the line allows.
+    public var agreedMSS: Int? { mss.map(\.mss).max() }
+
+    public enum Clamp: Equatable, Sendable {
+        /// The path is the full interface size: nothing to clamp.
+        case notNeeded
+        /// Connections agree segments that fit the path (the router or provider clamps MSS).
+        case clamped(mss: Int, fits: Int)
+        /// Connections agree segments too big for the path: they lean on "too big" messages.
+        case notClamped(mss: Int, fits: Int)
+        case unknown
+    }
+    public var clamp: Clamp {
+        guard let pm = pathMTU else { return .unknown }
+        if pm >= interfaceMTU { return .notNeeded }
+        guard let m = agreedMSS else { return .unknown }
+        return m + 40 <= pm ? .clamped(mss: m, fits: pm - 40) : .notClamped(mss: m, fits: pm - 40)
+    }
+
+    /// The steps of one host's sweep, as "1472 no, 1336 yes … → 1492".
+    public static func steps(_ h: Host) -> String {
+        let t = h.trials.map { "\($0.payload) \($0.ok ? "yes" : "no")" }.joined(separator: ", ")
+        return "\(h.host): \(t) → " + (h.pathMTU.map { "\($0 - 28) + 28 bytes of headers = \($0)" } ?? "nothing got through")
+    }
+
+    /// Lines for the card and the report: each sweep, the split test, the MSS and how to repeat it.
+    public func lines() -> [String] {
+        var out: [String] = []
+        out.append("Do-not-split ping sweep (ping -D -s size host), largest data size that got through, per host:\n" + hosts.map(Self.steps).joined(separator: "\n"))
+        if let pm = pathMTU {
+            let payload = pm - 28
+            let h = hosts.first { $0.pathMTU == pm }?.host ?? "1.1.1.1"
+            out.append("Try it in Terminal: ping -D -c 3 -s \(payload) \(h) gets through; ping -D -c 3 -s \(payload + 1) \(h) does not.")
+        }
+        let told = hosts.filter { $0.tooBigFrom != nil }
+        if let t = told.first, let from = t.tooBigFrom {
+            out.append("\"Too big\" messages work: \(from) answered the oversized pings with \"frag needed and DF set\"\(t.tooBigMTU.map { " (MTU \($0))" } ?? ""). That message is how connections learn to send smaller (path MTU discovery), so oversized packets are resent smaller, not lost for good.")
+        } else if let pm = pathMTU, pm < interfaceMTU {
+            out.append("\"Too big\" messages: none came back. Oversized packets vanish silently (a black hole), so connections only cope if MSS is clamped.")
+        }
+        if let s = splitGetsThrough {
+            out.append(s ? "Split packets: a 1600-byte ping, which must be split in two, got through, so the network passes fragments."
+                         : "Split packets: a 1600-byte ping, which must be split in two, got no answer. Something drops fragments: anything too big is lost, not split.")
+        }
+        if !mss.isEmpty {
+            out.append("TCP segment size agreed with real servers: " + mss.map { "\($0.host) \($0.mss)" }.joined(separator: ", ")
+                       + ". A server announces 1460 on a normal line; a router clamping MSS lowers it to fit the line.")
+        }
+        switch clamp {
+        case .clamped(let m, let f):
+            out.append("MSS clamping is on: connections use up to \(m)-byte segments (\(m + 40)-byte packets), which fit the \(f + 40)-byte path. The router or the provider lowers it, so TCP never sends packets too big for the line.")
+        case .notClamped(let m, let f):
+            out.append("MSS clamping is off: connections use \(m)-byte segments (\(m + 40)-byte packets), but only \(f + 40) bytes fit. Each connection relies on a \"too big\" message coming back and resends smaller; where that message is blocked, big downloads and uploads stall. Clamp MSS to \(f) on the router.")
+        case .notNeeded, .unknown: break
+        }
+        return out
+    }
 }
 
 // MARK: TCP ping
@@ -743,6 +875,45 @@ public enum TCPPing {
         setsockopt(fd, SOL_SOCKET, SO_LINGER, &lg, socklen_t(MemoryLayout<linger>.size))
         return ms
     }
+
+    /// Opens a connection and reads the segment size both ends agreed. Resolves names itself.
+    public static func agreedSegment(_ host: String, port: UInt16 = 443, timeout: TimeInterval = 3) -> MTUTrace.MSS? {
+        var hints = addrinfo()
+        hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM
+        var res: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, String(port), &hints, &res) == 0, let ai = res else { return nil }
+        defer { freeaddrinfo(res) }
+        let fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        if connect(fd, ai.pointee.ai_addr, ai.pointee.ai_addrlen) != 0 {
+            guard errno == EINPROGRESS else { return nil }
+            var p = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+            guard poll(&p, 1, Int32(timeout * 1000)) == 1 else { return nil }
+            var err: Int32 = 0
+            var len = socklen_t(MemoryLayout<Int32>.size)
+            guard getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) == 0, err == 0 else { return nil }
+        }
+        var info = tcp_connection_info()
+        var len = socklen_t(MemoryLayout<tcp_connection_info>.size)
+        guard getsockopt(fd, IPPROTO_TCP, TCP_CONNECTION_INFO, &info, &len) == 0, info.tcpi_maxseg > 0 else { return nil }
+        var buf = [CChar](repeating: 0, count: 64)
+        let address: String = ai.pointee.ai_addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { sa in
+            var a = sa.pointee.sin_addr
+            return inet_ntop(AF_INET, &a, &buf, 64).map { String(cString: $0) } ?? host
+        }
+        var lg = linger(l_onoff: 1, l_linger: 0)
+        setsockopt(fd, SOL_SOCKET, SO_LINGER, &lg, socklen_t(MemoryLayout<linger>.size))
+        return MTUTrace.MSS(host: host, address: address, maxseg: Int(info.tcpi_maxseg),
+                            timestamps: info.tcpi_options & UInt32(TCPCI_OPT_TIMESTAMPS) != 0)
+    }
+
+    /// Servers that announce the full 1460 themselves (Akamai, Cloudflare, Netflix), so what is
+    /// agreed shows the line's limit, not the server's.
+    public static let mssHosts = ["www.apple.com", "1.1.1.1", "www.netflix.com"]
 
     /// Addresses tried when 1.1.1.1 gets no answer: some networks block Cloudflare's resolver
     /// (Zscaler on a phone hotspot does) while the internet works. Google DNS, then Apple.
@@ -852,12 +1023,34 @@ public enum NetworkAnalysis {
                 why.append("Correct values here: tunnel MTU \(f) or less (now \(t.mtu)), Wi-Fi or Ethernet MTU \(h.interfaceMTU ?? 1500). Nothing to change.")
             }
         } else if let pm = h.pathMTU, let i = h.interfaceMTU {
-            why.append("Fragmentation: the largest packet that gets through in one piece is \(pm) bytes; this Mac sends up to \(i). Measured with do-not-split pings to 1.1.1.1.")
+            let hosts = h.mtuTrace.map { $0.hosts.map(\.host).joined(separator: ", ") } ?? "1.1.1.1"
+            why.append("Fragmentation: the largest packet that gets through in one piece is \(pm) bytes; this Mac sends up to \(i). Measured with do-not-split pings to \(hosts).")
+            if let t = h.mtuTrace { why.append(contentsOf: t.lines()) }
+            let clamp = h.mtuTrace?.clamp
+            let noSplit = h.mtuTrace?.splitGetsThrough == false
+            if case .notClamped(let m, let f)? = clamp {
+                split = true
+                bad.append("MSS not clamped (\(m), needs \(f))")
+                steps.append("Clamp TCP MSS to \(f) on the router (often \"MSS clamping\" or \"TCP MSS\" under WAN or PPPoE settings; on Linux routers: iptables -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu). If the provider supplied the router, ask them to.")
+                steps.append("Until then, for this Mac only: set its MTU to \(pm), so its own connections fit: sudo networksetup -setMTU \(iface) \(pm) (undo: sudo networksetup -setMTU \(iface) \(i)).")
+                fixes.append(.copy(text: "sudo networksetup -setMTU \(iface) \(pm)", label: "Copy MTU command"))
+                fixes.append(.openSettings(.network))
+            }
+            if noSplit {
+                split = true
+                bad.append("split packets dropped")
+                steps.append("Something on the way drops split packets (often a firewall). Large UDP traffic (calls, VPNs, DNS) fails; ask the network owner to allow IP fragments, or lower the MTU to \(pm).")
+            }
             // A path a few bytes short of the interface (1492 on PPPoE fibre and DSL, a little less
-            // through some VPNs) is normal: TCP sizes its packets to the path, and the router usually
-            // clamps it too. Only a much smaller path, or pieces actually lost, is a problem.
-            if pm < i && pm >= PacketHealth.normalPathMTU && p.fragmentsLost == 0 {
-                why.append("Normal: \(i - pm) bytes of each packet go to the line or a tunnel along the way (PPPoE fibre and DSL lines carry 1492). Connections size their packets to fit, so nothing is split or lost. Nothing to change unless large downloads or uploads stall on this network.")
+            // through some VPNs) is normal when MSS is clamped. Only a much smaller path, no
+            // clamping, or pieces actually lost, is a problem.
+            if split {
+            } else if pm < i && pm >= PacketHealth.normalPathMTU && p.fragmentsLost == 0 {
+                let clamped: Bool = { if case .clamped? = clamp { return true }; return false }()
+                why.append("Normal: \(i - pm) bytes of each packet go to the line or a tunnel along the way (PPPoE fibre and DSL lines carry 1492). "
+                           + (clamped ? "MSS is clamped (above), so connections fit and nothing is split or lost."
+                                      : "Connections should size their packets to fit; whether MSS is clamped was not measured yet.")
+                           + " Nothing to change unless large downloads or uploads stall on this network.")
             } else if pm < i {
                 split = true
                 bad.append("packets over \(pm) bytes get split")
@@ -980,6 +1173,13 @@ public enum NetworkAnalysis {
                 out.append(Insight(id: "net-dns", tone: .warning, symbol: "text.magnifyingglass",
                                    title: h.dnsOK ? "Name lookups are slow: \(Int(h.dnsMs ?? 0)) ms" : "Name lookups are failing",
                                    detail: "Every new website waits for this first. Flushing the DNS cache (Checkup, Quick fixes) often helps; otherwise try DNS 1.1.1.1."))
+                if let p = h.dnsProbe {
+                    let e = p.explain(gateway: link.gateway, vpn: link.vpn, at: h.at)
+                    out[out.count - 1].detail = e.detail
+                    out[out.count - 1].why = e.why
+                    out[out.count - 1].steps = e.steps
+                    out[out.count - 1].fixes = [.openSettings(.network)]
+                }
             }
         }
         // Secure connections that keep failing: the clearest sign of a broken app, a proxy or
