@@ -176,6 +176,8 @@ private struct IssueDetail: View {
                 .font(.callout)
             }
             Text(insight.detail).font(.callout).fixedSize(horizontal: false, vertical: true)
+            if let v = insight.verdict { InsightVerdictView(ok: v.ok, text: v.text) }
+            ForEach(Array(insight.tables.enumerated()), id: \.offset) { _, t in InsightTableView(table: t) }
             if let why = insight.why, !why.isEmpty {
                 Text(why).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }

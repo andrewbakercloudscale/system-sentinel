@@ -242,11 +242,21 @@ public struct Insight: Equatable, Sendable, Identifiable {
         }
     }
 
+    /// Is there a problem, in one sentence, shown first when expanded. `ok` colours it.
+    public var verdict: (ok: Bool, text: String)? {
+        get { verdictText.map { (verdictOK, $0) } }
+        set { verdictText = newValue?.text; verdictOK = newValue?.ok ?? true }
+    }
+    private var verdictText: String?
+    private var verdictOK = true
+    /// Results laid out as tables, shown under the verdict.
+    public var tables: [InsightTable] = []
+
     /// One-click fixes, shown as buttons.
     public var fixes: [FixAction] = []
     /// The processes involved get a Force kill button (the polite kill already failed).
     public var offersForceKill = false
-    public var expandable: Bool { about != nil || why != nil || !steps.isEmpty || !related.isEmpty }
+    public var expandable: Bool { about != nil || why != nil || !steps.isEmpty || !related.isEmpty || verdictText != nil || !tables.isEmpty }
 
     public init(id: String, tone: Tone, symbol: String, title: String, detail: String) {
         self.id = id
@@ -652,4 +662,28 @@ public enum Insights {
 
 extension String {
     var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
+}
+
+
+/// A small table of results inside an insight: a title, column names and rows. A cell starting
+/// with ✓ shows green, ✗ red and ! orange.
+public struct InsightTable: Equatable, Sendable {
+    public var title: String
+    public var columns: [String]
+    public var rows: [[String]]
+    public init(title: String, columns: [String], rows: [[String]]) {
+        self.title = title; self.columns = columns; self.rows = rows
+    }
+
+    /// Plain text, columns padded, for reports and copying.
+    public var text: String {
+        let all = [columns] + rows
+        let widths = columns.indices.map { c in all.map { c < $0.count ? $0[c].count : 0 }.max() ?? 0 }
+        func line(_ r: [String]) -> String {
+            r.enumerated().map { $0.element.padding(toLength: widths[$0.offset], withPad: " ", startingAt: 0) }
+                .joined(separator: "  ").trimmingCharacters(in: .whitespaces)
+        }
+        return ([title, line(columns), widths.map { String(repeating: "-", count: $0) }.joined(separator: "  ")] + rows.map(line))
+            .joined(separator: "\n")
+    }
 }

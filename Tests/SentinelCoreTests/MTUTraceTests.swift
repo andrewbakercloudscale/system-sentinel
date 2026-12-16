@@ -30,7 +30,12 @@ final class MTUTraceTests: XCTestCase {
         h.mtuTrace?.mss = [.init(host: "www.apple.com", address: "a", maxseg: 1440, timestamps: true)]
         let ok = NetworkAnalysis.packetInsight(link: NetworkLink(interface: "en0"), health: h, packets: PacketHealth())
         XCTAssertTrue(ok.title.hasPrefix("Packets healthy"), ok.title)
-        XCTAssertTrue(ok.why?.contains("MSS clamping is on") == true)
+        XCTAssertEqual(ok.verdict?.ok, true)
+        XCTAssertTrue(ok.verdict?.text.contains("clamps MSS to 1452") == true, ok.verdict?.text ?? "")
+        XCTAssertTrue(ok.tables.first?.rows.contains { $0.last == "✓ Clamped to fit" } == true)
+        XCTAssertEqual(x.verdict?.ok, false)
+        XCTAssertTrue(x.tables.first?.rows.contains { $0.last?.hasPrefix("✗") == true } == true)
+        XCTAssertTrue(x.tables.first?.text.contains("Packet size checks") == true)
     }
 
     func testTooBigParsed() {

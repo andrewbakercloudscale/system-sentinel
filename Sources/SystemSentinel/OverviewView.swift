@@ -862,6 +862,12 @@ struct InsightCard: View {
             }
 
             if expanded {
+                if let v = i.verdict {
+                    Section("Is there a problem?") { InsightVerdictView(ok: v.ok, text: v.text) }
+                }
+                ForEach(Array(i.tables.enumerated()), id: \.offset) { _, t in
+                    InsightTableView(table: t).padding(.leading, 36)
+                }
                 if let about = i.about {
                     Section("What it is") {
                         Text(metrics: about).font(.caption).fixedSize(horizontal: false, vertical: true)

@@ -991,6 +991,7 @@ public enum NetworkAnalysis {
         var bad: [String] = [], fine: [String] = [], why: [String] = [], steps: [String] = []
         var fixes: [FixAction] = []
         var unknown = false
+        var tables: [InsightTable] = []
 
         if let loss = h.internetLoss {
             if loss >= 1 {
@@ -1024,8 +1025,14 @@ public enum NetworkAnalysis {
             }
         } else if let pm = h.pathMTU, let i = h.interfaceMTU {
             let hosts = h.mtuTrace.map { $0.hosts.map(\.host).joined(separator: ", ") } ?? "1.1.1.1"
-            why.append("Fragmentation: the largest packet that gets through in one piece is \(pm) bytes; this Mac sends up to \(i). Measured with do-not-split pings to \(hosts).")
-            if let t = h.mtuTrace { why.append(contentsOf: t.lines()) }
+            why.append("Fragmentation: the largest packet that gets through in one piece is \(pm) bytes; this Mac sends up to \(i). Measured with do-not-split pings to \(hosts) (the tables above).")
+            if let t = h.mtuTrace {
+                why.append("How it is measured: pings marked do-not-split, at sizes halving the gap each time, show the biggest packet the line carries. A 1600-byte ping must be split, so it shows whether pieces get through. Opening real connections shows the TCP segment size (MSS) both ends agree: a server announces 1460 on a full 1500-byte line, and a router clamping MSS lowers it to fit a smaller one.")
+                tables = Self.mtuTables(t)
+                if let pm = t.pathMTU, let host = t.hosts.first(where: { $0.pathMTU == pm })?.host {
+                    why.append("Try it in Terminal: ping -D -c 3 -s \(pm - 28) \(host) gets through; ping -D -c 3 -s \(pm - 27) \(host) does not.")
+                }
+            }
             let clamp = h.mtuTrace?.clamp
             let noSplit = h.mtuTrace?.splitGetsThrough == false
             if case .notClamped(let m, let f)? = clamp {
@@ -1047,10 +1054,9 @@ public enum NetworkAnalysis {
             if split {
             } else if pm < i && pm >= PacketHealth.normalPathMTU && p.fragmentsLost == 0 {
                 let clamped: Bool = { if case .clamped? = clamp { return true }; return false }()
-                why.append("Normal: \(i - pm) bytes of each packet go to the line or a tunnel along the way (PPPoE fibre and DSL lines carry 1492). "
-                           + (clamped ? "MSS is clamped (above), so connections fit and nothing is split or lost."
-                                      : "Connections should size their packets to fit; whether MSS is clamped was not measured yet.")
-                           + " Nothing to change unless large downloads or uploads stall on this network.")
+                why.append("Why 1492 is normal: \(i - pm) bytes of each packet go to the line or a tunnel along the way (PPPoE fibre and DSL lines carry 1492). "
+                           + (clamped ? "MSS is clamped, so connections fit and nothing is split or lost."
+                                      : "Connections should size their packets to fit; whether MSS is clamped is checked every 30 minutes."))
             } else if pm < i {
                 split = true
                 bad.append("packets over \(pm) bytes get split")
@@ -1089,9 +1095,68 @@ public enum NetworkAnalysis {
                                       : "Pages load slowly and calls stutter while packets are lost or resent.")
         }
         x.why = why.joined(separator: "\n\n")
-        x.steps = steps
+        x.tables = tables
+        if !bad.isEmpty {
+            x.verdict = (false, bad.joined(separator: ", ").prefix(1).uppercased() + bad.joined(separator: ", ").dropFirst() + "." + (steps.first.map { " First: " + $0 } ?? ""))
+        } else if unknown {
+            x.verdict = (true, "Nothing wrong seen, but the packet size could not be measured: pings that test it get no answer on this network.")
+        } else {
+            var t = "Nothing lost, little resent, and full-size packets get through in one piece."
+            if let pm = h.pathMTU, let i = h.interfaceMTU, pm < i {
+                t = "Your line carries packets up to \(pm) bytes, \(i - pm) fewer than this Mac sends (\(i)): normal for PPPoE fibre and DSL."
+                if let tr = h.mtuTrace {
+                    if case .clamped(let m, _) = tr.clamp { t += " The router clamps MSS to \(m), so every connection's packets fit the line." }
+                    if tr.hosts.contains(where: { $0.tooBigFrom != nil }) { t += " It also answers oversized packets with \"too big\", so anything that does not fit is resent smaller." }
+                    if tr.splitGetsThrough == true { t += " Split packets get through." }
+                }
+            }
+            x.verdict = (true, t + " Nothing to change.")
+            x.steps = ["Nothing to change for packet size.",
+                       "If big downloads or uploads still stall, or sites hang half-loaded, run Diagnose my network while it happens: it records what fails and where."]
+        }
+        if !bad.isEmpty { x.steps = steps }
         x.fixes = fixes
         return x
+    }
+
+    /// The packet size results as tables: one verdict per check, then every size the sweep tried.
+    static func mtuTables(_ t: MTUTrace) -> [InsightTable] {
+        let pm = t.pathMTU
+        var rows: [[String]] = []
+        for h in t.hosts {
+            if let m = h.pathMTU {
+                let note = m >= t.interfaceMTU ? "✓ Full size" : m >= PacketHealth.normalPathMTU ? "✓ Normal (PPPoE or tunnel)" : "✗ Small: packets split or lost"
+                rows.append(["Biggest packet in one piece, to \(h.host)", "\(m) bytes (\(m - 28) data + 28 headers)", note])
+            } else {
+                rows.append(["Biggest packet in one piece, to \(h.host)", "No answer", "! Not measured"])
+            }
+        }
+        rows.append(["This Mac's MTU", "\(t.interfaceMTU) bytes",
+                     pm.map { $0 >= t.interfaceMTU ? "✓ Matches the line" : "✓ \(t.interfaceMTU - $0) more than the line: fine when MSS is clamped" } ?? "–"])
+        if let told = t.hosts.first(where: { $0.tooBigFrom != nil }), let from = told.tooBigFrom {
+            rows.append(["\"Too big\" reply (path MTU discovery)", "From \(from)\(told.tooBigMTU.map { ", MTU \($0)" } ?? "")", "✓ Works"])
+        } else if let pm, pm < t.interfaceMTU {
+            rows.append(["\"Too big\" reply (path MTU discovery)", "None came back", "! Oversized packets vanish silently"])
+        }
+        if let s = t.splitGetsThrough {
+            rows.append(["1600-byte packet, split in two", s ? "Got through" : "Lost", s ? "✓ Fragments pass" : "✗ Fragments dropped"])
+        }
+        for m in t.mss {
+            let fits = pm.map { m.mss + 40 <= $0 } ?? true
+            rows.append(["TCP segment size (MSS) with \(m.host)", "\(m.mss) bytes (\(m.mss + 40)-byte packets)",
+                         fits ? (pm.map { $0 < t.interfaceMTU } == true && m.mss + 40 == pm ? "✓ Clamped to fit" : "✓ Fits") : "✗ Too big for the line: not clamped"])
+        }
+        var out = [InsightTable(title: "Packet size checks", columns: ["Check", "Result", "Verdict"], rows: rows)]
+        let sizes = Array(Set(t.hosts.flatMap { $0.trials.map(\.payload) })).sorted(by: >)
+        if !sizes.isEmpty {
+            let sweep = sizes.map { size -> [String] in
+                ["\(size)", "\(size + 28)"] + t.hosts.map { h in
+                    h.trials.first { $0.payload == size }.map { $0.ok ? "✓ Through" : "Too big, dropped" } ?? "–"
+                }
+            }
+            out.append(InsightTable(title: "Sizes tried (ping -D -s data-bytes host)", columns: ["Data bytes", "Packet"] + t.hosts.map(\.host), rows: sweep))
+        }
+        return out
     }
 
     public static func insights(link: NetworkLink, health: LinkHealth?, problems: [ConnectionProblem],

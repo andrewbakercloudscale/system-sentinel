@@ -1128,7 +1128,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
             "- \(r.sample.name) (pid \(r.sample.pid)): \(Int(r.sample.cpu))% of one core now, 15 min average \(Int(average(r.sample, 900)))%\(r.parent.map { ", started by \($0)" } ?? ""), path \(r.sample.path)"
         }.joined(separator: "\n")
         let prompt = """
-        My Mac's CPU monitor reports: "\(insight.title). \(insight.detail)"
+        My Mac's monitor reports: "\(insight.title). \(insight.detail)"\(insight.verdict.map { "\nVerdict: \($0.text)" } ?? "")\(insight.tables.map { "\n\n" + $0.text }.joined())
         Explain in plain terms what is going on, how to confirm the cause, and step by step how to fix or reduce it on macOS. Say what is safe to stop.
 
         Processes involved:
