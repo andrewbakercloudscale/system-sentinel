@@ -168,7 +168,7 @@ final class NetWatchStore: ObservableObject {
     private func buildReport(link: NetworkLink? = nil) {
         if let link { lastLink = link }
         let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false)).replacingOccurrences(of: ":", with: "")
-        let dir = NetworkStore.supportDir.appendingPathComponent("Network reports/\(stamp)")
+        let dir = NetworkStore.supportDir.appendingPathComponent("\(NetDiag.folderName)/\(stamp)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var file: String?
         if let pcap {
@@ -178,10 +178,21 @@ final class NetWatchStore: ObservableObject {
         report = NetFaultReport.text(watch: watch, link: lastLink, macName: Host.current().localizedName ?? "this Mac",
                                      osVersion: ProcessInfo.processInfo.operatingSystemVersionString, names: names, owners: owners,
                                      routes: routes, capture: capture, captureFile: file, captureNote: captureNote)
-        try? report.write(to: dir.appendingPathComponent("report.txt"), atomically: true, encoding: .utf8)
+        try? report.write(to: dir.appendingPathComponent(NetDiag.reportFile), atomically: true, encoding: .utf8)
+        // Data for the console and the MCP, written last: its presence marks the folder complete.
+        let summary = NetDiag.summary(watch: watch, link: lastLink, device: FleetUploader.serial, macName: Host.current().localizedName ?? "this Mac",
+                                      osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
+                                      appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
+                                      source: "app", full: capturing, names: names, owners: owners, capture: capture,
+                                      captureNote: captureNote, hasCapture: file != nil)
+        try? NetDiag.json(summary).write(to: dir.appendingPathComponent(NetDiag.summaryFile), options: .atomic)
         folder = dir
         pcap = nil
+        FleetUploader.current?.sendNetworkReports()
     }
+
+    /// Whether finished checks go to IT support (fleet metrics set up, and the organisation allows it).
+    var sendsToSupport: Bool { Managed.sendNetworkReports }
 
     /// Asks the helper to end its capture now; it then replies to `runCapture` with what it has.
     nonisolated static func stopCapture() {
@@ -280,6 +291,33 @@ final class NetWatchStore: ObservableObject {
     }
 }
 
+/// Says that the check goes to IT support, and whether this one has gone.
+struct SupportSendRow: View {
+    @ObservedObject var uploader: FleetUploader
+    @ObservedObject var store: NetWatchStore
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).foregroundStyle(color)
+            Text(text).font(.callout).foregroundStyle(store.phase == .done ? .primary : .secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+        }
+    }
+
+    private var sent: Bool { store.folder.map { uploader.reportsSent.contains($0.lastPathComponent) } ?? false }
+    private var symbol: String { sent ? "checkmark.icloud.fill" : uploader.reportError != nil && store.phase == .done ? "exclamationmark.icloud" : "icloud.and.arrow.up" }
+    private var color: Color { sent ? Theme.heat(0) : uploader.reportError != nil && store.phase == .done ? Theme.heat(100) : Tab.network.color }
+    private var text: String {
+        guard store.phase == .done else {
+            return "Your organisation's IT support gets each finished check (the report\(store.flavour == .full ? " and the packet capture" : "")), to look into it with you."
+        }
+        if sent { return "Sent to IT support: they can open this report\(store.capture != nil ? " and the capture" : "") in their console." }
+        if let e = uploader.reportError { return "Not sent to IT support yet (it will try again): \(e)" }
+        return "Sending to IT support…"
+    }
+}
+
 /// The Network tab's "Something wrong with my network?" card.
 struct NetWatchCard: View {
     @ObservedObject var store = NetWatchStore.shared
@@ -295,6 +333,7 @@ struct NetWatchCard: View {
             }
             options
             captureRow
+            if store.sendsToSupport, let u = FleetUploader.current { SupportSendRow(uploader: u, store: store) }
             if store.running { progress }
             if store.phase != .idle { results }
         }

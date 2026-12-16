@@ -202,7 +202,8 @@ fleet metrics need an app version that includes them (Settings shows a **Fleet m
 ## Ask your AI assistant (MCP)
 
 System Sentinel ships an MCP server, so Claude, Cursor or any MCP client can ask your Mac what System
-Sentinel sees. It is read-only: it never kills, cleans or changes anything.
+Sentinel sees. It is read-only: it never kills, cleans or changes anything. Everything runs as you,
+no admin needed.
 
 | Tool | What it answers |
 |---|---|
@@ -211,6 +212,14 @@ Sentinel sees. It is read-only: it never kills, cleans or changes anything.
 | `checkup` | Every check behind one symptom: `slow`, `battery`, `disk` or `sleep` |
 | `top_apps` | The apps using the most CPU or memory, helpers folded into their app |
 | `recent_events` | What System Sentinel flagged or killed over the last days |
+| `network_now` | The network in a few seconds: connection type, VPN or security client, router delay and loss, DNS |
+| `diagnose_network` | Watches every connection for 10–120 s while you make the problem happen, then names each app-to-server connection in trouble (no answer, resets, zero window, retransmits, slow round trips), with names, network owners and a route test. Saved like the app's own checks |
+| `network_reports` | Earlier network checks, including the app's Full checks with packet capture, in full on request |
+
+Network checks are saved in `~/Library/Application Support/SystemSentinel/Network reports/`. Where your
+organisation runs the fleet console, the app sends each one to IT support (see
+[ENTERPRISE.md](docs/ENTERPRISE.md#network-fault-check-and-packet-capture)). A packet capture needs the
+admin-approved helper and runs only from the app's Full check.
 
 Claude Code:
 

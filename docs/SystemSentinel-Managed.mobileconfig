@@ -47,6 +47,8 @@
             <key>MetricsCollectCrashes</key><true/>
             <key>MetricsCollectNetwork</key><true/>
             <key>MetricsCollectStorageScan</key><true/>
+            <!-- Network checks people run go to the bucket for support (netdiag/): -->
+            <key>MetricsSendNetworkReports</key><true/>
             <key>MetricsAnonymous</key><false/>
             <!-- With MetricsAnonymous true, set a secret of your own:
             <key>MetricsAnonymousSalt</key><string>a long random string</string>

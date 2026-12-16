@@ -53,6 +53,7 @@ organisation", and cannot change it. All keys are optional; a key left out keeps
 | `MetricsCollectApps` | boolean | `true` | `false`: no per-app rows (names, versions, CPU, memory, graphics, page-ins). |
 | `MetricsCollectCrashes` | boolean | `true` | `false`: no crash or out-of-memory counts by program. |
 | `MetricsCollectNetwork` | boolean | `true` | `false`: no per-minute network rows (link type, VPN client, Wi-Fi signal, speeds, delays, DNS), and the network test stays at every 3 minutes. |
+| `MetricsSendNetworkReports` | boolean | `true` | `false`: network checks people run ("Diagnose my network", or the assistant's `diagnose_network`) stay on the Mac. When on, each finished check's report, summary and packet capture go to `netdiag/<serial>/<time>/` in the bucket for support. Never sent with `MetricsAnonymous`. |
 | `MetricsCollectStorageScan` | boolean | `true` | `false`: no folder sizes or "could be cleaned" figures. Disk size and free space are still sent. |
 | `MetricsAnonymous` | boolean | `false` | `true`: reports carry `ANON` + 16 hex digits instead of the serial number. See below. |
 | `MetricsAnonymousSalt` | string | built-in | The secret the anonymous ID is made with. Set your own. |
@@ -98,8 +99,21 @@ no names are shown for those Macs. Points to know:
 
 The Network tab's **Diagnose my network** watches for 1, 2 (the default), 5, 15 or 30 minutes
 while the user reproduces the problem, then writes a report for IT (`report.txt`, plus `capture.pcapng` with
-the helper) under `~/Library/Application Support/SystemSentinel/Network reports/`. Nothing is
-uploaded; the user copies or attaches it.
+the helper) under `~/Library/Application Support/SystemSentinel/Network reports/`, with
+`summary.json` (the same findings as data).
+
+**Sent to support.** With fleet metrics set up, each finished check (from the app, or one the
+person asked their AI assistant to run through the local MCP) is uploaded by the app to
+`netdiag/<serial>/<UTC time>/` in the fleet bucket: `report.txt`, `summary.json` and, for a
+Full check, `capture.pcapng`. Support sees them in the console under Network diagnostics. The
+card says so before and after the check. `MetricsSendNetworkReports` = `false` keeps them on the
+Mac; they are never sent with `MetricsAnonymous` or `MetricsPaused`. Checks older than 7 days are
+not sent. Without fleet metrics nothing is uploaded; the user copies or attaches the report.
+
+**From an AI assistant (local MCP).** `sentinel-mcp` has `diagnose_network` (a Light check of
+10 to 120 seconds, with names, network owners and a route test to the worst address, run as the
+user, no admin) and `network_reports` (the latest saved checks, Full ones included). A Full
+check with packet capture runs only from the app: the helper accepts no other caller.
 
 It comes in two flavours: **Light**, for anyone, and **Full**, which adds a packet capture
 through the helper below.

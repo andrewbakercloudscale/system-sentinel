@@ -16,6 +16,12 @@ final class FleetUploader: ObservableObject {
     /// Bytes sent since the app started (requests, not counting TLS).
     @Published private(set) var sentBytes = 0
     @Published private(set) var metered = false
+    /// Network check folders now in the bucket (by folder name), and the last failure sending one.
+    @Published private(set) var reportsSent: Set<String> = []
+    @Published private(set) var reportError: String?
+    /// The app's one uploader, for the network check to hand its report to.
+    private(set) static weak var current: FleetUploader?
+    private var sendingReports = false
 
     let queue: FleetQueue
     private var credentials: AWSDeviceAuth.Credentials?
@@ -49,6 +55,7 @@ final class FleetUploader: ObservableObject {
             }
         }
         path.start(queue: .global(qos: .utility))
+        Self.current = self
     }
 
     /// This Mac's serial number: the name in its certificate and in the bucket.
@@ -110,11 +117,61 @@ final class FleetUploader: ObservableObject {
                 lastSent = Date()
                 lastError = nil
                 failures = 0
+                sendNetworkReports()
             } catch {
                 failures += 1
                 lastError = (error as? AWSDeviceAuth.Failure)?.description ?? error.localizedDescription
             }
         }
+    }
+
+    /// Network checks finished on this Mac (in the app, or by the MCP for an assistant) and not yet
+    /// sent: each folder's files to netdiag/<serial>/<stamp>/, summary.json last, then a marker so
+    /// it goes once. Big captures (up to 32 MB) go even on a metered link: someone asked for help.
+    func sendNetworkReports() {
+        guard !sendingReports, Managed.sendNetworkReports, let setup = Managed.metricsSetup.setup, let device = Self.serial else { return }
+        let root = NetworkStore.supportDir.appendingPathComponent(NetDiag.folderName)
+        let dirs = NetDiag.unsent(in: root)
+        guard !dirs.isEmpty else { return }
+        sendingReports = true
+        Task {
+            defer { sendingReports = false }
+            for dir in dirs.prefix(5) {
+                do {
+                    let creds = try await signIn(setup, device: device)
+                    let stamp = Self.stamp(of: dir)
+                    for f in NetDiag.files(in: dir) {
+                        let body = try Data(contentsOf: f)
+                        let key = NetDiag.key(device: device, stamp: stamp, file: f.lastPathComponent)
+                        guard let url = URL(string: "https://\(setup.bucket).s3.\(setup.region).amazonaws.com/\(key)") else { throw AWSDeviceAuth.Failure.badURL }
+                        let req = AWSDeviceAuth.s3Request(method: "PUT", url: url, region: setup.region, body: body,
+                                                          headers: ["content-type": NetDiag.contentType(f.lastPathComponent)], credentials: creds)
+                        let (d, resp) = try await session.data(for: req)
+                        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                        guard status == 200 else {
+                            if status == 400 || status == 403 { credentials = nil }
+                            throw AWSDeviceAuth.Failure.http(step: "Network report upload", status: status, body: String(decoding: d.prefix(300), as: UTF8.self))
+                        }
+                        sentBytes += body.count
+                    }
+                    try Data(stamp.utf8).write(to: dir.appendingPathComponent(NetDiag.sentMarker))
+                    reportsSent.insert(dir.lastPathComponent)
+                    reportError = nil
+                } catch {
+                    reportError = (error as? AWSDeviceAuth.Failure)?.description ?? error.localizedDescription
+                    break
+                }
+            }
+        }
+    }
+
+    /// The check's time in UTC, from summary.json's start, else the folder's creation date.
+    nonisolated static func stamp(of dir: URL) -> String {
+        if let d = try? Data(contentsOf: dir.appendingPathComponent(NetDiag.summaryFile)),
+           let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+           let s = o["started"] as? String, let date = ISO8601DateFormatter().date(from: s) { return NetDiag.stamp(date) }
+        let made = (try? dir.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
+        return NetDiag.stamp(made)
     }
 
     /// Temporary credentials, kept until 5 minutes before they run out (an hour).

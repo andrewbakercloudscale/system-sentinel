@@ -68,6 +68,12 @@ enum Managed {
     /// IT's off switch without removing the profile: MetricsPaused true stops sending (and the
     /// faster network test). Reports already waiting stay on the Mac until it is turned back on.
     static var metricsPaused: Bool { on("MetricsPaused") }
+    /// Whether finished network checks (report, summary, capture) go to the fleet bucket for
+    /// support. On by default when fleet metrics are set up; off with anonymous reports, since a
+    /// network report names this Mac. docs/ENTERPRISE.md, "Network fault check and packet capture".
+    static var sendNetworkReports: Bool {
+        (flag("MetricsSendNetworkReports") ?? true) && !(flag("MetricsAnonymous") ?? false) && !metricsPaused && metricsSetup.setup != nil
+    }
 
     /// What fleet reports carry, how often they go and how long unsent ones stay on the Mac.
     /// Every key is optional; one the profile does not force keeps the default (everything
@@ -87,7 +93,8 @@ enum Managed {
     }
     /// Which of the data collection keys the profile sets, for Settings.
     static let fleetPolicyKeys = ["MetricsCollectApps", "MetricsCollectCrashes", "MetricsCollectNetwork", "MetricsCollectStorageScan",
-                                  "MetricsAnonymous", "MetricsAnonymousSalt", "MetricsUploadMinutes", "MetricsQueueDays"]
+                                  "MetricsAnonymous", "MetricsAnonymousSalt", "MetricsUploadMinutes", "MetricsQueueDays",
+                                  "MetricsSendNetworkReports"]
     static func isSet(_ key: String) -> Bool { CFPreferencesAppValueIsForced(key as CFString, domain) }
 
     struct MetricsSetup: Equatable {

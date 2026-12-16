@@ -1,11 +1,13 @@
 import Foundation
+import IOKit
 import SentinelCore
 
 // System Sentinel MCP: lets an AI assistant (Claude Desktop, Claude Code, Cursor and others) ask
 // this Mac what System Sentinel would tell you: how it is doing, why it is slow, what is using it,
-// and what was flagged recently. Model Context Protocol over stdio, one JSON-RPC message a line.
-// Read-only: it never kills, cleans or changes anything. Nothing leaves the Mac except the
-// answers the assistant asks for. Ships inside the app at Contents/MacOS/sentinel-mcp.
+// and what was flagged recently, and what is wrong with its network. Model Context Protocol over
+// stdio, one JSON-RPC message a line. Read-only: it never kills, cleans or changes anything; the
+// one thing it writes is a network check's report, into the app's "Network reports" folder. It
+// sends nothing itself: the app sends those reports to IT support when the organisation set that up. Ships inside the app at Contents/MacOS/sentinel-mcp.
 
 setvbuf(stdout, nil, _IOLBF, 0)
 let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
@@ -138,6 +140,201 @@ func events(days: Int) -> [String: Any] {
     return ["days": days, "note": "flagged: used a lot of CPU for a long time; killed / killFailed: stopped by you or a rule.", "events": rows]
 }
 
+// ---------------- network ----------------
+
+/// The app's managed settings (MDM), read the same way the app does: only values the profile forces.
+let appDomain = "consulting.cloudscale.systemsentinel" as CFString
+func managedFlag(_ key: String) -> Bool? {
+    guard CFPreferencesAppValueIsForced(key as CFString, appDomain) else { return nil }
+    let v = CFPreferencesCopyAppValue(key as CFString, appDomain)
+    if let n = v as? NSNumber { return n.boolValue }
+    if let s = (v as? String)?.lowercased() { return ["1", "true", "yes"].contains(s) }
+    return nil
+}
+func managedString(_ key: String) -> String? {
+    guard CFPreferencesAppValueIsForced(key as CFString, appDomain) else { return nil }
+    return (CFPreferencesCopyAppValue(key as CFString, appDomain) as? String).flatMap { $0.isEmpty ? nil : $0 }
+}
+
+/// Runs a tool as this user and returns what it printed, killing it after `timeout`.
+func run(_ path: String, _ args: [String], timeout: TimeInterval = 10) -> String {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: path)
+    p.arguments = args
+    let pipe = Pipe()
+    p.standardOutput = pipe
+    p.standardError = pipe
+    guard (try? p.run()) != nil else { return "" }
+    let timer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    p.waitOffMain()
+    timer.cancel()
+    return String(decoding: data, as: UTF8.self)
+}
+
+func reverseName(_ host: String) -> String? {
+    var hints = addrinfo(ai_flags: AI_NUMERICHOST, ai_family: AF_UNSPEC, ai_socktype: 0, ai_protocol: 0,
+                         ai_addrlen: 0, ai_canonname: nil, ai_addr: nil, ai_next: nil)
+    var res: UnsafeMutablePointer<addrinfo>?
+    guard getaddrinfo(host, nil, &hints, &res) == 0, let ai = res else { return nil }
+    defer { freeaddrinfo(res) }
+    var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+    guard getnameinfo(ai.pointee.ai_addr, ai.pointee.ai_addrlen, &buf, socklen_t(buf.count), nil, 0, NI_NAMEREQD) == 0 else { return nil }
+    let name = String(cString: buf)
+    return name == host ? nil : name
+}
+
+/// The primary interface, router, address, DNS servers and VPN or security client, as this user sees them.
+func currentLink() -> NetworkLink {
+    let route = CheckParse.defaultRoute(run("/sbin/route", ["-n", "get", "default"], timeout: 4))
+    let dns = NetParse.dnsServers(run("/usr/sbin/scutil", ["--dns"], timeout: 4))
+    let address = route.interface.map { run("/usr/sbin/ipconfig", ["getifaddr", $0], timeout: 3).trimmingCharacters(in: .whitespacesAndNewlines) }
+    let names = ((try? ProcessSampler.sample()) ?? []).map(\.name)
+    return NetworkLink(interface: route.interface, gateway: route.gateway, address: address?.isEmpty == false ? address : nil,
+                       dns: Array(dns.prefix(4)), vpn: NetworkLink.vpn(processNames: names))
+}
+
+let reportsDir = support.appendingPathComponent(NetDiag.folderName)
+
+/// Whether the app will send a saved check to IT support, in words.
+func supportUpload() -> String {
+    let setUp = ["MetricsBucket", "MetricsRegion", "MetricsTrustAnchorARN", "MetricsProfileARN", "MetricsRoleARN", "MetricsCertificateIssuer"]
+        .allSatisfy { managedString($0) != nil }
+    if !setUp { return "not_set_up: this Mac does not send to a fleet console; the person can attach report.txt (and capture.pcapng) to a ticket" }
+    if managedFlag("MetricsSendNetworkReports") == false { return "off: the organisation keeps network reports on the Mac" }
+    if managedFlag("MetricsAnonymous") == true { return "off: fleet reports are anonymous here, and a network report names the Mac" }
+    if managedFlag("MetricsPaused") == true { return "paused by the organisation" }
+    return "on: the System Sentinel app sends it to IT support's console within a few minutes (when the app is running)"
+}
+
+/// A Light check, the one anyone can run: every TCP connection read from nettop once a second
+/// for `seconds`, then names, network owners and a route test to the worst address. Saved where
+/// the app keeps its checks, so the app sends it to IT support like its own.
+func diagnoseNetwork(seconds asked: Int, trace: Bool) -> [String: Any] {
+    let seconds = max(10, min(120, asked))
+    let link = currentLink()
+    var watch = NetWatch.Watch()
+    let began = Date()
+    var previous: Date?
+    while Date().timeIntervalSince(began) < Double(seconds) {
+        let t0 = Date()
+        let rows = NetWatch.parse(run("/usr/bin/nettop", NetWatch.nettopArgs, timeout: 4))
+        watch.add(rows, at: t0, interval: previous.map { max(1, Int(t0.timeIntervalSince($0).rounded())) } ?? 1)
+        previous = t0
+        let wait = 1 - Date().timeIntervalSince(t0)
+        if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+    }
+    let troubles = watch.troubles
+    let hosts = Array(NSOrderedSet(array: troubles.map(\.host)).array as! [String]).prefix(20)
+    var names: [String: String] = [:], owners: [String: NetOwner] = [:]
+    let lock = NSLock()
+    let noPublic = managedFlag("DisablePublicDNSLookups") == true
+    DispatchQueue.concurrentPerform(iterations: hosts.count) { i in
+        let h = hosts[hosts.startIndex + i]
+        let n = reverseName(h)
+        var o: NetOwner?
+        if !noPublic, !DNSMap.isPrivate(h), let q = DNSMap.cymruQuery(h) {
+            o = NetParse.cymruOrigin(run("/usr/bin/dig", [q, "TXT", "+short", "+time=2", "+tries=1"], timeout: 5))
+        }
+        lock.withLock { if let n { names[h] = n }; if let o { owners[h] = o } }
+    }
+    var routes: [String] = []
+    if trace, let worst = hosts.first(where: { !DNSMap.isPrivate($0) }) {
+        let six = worst.contains(":")
+        let out = run(six ? "/usr/sbin/traceroute6" : "/usr/sbin/traceroute", ["-n", "-w", "1", "-q", "1", "-m", "20", worst], timeout: 30)
+        let hops = NetParse.traceroute(out)
+        routes.append("Route to \(worst):\n" + hops.map { "\($0.n). \($0.address ?? "*")\($0.ms.map { String(format: "  %.0f ms", $0) } ?? "")" }.joined(separator: "\n") + "\n")
+    }
+    let note = "Light check from an AI assistant: no packet capture. A Full check (headers-only capture of resets, connection attempts, ICMP errors and DNS) runs from the System Sentinel app, Network tab, Diagnose my network, with the capture helper set up."
+    let mac = Host.current().localizedName ?? "this Mac"
+    let os = ProcessInfo.processInfo.operatingSystemVersionString
+    let text = NetFaultReport.text(watch: watch, link: link, macName: mac, osVersion: os, names: names, owners: owners,
+                                   routes: routes, capture: nil, captureFile: nil, captureNote: note)
+    var summary = NetDiag.summary(watch: watch, link: link, device: serialNumber(), macName: mac, osVersion: os, appVersion: version,
+                                  source: "assistant", full: false, names: names, owners: owners, capture: nil, captureNote: note, hasCapture: false)
+    // Saved like the app's own checks: report first, summary last (it marks the folder complete).
+    let dir = reportsDir.appendingPathComponent(NetDiag.stamp(began))
+    var saved: String?
+    if (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil,
+       (try? text.write(to: dir.appendingPathComponent(NetDiag.reportFile), atomically: true, encoding: .utf8)) != nil,
+       (try? NetDiag.json(summary).write(to: dir.appendingPathComponent(NetDiag.summaryFile), options: .atomic)) != nil {
+        saved = dir.path
+    }
+    summary["saved_to"] = saved ?? NSNull()
+    summary["id"] = dir.lastPathComponent
+    summary["sent_to_it_support"] = supportUpload()
+    summary["routes"] = routes
+    summary["how_to_read"] = "troubles: app-to-server connections in trouble, worst first; each has what was seen (lines) and what it usually means. An empty list means nothing went wrong while it watched: ask the person to run it again while the problem is happening."
+    return summary
+}
+
+func serialNumber() -> String? {
+    let s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
+    defer { IOObjectRelease(s) }
+    return IORegistryEntryCreateCFProperty(s, "IOPlatformSerialNumber" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String
+}
+
+/// The network checks saved on this Mac (from the app, Full ones with packet capture, and from
+/// assistants), newest first; with `id`, one in full with its report text.
+func networkReports(id: String?, limit: Int) -> [String: Any] {
+    let fm = FileManager.default
+    let dirs = ((try? fm.contentsOfDirectory(at: reportsDir, includingPropertiesForKeys: [.creationDateKey], options: [.skipsHiddenFiles])) ?? [])
+        .sorted { a, b in
+            let da = (try? a.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
+            let db = (try? b.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
+            return da > db
+        }
+    func info(_ d: URL, full: Bool) -> [String: Any] {
+        var o = (try? Data(contentsOf: d.appendingPathComponent(NetDiag.summaryFile)))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        if !full { o = o.filter { ["started", "seconds", "flavour", "source", "headline", "has_capture"].contains($0.key) } }
+        o["id"] = d.lastPathComponent
+        o["folder"] = d.path
+        if o["started"] == nil, let c = try? d.resourceValues(forKeys: [.creationDateKey]).creationDate { o["made"] = ISO8601DateFormatter().string(from: c) }
+        let pcap = d.appendingPathComponent(NetDiag.captureFile)
+        if fm.fileExists(atPath: pcap.path) { o["capture_file"] = pcap.path; o["has_capture"] = true }
+        o["sent_to_it_support"] = fm.fileExists(atPath: d.appendingPathComponent(NetDiag.sentMarker).path)
+        if full, let t = try? String(contentsOf: d.appendingPathComponent(NetDiag.reportFile), encoding: .utf8) {
+            o["report_text"] = t.count > 40_000 ? String(t.prefix(40_000)) + "\n…(cut; the full report is in the folder)" : t
+        }
+        return o
+    }
+    if let id, !id.isEmpty {
+        guard let d = dirs.first(where: { $0.lastPathComponent == id }) else { return ["error": "no network report \(id); call network_reports without id for the list"] }
+        return info(d, full: true)
+    }
+    if dirs.isEmpty {
+        return ["reports": [Any](), "note": "No network checks saved on this Mac yet. Run diagnose_network, or ask the person to use Diagnose my network in the System Sentinel app."]
+    }
+    return ["reports": dirs.prefix(max(1, min(20, limit))).map { info($0, full: false) }, "sending_to_it_support": supportUpload(),
+            "note": "Pass an id to read one in full. Full checks (has_capture) include what a packet capture saw."]
+}
+
+/// Right now, in a few seconds: the link, router and DNS answering, and a name lookup.
+func networkNow() -> [String: Any] {
+    let link = currentLink()
+    var o: [String: Any] = ["network": link.label, "dns_servers": link.dns]
+    if let i = link.interface { o["interface"] = i } else { o["offline"] = true; return o }
+    if let a = link.address { o["address"] = a }
+    if let v = link.vpn { o["vpn_or_security_client"] = v; o["zero_trust"] = link.zeroTrust }
+    if let g = link.gateway {
+        let out = run("/sbin/ping", ["-n", "-c", "3", "-i", "0.3", "-W", "1000", g], timeout: 6)
+        let loss = out.range(of: #"([\d.]+)% packet loss"#, options: .regularExpression).map { String(out[$0]).split(separator: "%").first.map(String.init) ?? "" }
+        let avg = out.range(of: #"= [\d.]+/([\d.]+)/"#, options: .regularExpression).map { String(out[$0]).split(separator: "/")[1] }
+        o["router"] = ["address": g, "packet_loss_percent": loss.flatMap { Double($0) }.map(r1) ?? NSNull(), "average_ms": avg.flatMap { Double($0) }.map(r1) ?? NSNull()] as [String: Any]
+    }
+    for host in ["apple.com", "microsoft.com"] {
+        let t0 = Date()
+        var res: UnsafeMutablePointer<addrinfo>?
+        let ok = getaddrinfo(host, "443", nil, &res) == 0
+        if res != nil { freeaddrinfo(res) }
+        o["dns_lookup_\(host.replacingOccurrences(of: ".", with: "_"))"] = ok ? "\(Int(Date().timeIntervalSince(t0) * 1000)) ms" : "failed"
+    }
+    o["next"] = "For connection-level trouble (no answer, resets, retransmits, slow round trips per app), run diagnose_network while the problem happens."
+    return o
+}
+
 // ---------------- MCP ----------------
 
 let tools: [[String: Any]] = [
@@ -157,6 +354,19 @@ let tools: [[String: Any]] = [
      "inputSchema": ["type": "object", "properties": [
         "by": ["type": "string", "enum": ["cpu", "memory"], "default": "cpu"],
         "limit": ["type": "integer", "minimum": 1, "maximum": 50, "default": 10]]]],
+    ["name": "network_now",
+     "description": "The network right now, in a few seconds: connection type, VPN or security client (Zscaler, Netskope...), router reachability and delay, DNS servers and whether names resolve.",
+     "inputSchema": ["type": "object", "properties": [String: Any]()]],
+    ["name": "diagnose_network",
+     "description": "Network fault check, no admin needed: watches every TCP connection on this Mac for some seconds while the person reproduces the problem (opens the app, joins the call, loads the page), then names each app-to-server connection in trouble: attempts with no answer, connections cut off (resets), server not accepting data (zero window), retransmits, duplicate data, slow round trips; with server names, network owners and a route test to the worst address. Tell the person to make the problem happen while it runs. The report is saved on the Mac and, where the organisation set it up, the System Sentinel app sends it to IT support.",
+     "inputSchema": ["type": "object", "properties": [
+        "seconds": ["type": "integer", "minimum": 10, "maximum": 120, "default": 30, "description": "How long to watch. Keep it under the assistant's tool timeout."],
+        "trace": ["type": "boolean", "default": true, "description": "Trace the route to the worst address (adds up to 30 s)."]]]],
+    ["name": "network_reports",
+     "description": "Network checks saved on this Mac, newest first: from the System Sentinel app (Full ones include a packet capture's findings: resets, unanswered connection attempts, ICMP errors, failed DNS lookups, by app) and from diagnose_network. Pass id to read one in full, with its report text. Says whether each went to IT support.",
+     "inputSchema": ["type": "object", "properties": [
+        "id": ["type": "string", "description": "A report's id from the list"],
+        "limit": ["type": "integer", "minimum": 1, "maximum": 20, "default": 5]]]],
     ["name": "recent_events",
      "description": "What System Sentinel flagged or killed on this Mac over the last days: runaway processes and how often.",
      "inputSchema": ["type": "object", "properties": ["days": ["type": "integer", "minimum": 1, "maximum": 30, "default": 7]]]],
@@ -169,13 +379,19 @@ func call(_ name: String, _ a: [String: Any]) -> [String: Any]? {
     case "checkup": return checkup(a["symptom"] as? String ?? "")
     case "top_apps": return top(by: a["by"] as? String ?? "cpu", limit: (a["limit"] as? Int) ?? 10)
     case "recent_events": return events(days: (a["days"] as? Int) ?? 7)
+    case "network_now": return networkNow()
+    case "diagnose_network": return diagnoseNetwork(seconds: (a["seconds"] as? Int) ?? 30, trace: (a["trace"] as? Bool) ?? true)
+    case "network_reports": return networkReports(id: a["id"] as? String, limit: (a["limit"] as? Int) ?? 5)
     default: return nil
     }
 }
 
+let sendLock = NSLock()
+/// Tool calls still running: stdin closing waits for them.
+let pending = DispatchGroup()
 func send(_ o: [String: Any]) {
     guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes]) else { return }
-    FileHandle.standardOutput.write(d + Data("\n".utf8))
+    sendLock.withLock { FileHandle.standardOutput.write(d + Data("\n".utf8)) }
 }
 
 if CommandLine.arguments.contains("--version") { print("sentinel-mcp \(version)"); exit(0) }
@@ -201,21 +417,32 @@ while let line = readLine(strippingNewline: true) {
         let asked = params["protocolVersion"] as? String
         reply["result"] = ["protocolVersion": asked ?? "2025-06-18", "capabilities": ["tools": [String: Any]()],
                            "serverInfo": ["name": "system-sentinel", "version": version],
-                           "instructions": "Read-only diagnostics for this Mac from System Sentinel. Start with why_is_it_slow or mac_status."]
+                           "instructions": "Diagnostics for this Mac from System Sentinel, read-only. Slow, hot, battery or disk: start with why_is_it_slow or mac_status. Network trouble: network_now for a quick look, then diagnose_network while the person makes the problem happen; network_reports reads earlier checks, including Full ones with a packet capture run from the app."]
     case "ping":
         reply["result"] = [String: Any]()
     case "tools/list":
         reply["result"] = ["tools": tools]
     case "tools/call":
+        // Off the reading loop: a network check takes a minute or two, and pings must still be answered.
         let name = params["name"] as? String ?? ""
-        if let out = call(name, params["arguments"] as? [String: Any] ?? [:]),
-           let d = try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) {
-            reply["result"] = ["content": [["type": "text", "text": String(decoding: d, as: UTF8.self)]], "isError": out["error"] != nil]
-        } else {
-            reply["error"] = ["code": -32602, "message": "unknown tool \(name)"]
+        let args = params["arguments"] as? [String: Any] ?? [:]
+        let r = reply
+        pending.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            var reply = r
+            if let out = call(name, args),
+               let d = try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) {
+                reply["result"] = ["content": [["type": "text", "text": String(decoding: d, as: UTF8.self)]], "isError": out["error"] != nil]
+            } else {
+                reply["error"] = ["code": -32602, "message": "unknown tool \(name)"]
+            }
+            send(reply)
+            pending.leave()
         }
+        continue
     default:
         reply["error"] = ["code": -32601, "message": "method not found: \(method)"]
     }
     send(reply)
 }
+pending.wait()
