@@ -219,6 +219,15 @@ final class NetworkTests: XCTestCase {
         XCTAssertTrue(i[0].detail.contains("Zscaler"))
         let fine = LinkHealth(pathMTU: 1500, interfaceMTU: 1500, at: now)
         XCTAssertFalse(fine.fragments)
+        // 1492 (PPPoE) is normal: no finding, and the packets insight stays healthy.
+        let pppoe = LinkHealth(routerMs: 2, routerLoss: 0, internetMs: 20, internetLoss: 0, dnsMs: 20, pathMTU: 1492, interfaceMTU: 1500, at: now)
+        XCTAssertFalse(pppoe.fragments)
+        XCTAssertTrue(NetworkAnalysis.insights(link: NetworkLink(interface: "en0"), health: pppoe, problems: [], apps: [], at: now).isEmpty)
+        var withPackets = pppoe
+        withPackets.packets = PacketHealth(resentPercent: 0.1)
+        let x = NetworkAnalysis.packetInsight(link: NetworkLink(interface: "en0"), health: withPackets, packets: withPackets.packets!)
+        XCTAssertNotEqual(x.tone, .warning)
+        XCTAssertFalse(x.title.contains("not healthy"))
     }
 
     func testPacketHealth() {

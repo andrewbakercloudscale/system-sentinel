@@ -547,10 +547,11 @@ public struct LinkHealth: Equatable, Sendable {
     public var packets: PacketHealth?
     public var at: Date
 
-    /// Packets bigger than the path allows get split or dropped.
+    /// Packets bigger than the path allows get split or dropped: a path well short of the
+    /// interface. A few bytes short (1492 on PPPoE lines) is normal; connections size to fit.
     public var fragments: Bool {
         guard let p = pathMTU, let i = interfaceMTU else { return false }
-        return p < i
+        return p < i && p < PacketHealth.normalPathMTU
     }
     public init(routerMs: Double? = nil, routerLoss: Double? = nil, internetMs: Double? = nil, internetLoss: Double? = nil,
                 dnsMs: Double? = nil, dnsOK: Bool = true, pathMTU: Int? = nil, interfaceMTU: Int? = nil,
@@ -564,6 +565,8 @@ public struct LinkHealth: Equatable, Sendable {
 /// Are packets getting through whole and first time: resends, fragments, and whether full-size
 /// packets fit the path, including through a tunnel such as Zscaler.
 public struct PacketHealth: Equatable, Sendable {
+    /// A path this size or more is normal (PPPoE takes 8 bytes, many VPNs 60-100): not a problem.
+    public static let normalPathMTU = 1400
     /// TCP bytes sent again, as a percent of bytes sent, over the last few minutes (nettop re-tx).
     public var resentPercent: Double?
     /// Since the previous test: packets this Mac had to split, and pieces lost before reassembly.
@@ -846,7 +849,12 @@ public enum NetworkAnalysis {
             }
         } else if let pm = h.pathMTU, let i = h.interfaceMTU {
             why.append("Fragmentation: the largest packet that gets through in one piece is \(pm) bytes; this Mac sends up to \(i). Measured with do-not-split pings to 1.1.1.1.")
-            if pm < i {
+            // A path a few bytes short of the interface (1492 on PPPoE fibre and DSL, a little less
+            // through some VPNs) is normal: TCP sizes its packets to the path, and the router usually
+            // clamps it too. Only a much smaller path, or pieces actually lost, is a problem.
+            if pm < i && pm >= PacketHealth.normalPathMTU && p.fragmentsLost == 0 {
+                why.append("Normal: \(i - pm) bytes of each packet go to the line or a tunnel along the way (PPPoE fibre and DSL lines carry 1492). Connections size their packets to fit, so nothing is split or lost. Nothing to change unless large downloads or uploads stall on this network.")
+            } else if pm < i {
                 split = true
                 bad.append("packets over \(pm) bytes get split")
                 steps.append("Set this Mac's MTU to \(pm): System Settings, Network, Wi-Fi or Ethernet, Details, Hardware, Configure Manually, MTU Custom \(pm).")

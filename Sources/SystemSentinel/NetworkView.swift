@@ -456,6 +456,7 @@ private struct QualityCard: View {
                         }
                         Text(h.pathMTU == nil ? (h.icmpBlocked ? "Not measurable: it needs pings, which this network blocks." : "Pings marked do-not-split got no answer at any size.")
                              : h.fragments ? "Bigger packets get split or dropped on the way: big transfers can stall."
+                             : (h.pathMTU ?? 0) < i ? "A few bytes under full size, as on fibre and DSL lines (PPPoE) or a VPN: normal, connections size their packets to fit."
                              : "Full-size packets get through in one piece: no fragmentation.")
                             .font(.caption).foregroundStyle(.secondary).padding(.leading, 16)
                     }
