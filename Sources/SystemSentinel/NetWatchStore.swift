@@ -373,10 +373,17 @@ struct NetWatchCard: View {
     @ObservedObject var store = NetWatchStore.shared
     @ObservedObject var network: NetworkStore
     @State private var copied = false
+    /// Shown when Copy, Share, Export or Show files is clicked before the check has finished.
+    @State private var wait: String?
     private let tint = Tab.network.color
 
     var body: some View {
         Card(title: "Diagnose my network", symbol: "stethoscope", tint: tint, trailing: AnyView(trailing)) {
+            if let wait {
+                Label(wait, systemImage: "hourglass").font(.callout.weight(.semibold)).foregroundStyle(Theme.heat(70))
+                    .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.heat(70).opacity(0.15)))
+            }
             if store.phase == .idle {
                 Text("Start a check, then do what goes wrong (open the app, join the call, load the page). It watches every connection on this Mac: attempts that get no answer, connections cut off, data resent, servers that stop taking data, slow round trips. Then it traces the route to the worst addresses and writes a report for IT or tech support with the app, address, name and port of each problem.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -398,25 +405,36 @@ struct NetWatchCard: View {
 
     @ViewBuilder
     private var trailing: some View {
+        // Always shown, so people know they are there; clicked before the report is written,
+        // they say to wait instead.
         HStack(spacing: 6) {
-            if store.phase == .done {
                 RowButton(title: copied ? "Copied" : "Copy report", symbol: copied ? "checkmark" : "doc.on.doc", color: Theme.trends) {
+                    guard ready() else { return }
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(store.report, forType: .string)
                     copied = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
                 }
                 .tip("Copy the report as text, to paste into a ticket or an email to IT")
-                RowButton(title: "Share…", symbol: "square.and.arrow.up", color: Tab.network.color, filled: true) { sharePDF() }
+                RowButton(title: "Share…", symbol: "square.and.arrow.up", color: Tab.network.color, filled: true) { if ready() { sharePDF() } }
                     .tip("Send the check as a PDF by Mail, Messages, AirDrop, Teams and more")
-                RowButton(title: "Export PDF…", symbol: "doc.richtext", color: Tab.battery.color) { exportPDF() }
+                RowButton(title: "Export PDF…", symbol: "doc.richtext", color: Tab.battery.color) { if ready() { exportPDF() } }
                     .tip("Save the check as a PDF: the graphs and the full report. You pick where")
-                if let f = store.folder {
-                    RowButton(title: "Show files", symbol: "folder", color: tint) { NSWorkspace.shared.activateFileViewerSelecting([f]) }
-                        .tip("The report and, with packet capture, the capture file: attach them to a ticket")
+                RowButton(title: "Show files", symbol: "folder", color: tint) {
+                    if let f = store.folder, ready() { NSWorkspace.shared.activateFileViewerSelecting([f]) } else { _ = ready() }
                 }
-            }
+                .tip("The report and, with packet capture, the capture file: attach them to a ticket")
         }
+    }
+
+    /// True once the report is written; otherwise says what to wait for, under the buttons.
+    private func ready() -> Bool {
+        if store.phase == .done && !store.report.isEmpty { wait = nil; return true }
+        wait = store.running ? "Wait until the analysis is complete: the report, PDF and files are ready when the check finishes."
+                             : "Run a check first: start one below, and the report, PDF and files are ready when it finishes."
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { wait = nil }
+        NSSound.beep()
+        return false
     }
 
     private func exportPDF() {
