@@ -368,6 +368,11 @@ struct NetWatchCard: View {
             if store.phase != .idle { results }
         }
         .onAppear { store.refreshHelper() }
+        // Approval happens in System Settings: catch it on coming back, and every few seconds while it waits.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in store.refreshHelper() }
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
+            if store.helper != .enabled && !store.running { store.refreshHelper() }
+        }
     }
 
     @ViewBuilder
