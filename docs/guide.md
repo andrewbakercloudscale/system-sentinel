@@ -798,13 +798,10 @@ app.
 
 Click **Share with a friend** in About, or **Share** at the bottom of the main window. The
 Mac's share menu opens: Messages, Mail, WhatsApp, AirDrop, Notes and so on. The message says
-what the app does and how to install it: open Terminal and paste one line,
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/system-sentinel/main/install.sh | bash
-```
-
-which downloads the latest version, puts it in Applications and opens it. Where IT manages
+what the app does and how to install it: a link to the latest .dmg
+(https://github.com/andrewbakercloudscale/system-sentinel/releases/latest/download/System-Sentinel.dmg),
+then drag it onto Applications and open it. The app is signed and notarised by Apple, so it
+opens with no warnings and no Terminal. Where IT manages
 updates, or serves them from its own server, the share button does nothing.
 
 ---

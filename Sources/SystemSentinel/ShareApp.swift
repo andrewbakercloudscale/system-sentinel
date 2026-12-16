@@ -5,6 +5,9 @@ import SentinelCore
 /// Mail, WhatsApp, AirDrop, Notes and anything else that takes text).
 @MainActor
 enum ShareApp {
+    /// Always the newest release: signed by Apple and notarised, so it opens with no warnings.
+    nonisolated static let downloadURL = "https://github.com/\(Updates.repo)/releases/latest/download/System-Sentinel.dmg"
+    /// For people who prefer Terminal; it installs the same release.
     nonisolated static let installCommand = "curl -fsSL https://raw.githubusercontent.com/\(Updates.repo)/main/install.sh | bash"
     nonisolated static let subject = "System Sentinel: a free menu bar doctor for your Mac"
 
@@ -13,12 +16,11 @@ enum ShareApp {
         I've been using System Sentinel, a free Mac app that sits in the menu bar and tells you, in plain English, why your Mac is slow, hot, full or losing battery, with a fix a click away.
 
         To install it (macOS 14 or later):
-        1. Open Terminal: press Cmd+Space, type Terminal, press Return.
-        2. Copy just this one line, paste it into Terminal and press Return. Do not open the link inside it: that shows the installer's code, which does not work pasted into Terminal.
+        1. Download it: \(downloadURL)
+        2. Open the download and drag System Sentinel onto Applications.
+        3. Open it from Applications. It is signed and checked by Apple, so it opens without warnings. Look for the red chip in the menu bar.
 
-        \(installCommand)
-
-        It downloads the latest version, puts it in Applications and opens it. Look for the red chip in the menu bar. Run the same line again any time to update.
+        After that it tells you when there is an update and installs it with one click.
 
         More, and the source code: https://github.com/\(Updates.repo)
         """
