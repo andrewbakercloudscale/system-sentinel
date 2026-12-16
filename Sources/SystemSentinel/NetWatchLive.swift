@@ -104,40 +104,63 @@ struct NetWatchDetails: View {
     let meaning: String
     let color: Color
 
+    /// One row, with each column's value ready to sort by.
     private struct Line: Identifiable {
         let id: String
         let conn: NetWatch.Conn
         let isNew: Bool
+        let rank: Int
+        let app: String
+        let figure: Double
+        let server: String
+        let owner: String
+        let port: Int
+        let localPort: Int
+        let state: String
+        let opened: Date
+        let received: UInt64
+        let sent: UInt64
+        let rtt: Double
     }
+
+    /// Most relevant first (the order the graph's list comes in) until a column is clicked.
+    @State private var order = [KeyPathComparator(\Line.rank)]
 
     var body: some View {
         let conns = store.watch.details(metric)
         let started = store.watch.started
-        let lines = conns.prefix(500).map { c in
-            Line(id: c.first.key, conn: c, isNew: started.map { c.firstAt > $0 } ?? false)
-        }
+        let lines = conns.prefix(500).enumerated().map { i, c in
+            let isNew = started.map { c.firstAt > $0 } ?? false
+            return Line(id: c.first.key, conn: c, isNew: isNew, rank: i, app: app(c), figure: figureValue(c, isNew: isNew),
+                        server: server(c), owner: owner(c), port: c.first.remotePort, localPort: c.first.localPort, state: state(c),
+                        opened: isNew ? c.firstAt : .distantPast, received: c.received(new: isNew), sent: c.sent(new: isNew),
+                        rtt: c.last.rttMS ?? c.worstRTT ?? -1)
+        }.sorted(using: order)
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(title).font(.title3.weight(.bold)).foregroundStyle(color == Tab.network.color ? .primary : color)
                 Text("\(conns.count) connection\(conns.count == 1 ? "" : "s")").font(.callout).foregroundStyle(.secondary)
                 Spacer()
+                if order.first?.keyPath != \Line.rank {
+                    RowButton(title: "Most relevant first", symbol: "arrow.up.arrow.down", color: Theme.trends) { order = [KeyPathComparator(\Line.rank)] }
+                }
                 RowButton(title: "Copy table", symbol: "doc.on.doc", color: Tab.network.color) { copy(lines) }
             }
             Text(meaning).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if lines.isEmpty {
                 Text("No connections behind this graph yet.").font(.callout).padding(.vertical, 20)
             } else {
-                Table(lines) {
-                    TableColumn("Application") { l in Text(app(l.conn)).help(program(l.conn)) }.width(min: 120, ideal: 170)
-                    TableColumn(figureTitle) { l in Text(figure(l)).monospacedDigit().foregroundStyle(color == Tab.network.color ? .primary : color) }.width(min: 70, ideal: 90)
-                    TableColumn("Server") { l in Text(server(l.conn)).textSelection(.enabled) }.width(min: 140, ideal: 240)
-                    TableColumn("Network owner") { l in Text(owner(l.conn)) }.width(min: 100, ideal: 170)
-                    TableColumn("Port") { l in Text(port(l.conn)) }.width(min: 60, ideal: 90)
-                    TableColumn("Local port") { l in Text("\(l.conn.first.localPort)").monospacedDigit() }.width(min: 50, ideal: 70)
-                    TableColumn("State") { l in Text(state(l.conn)) }.width(min: 70, ideal: 100)
-                    TableColumn("Opened") { l in Text(l.isNew ? Self.clock.string(from: l.conn.firstAt) : "before the check").monospacedDigit() }.width(min: 70, ideal: 100)
-                    TableColumn("Data in / out") { l in Text("\(NetWatchLive.bytes(l.conn.received(new: l.isNew))) / \(NetWatchLive.bytes(l.conn.sent(new: l.isNew)))").monospacedDigit() }.width(min: 90, ideal: 130)
-                    TableColumn("Round trip") { l in Text(rtt(l.conn)).monospacedDigit() }.width(min: 60, ideal: 80)
+                Table(lines, sortOrder: $order) {
+                    TableColumn("Application", value: \.app) { l in Text(l.app).help(program(l.conn)) }.width(min: 120, ideal: 170)
+                    TableColumn(figureTitle, value: \.figure) { l in Text(figure(l)).monospacedDigit().foregroundStyle(color == Tab.network.color ? .primary : color) }.width(min: 70, ideal: 90)
+                    TableColumn("Server", value: \.server) { l in Text(l.server).textSelection(.enabled) }.width(min: 140, ideal: 240)
+                    TableColumn("Network owner", value: \.owner) { l in Text(l.owner) }.width(min: 100, ideal: 170)
+                    TableColumn("Port", value: \.port) { l in Text(port(l.conn)) }.width(min: 60, ideal: 90)
+                    TableColumn("Local port", value: \.localPort) { l in Text("\(l.localPort)").monospacedDigit() }.width(min: 50, ideal: 70)
+                    TableColumn("State", value: \.state) { l in Text(l.state) }.width(min: 70, ideal: 100)
+                    TableColumn("Opened", value: \.opened) { l in Text(l.isNew ? Self.clock.string(from: l.opened) : "before the check").monospacedDigit() }.width(min: 70, ideal: 100)
+                    TableColumn("Data in / out", value: \.received) { l in Text("\(NetWatchLive.bytes(l.received)) / \(NetWatchLive.bytes(l.sent))").monospacedDigit() }.width(min: 90, ideal: 130)
+                    TableColumn("Round trip", value: \.rtt) { l in Text(rtt(l.conn)).monospacedDigit() }.width(min: 60, ideal: 80)
                 }
                 .frame(minHeight: 260)
                 if conns.count > lines.count { Text("Showing the first \(lines.count).").font(.callout).foregroundStyle(.secondary) }
@@ -177,6 +200,21 @@ struct NetWatchDetails: View {
         case .duplicates: return NetWatchLive.bytes(c.duplicates)
         case .zeroWindow: return "\(c.zeroWindowSeconds) s"
         case .rtt: return c.worstRTT.map { "\(Int($0)) ms" } ?? "–"
+        }
+    }
+
+    /// The figure column as a number, for sorting.
+    private func figureValue(_ c: NetWatch.Conn, isNew: Bool) -> Double {
+        switch metric {
+        case .open, .new, .shortLived: return c.lastAt.timeIntervalSince(c.firstAt)
+        case .cutOff: return c.lastAt.timeIntervalSince1970
+        case .noAnswer: return Double(c.synSeconds)
+        case .bytesIn: return Double(c.received(new: isNew))
+        case .bytesOut: return Double(c.sent(new: isNew))
+        case .resent: return Double(c.resent)
+        case .duplicates: return Double(c.duplicates)
+        case .zeroWindow: return Double(c.zeroWindowSeconds)
+        case .rtt: return c.worstRTT ?? 0
         }
     }
 

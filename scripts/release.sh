@@ -23,6 +23,18 @@
 #
 # Without them the app is ad-hoc signed: users must clear the quarantine flag, `xattr -dr com.apple.quarantine`, on it (see the README).
 set -euo pipefail
+
+# notarytool keeps its password in the data protection keychain, which locks with the screen.
+# Locked, notarytool says "No Keychain password item found" though nothing was deleted
+# (16 Dec 2026: a release run at 17:28 while the Mac was locked from 17:05). Wait for unlock.
+screen_locked() { [[ "$(ioreg -n Root -d1 -a | plutil -extract IOConsoleLocked raw - 2>/dev/null)" == true ]]; }
+wait_unlocked() {
+    screen_locked || return 0
+    echo "== the Mac is locked, so its keychain is: waiting for it to be unlocked (up to 2 hours)"
+    local i
+    for i in {1..720}; do sleep 10; screen_locked || return 0; done
+    echo "!! still locked after 2 hours, not releasing" >&2; exit 1
+}
 cd "$(dirname "$0")/.."
 
 VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Resources/Info.plist)
@@ -40,6 +52,7 @@ elif [[ -n "$SENTINEL_PUBLISHER_TEAM" ]]; then
     : "${DEVELOPER_ID:=$(security find-identity -v -p codesigning | sed -n "s/.*\"\(Developer ID Application: .*($SENTINEL_PUBLISHER_TEAM)\)\"/\1/p" | head -1)}"
     [[ "$DEVELOPER_ID" == *"($SENTINEL_PUBLISHER_TEAM)" ]] || { echo "!! no Developer ID Application certificate for team $SENTINEL_PUBLISHER_TEAM in the keychain, not releasing" >&2; exit 1; }
     [[ -n "${NOTARY_PROFILE:-}" ]] || NOTARY_PROFILE=system-sentinel
+    wait_unlocked
     xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1 \
         || { echo "!! notarisation profile '$NOTARY_PROFILE' does not work (bash scripts/check-signing.sh), not releasing" >&2; exit 1; }
 elif [[ -n "${DEVELOPER_ID:-}" && -z "${ALLOW_OTHER_SIGNER:-}" ]]; then
@@ -87,6 +100,7 @@ if [[ -n "${DEVELOPER_ID:-}" ]]; then
     if [[ -n "${NOTARY_PROFILE:-}" && -n "${TS[*]:-}" ]]; then
         echo "== notarise"
         ditto -c -k --keepParent "$APP" "dist/notarise.zip"
+        wait_unlocked
         xcrun notarytool submit "dist/notarise.zip" --keychain-profile "$NOTARY_PROFILE" --wait
         rm -f "dist/notarise.zip"
         xcrun stapler staple "$APP"
@@ -135,6 +149,7 @@ if [[ -n "${DEVELOPER_ID:-}" ]]; then
     codesign --force ${TS[@]+"${TS[@]}"} --sign "$DEVELOPER_ID" "$DMG"
     if [[ -n "${NOTARY_PROFILE:-}" && -n "${TS[*]:-}" ]]; then
         echo "== notarise dmg"
+        wait_unlocked
         xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
         xcrun stapler staple "$DMG"
     fi

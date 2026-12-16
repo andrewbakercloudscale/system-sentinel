@@ -30,6 +30,8 @@ PKG_ID="$(sed -n "s/.*\"\(Developer ID Installer: .*(${TEAM:-[A-Z0-9]*})\)\"/\1/
 [[ -n "$PKG_ID" ]] && ok "$PKG_ID" || miss "Developer ID Installer certificate (signs the .pkg)"
 if xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
     ok "notarisation profile '$PROFILE' works"
+elif [[ "$(ioreg -n Root -d1 -a | plutil -extract IOConsoleLocked raw - 2>/dev/null)" == true ]]; then
+    miss "notarisation profile '$PROFILE' cannot be read while the Mac is locked (notarytool wrongly says it is missing): unlock and run again"
 else
     miss "notarisation profile '$PROFILE': xcrun notarytool store-credentials $PROFILE --apple-id <id> --team-id ${TEAM:-<TEAMID>}"
 fi
