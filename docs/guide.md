@@ -436,6 +436,21 @@ Is the connection healthy, and which app is using it.
   It warns first on a phone hotspot or metered connection.
 - **HTTPS inspection:** whether a company proxy is re-signing secure connections, and the
   lines that make developer tools (git, npm, pip, curl) trust its certificate.
+- **Diagnose my network:** pick **Light** (anyone) or **Full (packet capture)** and how long
+  (1 to 30 minutes), then **Start check** beside it and reproduce the problem. Live graphs
+  fill in as it runs: connections open, new, short-lived, cut off (resets), no answer, data
+  in and out, resent, duplicate or out of order, zero window and round trip. **Stop check**
+  (red, with the time run) ends it early.
+  - **Click any graph** for the connections behind it: the app, the figure, the server and
+    who owns its network, ports, state, when it opened, data in and out and round trip.
+    Click a column heading to sort; **Most relevant first** puts it back. **Copy table**
+    copies it for a spreadsheet or ticket; **Close** (or Esc) shuts it.
+  - **Sending it to someone:** when the check finishes, **Share…** makes a PDF and opens the
+    share menu (Mail, Messages, AirDrop, Teams and others); **Export PDF…** saves the PDF
+    where you choose. The PDF has the Mac, the time, the graphs and the full report.
+    **Copy report** copies the text; **Show files** opens the folder with `report.txt`,
+    `summary.json`, the PDF and, for a Full check, `capture.pcapng` (opens in Wireshark).
+  - With fleet metrics set up, the finished check also goes to IT support automatically.
 - **Top talkers**, **Where the data goes** and **Connections that failed** over the last
   hour, by app. A tunnel such as Zscaler carries every other app's traffic, so it is shown
   with a "carries all traffic" pill instead of being blamed for it.

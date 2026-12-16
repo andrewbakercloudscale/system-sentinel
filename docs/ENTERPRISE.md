@@ -106,6 +106,12 @@ while the user reproduces the problem, then writes a report for IT (`report.txt`
 the helper) under `~/Library/Application Support/SystemSentinel/Network reports/`, with
 `summary.json` (the same findings as data).
 
+Live graphs show what it sees as it runs; clicking one lists the connections behind it (app,
+server, network owner, ports, state, data, round trip), sortable and copyable. When it finishes,
+the user can **Share…** or **Export PDF…** a one-file PDF (graphs on the first page, the full
+report after) to send to IT by Mail, Teams or anything in the share menu. The PDF from Share is
+also kept in the check's folder.
+
 **Sent to support.** With fleet metrics set up, each finished check (from the app, or one the
 person asked their AI assistant to run through the local MCP) is uploaded by the app to
 `netdiag/<serial>/<UTC time>/` in the fleet bucket: `report.txt`, `summary.json` and, for a
@@ -137,7 +143,7 @@ is deliberately narrow:
 
 - The only thing a caller chooses is the length, held to the same 1 to 30 minutes. Filter, size
   cap (32 MB) and length (192 bytes per packet: headers, DNS names, no content) are fixed in
-  the helper; a caller cannot change them. Finish now ends it early.
+  the helper; a caller cannot change them. Stop check ends it early.
 - Only TCP resets, SYN and SYN-ACK (so unanswered connects show), zero windows, ICMP
   unreachable, fragmentation needed and time exceeded, and DNS. Typically tens of KB a minute, so a few MB for half an hour.
 - It answers only System Sentinel signed by the same team (Developer ID team, or for a
