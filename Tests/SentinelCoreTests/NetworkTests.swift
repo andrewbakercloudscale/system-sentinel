@@ -157,7 +157,7 @@ final class NetworkTests: XCTestCase {
         let now = Date()
         let wifi = NetworkLink(interface: "en0", gateway: "192.168.0.1", wifi: WiFiInfo(rssi: -82, noise: -90, txRate: 24, channel: 6, band: 2.4))
         let problem = ConnectionProblem(kind: .shortTLS, process: "Slack", pids: [42], host: "slack.com", port: 443, count: 40, last: now)
-        let apps = [NetworkAnalysis.AppRow(key: "falcon", name: "CrowdStrike", pids: [7], down: 0, up: 2_000_000,
+        let apps = [NetworkAnalysis.AppRow(key: "bzserv", name: "Backblaze", pids: [7], down: 0, up: 2_000_000,
                                            totalIn: 1 << 20, totalOut: 5 << 30, connections: 4, hourIn: 1 << 20, hourOut: 1 << 30)]
         let health = LinkHealth(routerMs: 80, routerLoss: 10, internetMs: 120, internetLoss: 10, dnsMs: 40, at: now)
         let ids = NetworkAnalysis.insights(link: wifi, health: health, problems: [problem], apps: apps, at: now).map(\.id)
@@ -219,6 +219,10 @@ final class NetworkTests: XCTestCase {
         XCTAssertTrue(i[0].detail.contains("Zscaler"))
         let fine = LinkHealth(pathMTU: 1500, interfaceMTU: 1500, at: now)
         XCTAssertFalse(fine.fragments)
+        // Security agents have other apps' inspected traffic counted under them: never a top sender.
+        let falcon = NetworkAnalysis.AppRow(key: "/Library/SystemExtensions/X/com.crowdstrike.falcon.Agent.systemextension", name: "Falcon Sensor",
+                                            pids: [627], down: 0, up: 0, totalIn: 0, totalOut: 0, connections: 3, hourIn: 159 << 20, hourOut: 13 << 30)
+        XCTAssertTrue(falcon.carriesOthers)
         // 1492 (PPPoE) is normal: no finding, and the packets insight stays healthy.
         let pppoe = LinkHealth(routerMs: 2, routerLoss: 0, internetMs: 20, internetLoss: 0, dnsMs: 20, pathMTU: 1492, interfaceMTU: 1500, at: now)
         XCTAssertFalse(pppoe.fragments)

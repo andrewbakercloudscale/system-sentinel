@@ -66,7 +66,8 @@ public enum NetDiag {
     /// summary.json, version 1 (metrics/README.md has the fields).
     public static func summary(watch w: NetWatch.Watch, link: NetworkLink, device: String?, macName: String, osVersion: String,
                                appVersion: String, source: String, full: Bool, names: [String: String], owners: [String: NetOwner],
-                               capture: NetCapture.Summary?, captureNote: String?, hasCapture: Bool) -> [String: Any] {
+                               capture: NetCapture.Summary?, captureNote: String?, hasCapture: Bool,
+                               programs: [Int32: (app: String?, program: String)] = [:]) -> [String: Any] {
         let iso = ISO8601DateFormatter()
         let troubles = w.troubles
         var o: [String: Any] = [
@@ -90,7 +91,13 @@ public enum NetDiag {
                                     "worst": t.worst.rawValue, "kinds": t.counts.keys.sorted().map(\.rawValue),
                                     "lines": t.lines, "connections": t.connections, "meaning": t.worst.meaning]
             if let n = names[t.host] ?? capture?.names[t.host] { x["name"] = n }
-            if let ow = owners[t.host] { x["owner"] = ow.label }
+            if let ow = owners[t.host] { x["owner"] = ow.label; x["owner_country"] = ow.country }
+            let who = programs[t.pid] ?? NetWatch.identify(pid: t.pid, process: t.process)
+            x["program"] = who.program
+            if let a = who.app { x["app"] = a }
+            if let svc = NetWatch.service(port: t.port) { x["service"] = svc }
+            x["detail"] = NetWatch.detail(t)
+            x["received_bytes"] = Int(t.received); x["sent_bytes"] = Int(t.sent); x["longest_open_seconds"] = t.longestSeconds
             if let a = t.from { x["from"] = iso.string(from: a) }
             if let b = t.to { x["to"] = iso.string(from: b) }
             return x

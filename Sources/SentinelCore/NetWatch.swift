@@ -205,6 +205,8 @@ public enum NetWatch {
                 t.zeroWindowSeconds += c.zeroWindowSeconds
                 if let r = c.worstRTT { t.worstRTT = max(t.worstRTT ?? 0, r) }
                 t.localPorts.append(c.first.localPort)
+                t.received += c.received
+                t.longestSeconds = max(t.longestSeconds, Int(c.lastAt.timeIntervalSince(c.firstAt).rounded()))
                 t.from = min(t.from ?? c.firstAt, c.firstAt)
                 t.to = max(t.to ?? c.lastAt, c.lastAt)
                 groups[k] = t
@@ -229,6 +231,9 @@ public enum NetWatch {
         public var zeroWindowSeconds = 0
         public var worstRTT: Double?
         public var localPorts: [Int] = []
+        /// Bytes received over the troubled connections while watched, and the longest one was seen.
+        public var received: UInt64 = 0
+        public var longestSeconds = 0
         /// When the connections in trouble were first and last seen: in a long watch, when it happened.
         public var from: Date?
         public var to: Date?
@@ -257,6 +262,48 @@ public enum NetWatch {
                 }
             }
         }
+    }
+
+    /// What a well-known port is for, to say what the app was doing.
+    public static func service(port: Int) -> String? {
+        switch port {
+        case 443: "HTTPS"
+        case 80, 8080: "HTTP"
+        case 53: "DNS"
+        case 853: "DNS over TLS"
+        case 22: "SSH"
+        case 445: "file sharing (SMB)"
+        case 548: "file sharing (AFP)"
+        case 993, 143: "mail (IMAP)"
+        case 587, 465, 25: "mail (SMTP)"
+        case 5223: "Apple push notifications"
+        case 3478...3481: "calls (Teams / STUN)"
+        case 8801, 8802: "Zoom"
+        case 1433: "SQL Server"
+        case 3389: "Remote Desktop"
+        case 5228: "Google push"
+        case 8443: "HTTPS (alternate)"
+        default: nil
+        }
+    }
+
+    /// The program's full name (nettop cuts it to 15 characters) and the app it belongs to, from
+    /// its pid while it still runs: ("Company Portal", "UPMServiceController").
+    public static func identify(pid: Int32, process: String) -> (app: String?, program: String) {
+        guard let path = ProcessSampler.executablePath(of: pid) else { return (nil, process) }
+        let program = (path as NSString).lastPathComponent
+        let key = AppIdentity.groupKey(of: path)
+        let app = AppIdentity.bundlePath(of: key) != nil ? AppIdentity.appName(of: key) : nil
+        return (app == program ? nil : app, program)
+    }
+
+    /// "Open 12 s · 3.2 KB in, 1.1 KB out", for the one line under a trouble.
+    public static func detail(_ t: Trouble) -> String {
+        var parts: [String] = []
+        if t.longestSeconds > 0 { parts.append("seen open \(t.longestSeconds) s") }
+        parts.append("\(bytes(t.received)) in, \(bytes(t.sent)) out while watched")
+        if t.localPorts.count > 1 { parts.append("\(t.localPorts.count) connections") }
+        return parts.joined(separator: " · ")
     }
 
     static func bytes(_ b: UInt64) -> String { ReportDocument.bytes(b) }
@@ -550,7 +597,8 @@ public enum NetFaultReport {
     /// The report the user hands to IT: plain text, everything needed to start looking.
     public static func text(watch w: NetWatch.Watch, link: NetworkLink, macName: String, osVersion: String,
                             names: [String: String], owners: [String: NetOwner], routes: [String],
-                            capture: NetCapture.Summary?, captureFile: String?, captureNote: String?) -> String {
+                            capture: NetCapture.Summary?, captureFile: String?, captureNote: String?,
+                            programs: [Int32: (app: String?, program: String)] = [:]) -> String {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd HH:mm:ss ZZZZZ"
         let clock = DateFormatter()
@@ -581,8 +629,10 @@ public enum NetFaultReport {
         s += "CONNECTION PROBLEMS (from the system's per-connection counters, no packet capture)\n"
         if troubles.isEmpty { s += "- None seen in this minute.\n" }
         for (i, t) in troubles.enumerated() {
-            s += "\(i + 1). \(t.process) (pid \(t.pid)) -> \(host(t.host)) port \(t.port)\n"
+            let who = programs[t.pid].map { p in p.app.map { "\($0) (\(p.program), pid \(t.pid))" } ?? "\(p.program) (pid \(t.pid))" } ?? "\(t.process) (pid \(t.pid))"
+            s += "\(i + 1). \(who) -> \(host(t.host)) port \(t.port)\(NetWatch.service(port: t.port).map { " (\($0))" } ?? "")\n"
             for l in t.lines { s += "   - \(l)\n" }
+            s += "   - \(NetWatch.detail(t))\n"
             if let a = t.from, let b = t.to { s += "   Seen: \(clock.string(from: a)) to \(clock.string(from: b))\n" }
             s += "   Local ports: \(t.localPorts.sorted().prefix(12).map(String.init).joined(separator: ", "))\n"
         }

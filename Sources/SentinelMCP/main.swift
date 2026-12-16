@@ -226,6 +226,8 @@ func diagnoseNetwork(seconds asked: Int, trace: Bool) -> [String: Any] {
         if wait > 0 { Thread.sleep(forTimeInterval: wait) }
     }
     let troubles = watch.troubles
+    var programs: [Int32: (app: String?, program: String)] = [:]
+    for t in troubles where programs[t.pid] == nil { programs[t.pid] = NetWatch.identify(pid: t.pid, process: t.process) }
     let hosts = Array(NSOrderedSet(array: troubles.map(\.host)).array as! [String]).prefix(20)
     var names: [String: String] = [:], owners: [String: NetOwner] = [:]
     let lock = NSLock()
@@ -250,9 +252,9 @@ func diagnoseNetwork(seconds asked: Int, trace: Bool) -> [String: Any] {
     let mac = Host.current().localizedName ?? "this Mac"
     let os = ProcessInfo.processInfo.operatingSystemVersionString
     let text = NetFaultReport.text(watch: watch, link: link, macName: mac, osVersion: os, names: names, owners: owners,
-                                   routes: routes, capture: nil, captureFile: nil, captureNote: note)
+                                   routes: routes, capture: nil, captureFile: nil, captureNote: note, programs: programs)
     var summary = NetDiag.summary(watch: watch, link: link, device: serialNumber(), macName: mac, osVersion: os, appVersion: version,
-                                  source: "assistant", full: false, names: names, owners: owners, capture: nil, captureNote: note, hasCapture: false)
+                                  source: "assistant", full: false, names: names, owners: owners, capture: nil, captureNote: note, hasCapture: false, programs: programs)
     // Saved like the app's own checks: report first, summary last (it marks the folder complete).
     let dir = reportsDir.appendingPathComponent(NetDiag.stamp(began))
     var saved: String?

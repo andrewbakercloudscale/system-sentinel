@@ -22,6 +22,9 @@ final class NetWatchStore: ObservableObject {
     @Published private(set) var watch = NetWatch.Watch()
     @Published private(set) var names: [String: String] = [:]
     @Published private(set) var owners: [String: NetOwner] = [:]
+    /// Each troubled program's full name and app, read while it still runs.
+    @Published private(set) var programs: [Int32: (app: String?, program: String)] = [:]
+    private var lookedUp = Set<String>()
     @Published private(set) var routes: [String] = []
     @Published private(set) var capture: NetCapture.Summary?
     @Published private(set) var captureNote: String?
@@ -41,7 +44,15 @@ final class NetWatchStore: ObservableObject {
 
     static var service: SMAppService { SMAppService.daemon(plistName: NetCapture.daemonPlist) }
 
-    func refreshHelper() { helper = Self.service.status }
+    /// macOS answers notFound for a daemon never registered, not only for one missing from the
+    /// app: the plist in the bundle tells the two apart.
+    func refreshHelper() {
+        let st = Self.service.status
+        helper = st == .notFound && Self.helperInBundle ? .notRegistered : st
+    }
+    static var helperInBundle: Bool {
+        FileManager.default.fileExists(atPath: Bundle.main.bundleURL.appendingPathComponent("Contents/Library/LaunchDaemons/\(NetCapture.daemonPlist)").path)
+    }
 
     /// MDM's word on the helper (PacketCapture), at launch: set it up, or take it away.
     func applyPolicy() {
@@ -60,7 +71,7 @@ final class NetWatchStore: ObservableObject {
     func installHelper() {
         do { try Self.service.register() } catch {
             // requiresApproval is reported as an error too: the job is added, waiting for an admin.
-            if Self.service.status != .requiresApproval { captureNote = "Could not add the capture helper: \(error.localizedDescription)" }
+            if Self.service.status != .requiresApproval && Self.service.status != .enabled { captureNote = "Could not add the capture helper: \(error.localizedDescription)" }
         }
         refreshHelper()
         if helper == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
@@ -85,7 +96,7 @@ final class NetWatchStore: ObservableObject {
         let gen = generation
         refreshHelper()
         watch = NetWatch.Watch()
-        names = [:]; owners = [:]; routes = []; capture = nil; captureNote = nil; folder = nil; report = ""
+        names = [:]; owners = [:]; programs = [:]; lookedUp = []; routes = []; capture = nil; captureNote = nil; folder = nil; report = ""
         seconds = 0
         finishEarly = false
         let total = NetCapture.allowed(duration)
@@ -113,6 +124,7 @@ final class NetWatchStore: ObservableObject {
                     guard self.generation == gen else { return }
                     self.watch.add(rows, at: t0, interval: gap)
                     self.seconds = min(total, Int(Date().timeIntervalSince(began)))
+                    self.identifyNew(gen)
                 }
                 let wait = Double(step) - Date().timeIntervalSince(t0)
                 if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
@@ -133,7 +145,7 @@ final class NetWatchStore: ObservableObject {
             let r = await traced
             await MainActor.run {
                 guard self.generation == gen else { return }
-                self.names = n; self.owners = o; self.routes = r
+                self.names.merge(n) { a, _ in a }; self.owners.merge(o) { a, _ in a }; self.routes = r
                 self.phase = .finishing
             }
             if let captureTask {
@@ -161,6 +173,24 @@ final class NetWatchStore: ObservableObject {
         }
     }
 
+    /// As soon as a connection is in trouble: the program's full name and app (nettop cuts names
+    /// to 15 characters, and the program may be gone by the end), and the server's name and owner.
+    private func identifyNew(_ gen: Int) {
+        for t in watch.troubles {
+            if programs[t.pid] == nil { programs[t.pid] = NetWatch.identify(pid: t.pid, process: t.process) }
+            guard lookedUp.insert(t.host).inserted else { continue }
+            let host = t.host
+            Task.detached(priority: .utility) {
+                let (n, o) = await Self.lookUp([host])
+                await MainActor.run {
+                    guard self.generation == gen else { return }
+                    self.names.merge(n) { a, _ in a }
+                    self.owners.merge(o) { a, _ in a }
+                }
+            }
+        }
+    }
+
     private var pcap: Data?
     private var lastLink = NetworkLink()
 
@@ -177,14 +207,14 @@ final class NetWatchStore: ObservableObject {
         }
         report = NetFaultReport.text(watch: watch, link: lastLink, macName: Host.current().localizedName ?? "this Mac",
                                      osVersion: ProcessInfo.processInfo.operatingSystemVersionString, names: names, owners: owners,
-                                     routes: routes, capture: capture, captureFile: file, captureNote: captureNote)
+                                     routes: routes, capture: capture, captureFile: file, captureNote: captureNote, programs: programs)
         try? report.write(to: dir.appendingPathComponent(NetDiag.reportFile), atomically: true, encoding: .utf8)
         // Data for the console and the MCP, written last: its presence marks the folder complete.
         let summary = NetDiag.summary(watch: watch, link: lastLink, device: FleetUploader.serial, macName: Host.current().localizedName ?? "this Mac",
                                       osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
                                       appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
                                       source: "app", full: capturing, names: names, owners: owners, capture: capture,
-                                      captureNote: captureNote, hasCapture: file != nil)
+                                      captureNote: captureNote, hasCapture: file != nil, programs: programs)
         try? NetDiag.json(summary).write(to: dir.appendingPathComponent(NetDiag.summaryFile), options: .atomic)
         folder = dir
         pcap = nil
@@ -463,14 +493,20 @@ struct NetWatchCard: View {
         }
         ForEach(troubles.prefix(8)) { t in
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(t.process).font(.callout.weight(.semibold))
-                    Image(systemName: "arrow.right").font(.caption.weight(.bold)).foregroundStyle(.secondary)
-                    Text(hostLabel(t.host) + " port \(t.port)").font(.callout.monospaced()).textSelection(.enabled)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(appLabel(t)).font(.callout.weight(.semibold))
+                    Image(systemName: "arrow.right").font(.callout.weight(.bold)).foregroundStyle(.secondary)
+                    Text(hostLabel(t.host) + " port \(t.port)" + (NetWatch.service(port: t.port).map { " (\($0))" } ?? ""))
+                        .font(.callout.monospaced()).textSelection(.enabled)
+                }
+                if let o = store.owners[t.host] {
+                    Text("Network: \(o.label), \(o.country)").font(.callout).foregroundStyle(.secondary)
                 }
                 ForEach(t.lines, id: \.self) { l in
                     Text("• " + l).font(.callout).foregroundStyle(color(t.worst))
                 }
+                Text("• " + NetWatch.detail(t)).font(.callout).foregroundStyle(.secondary)
+                Text(t.worst.meaning).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if store.planned > 120, let a = t.from, let b = t.to {
                     Text("• Seen \(a.formatted(date: .omitted, time: .standard)) to \(b.formatted(date: .omitted, time: .standard))").font(.callout).foregroundStyle(.secondary)
                 }
@@ -498,8 +534,13 @@ struct NetWatchCard: View {
 
     private func hostLabel(_ h: String) -> String {
         let n = store.names[h] ?? store.capture?.names[h] ?? network.names[h].flatMap { $0.isEmpty ? nil : $0 }
-        let base = n.map { $0.contains(h) ? $0 : "\($0) (\(h))" } ?? h
-        return base + (store.owners[h].map { ", \($0.label)" } ?? "")
+        return n.map { $0.contains(h) ? $0 : "\($0) (\(h))" } ?? h
+    }
+
+    /// "Company Portal (UPMServiceController)", or the program's full name.
+    private func appLabel(_ t: NetWatch.Trouble) -> String {
+        guard let p = store.programs[t.pid] else { return t.process }
+        return p.app.map { "\($0) (\(p.program))" } ?? p.program
     }
 
     private func color(_ k: NetWatch.Kind) -> Color {

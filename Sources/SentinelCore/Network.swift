@@ -794,8 +794,11 @@ public enum NetworkAnalysis {
         }
 
         /// A VPN, zero trust client or web proxy: it carries every other app's traffic, so its
-        /// volume, rate and connection count say nothing about it.
-        public var carriesOthers: Bool { NetworkAnalysis.isTunnel(name) }
+        /// volume, rate and connection count say nothing about it. Security agents too: their
+        /// network filter (CrowdStrike Falcon, SentinelOne…) has other apps' inspected flows
+        /// counted under it. Falcon showed 14 GB sent on a Mac whose Zscaler tunnel, which
+        /// carries everything, had sent 4.7 GB in all. Never offered a Quit either.
+        public var carriesOthers: Bool { NetworkAnalysis.isTunnel(name) || SecurityAgents.product(key + " " + name) != nil }
     }
 
     /// Names (or parts of names) of apps that carry other apps' traffic.
