@@ -361,9 +361,12 @@ struct ChipPicker: View {
                 let on = o == selection
                 Button { selection = o } label: {
                     Text(o).font(.caption.weight(on ? .semibold : .regular))
-                        .foregroundStyle(on ? Color.white : Color.primary.opacity(0.75))
+                        // Unpicked chips are tinted in the colour too, with a border: a grey
+                        // chip on a dark card looked like a black button on black.
+                        .foregroundStyle(on ? Color.white : Color.primary)
                         .padding(.horizontal, 9).padding(.vertical, 4)
-                        .background(Capsule().fill(on ? color : Color.primary.opacity(0.06)))
+                        .background(Capsule().fill(on ? color : color.opacity(0.22)))
+                        .overlay(Capsule().stroke(color.opacity(on ? 0 : 0.6), lineWidth: 1))
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
