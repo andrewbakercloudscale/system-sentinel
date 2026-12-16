@@ -11,11 +11,13 @@ struct NetworkView: View {
     var body: some View {
         VStack(spacing: 10) {
             NetworkHero(model: model, store: store)
+            NetworkReportBar(store: store)
             if !store.insights.isEmpty {
                 InsightList(model: model, only: store.insights, title: "Network issues", focusKey: "net-issues")
                     .id("net-issues")
             }
             NetWatchCard(network: store).id("net-watch")
+            WiFiTestCard().id("wifi-test")
             ThroughputChart(store: store)
             AppDataChart(store: store)
             HStack(alignment: .top, spacing: 10) {
@@ -38,6 +40,67 @@ struct NetworkView: View {
 }
 
 private let netTint = Tab.network.color
+
+/// The whole tab as one PDF: always shown; while a test is still running it says to wait.
+private struct NetworkReportBar: View {
+    @ObservedObject var store: NetworkStore
+    @ObservedObject var wifi = WiFiTestStore.shared
+    @ObservedObject var mtr = MTRStore.shared
+    @State private var wait: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Image(systemName: "doc.richtext").font(.title3.weight(.semibold)).foregroundStyle(netTint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Network health report").font(.callout.weight(.bold))
+                    Text("Everything on this tab as a PDF: findings, Wi-Fi test, DNS, speed, route and apps.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                RowButton(title: "Share", symbol: "square.and.arrow.up", color: Theme.trends) { share() }
+                    .tip("Make the PDF and send it by Mail, Messages or AirDrop")
+                RowButton(title: "Export PDF", symbol: "arrow.down.doc.fill", color: netTint, filled: true) { export() }
+                    .tip("Save the network health report as a PDF")
+            }
+            if let wait {
+                Label(wait, systemImage: "hourglass").font(.callout.weight(.semibold)).foregroundStyle(Color(hex: "#d97706"))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.cardStroke, lineWidth: 1.5))
+    }
+
+    private func ready() -> Bool {
+        guard let w = NetworkHealthPDF.busy(store) else { wait = nil; return true }
+        wait = w
+        NSSound.beep()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { wait = nil }
+        return false
+    }
+
+    private func export() {
+        guard ready() else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.nameFieldStringValue = NetworkHealthPDF.fileName()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try NetworkHealthPDF.write(store, to: url); NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        catch { NSSound.beep() }
+    }
+
+    private func share() {
+        guard ready() else { return }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(NetworkHealthPDF.fileName())
+        guard (try? NetworkHealthPDF.write(store, to: url)) != nil,
+              let window = NSApp.keyWindow ?? NSApp.windows.first(where: \.isVisible), let view = window.contentView else { NSSound.beep(); return }
+        let point = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        NSSharingServicePicker(items: [url]).show(relativeTo: NSRect(x: point.x, y: point.y, width: 1, height: 1), of: view, preferredEdge: .minY)
+    }
+}
 
 private func bytes(_ b: UInt64) -> String { ReportDocument.bytes(b) }
 

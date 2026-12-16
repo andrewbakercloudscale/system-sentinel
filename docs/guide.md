@@ -421,6 +421,12 @@ folder.
 
 Is the connection healthy, and which app is using it.
 
+- **Network health report:** under the header, **Export PDF** saves everything on the tab as
+  one PDF, and **Share** sends it by Mail, Messages or AirDrop. It opens with the verdict
+  (each problem by name), the connection and an at-a-glance table, then every finding with
+  its tables and what to do, the Wi-Fi now and the Wi-Fi test with its graphs, DNS servers
+  and the last 7 days of lookups, the speed test, HTTPS inspection, the route test, and the
+  apps and servers using the network. Clicked while a test is still running, it says to wait.
 - **The header:** **Connection is healthy**, **Working, N things to check**, or
   **Connection problem**, with Wi-Fi signal and band, any VPN or zero trust client (Zscaler,
   Netskope, GlobalProtect and others) and the speed now.
@@ -437,6 +443,12 @@ Is the connection healthy, and which app is using it.
 - **DNS doctor** (every 10 minutes): whether names resolve, how fast, a sign-in page in the
   way (hotel and airport Wi-Fi), and the **Work name to check** from Settings, which only
   resolves on the office network or VPN. **DNS map** shows where a name really goes.
+- **Wi-Fi test: strength and consistency:** pick 1, 5 or 15 minutes and **Start**. Once a
+  second it reads the signal, noise and link speed and pings the router (the Wi-Fi alone, not
+  the internet line); then it scans the networks around. You get **No problem** or
+  **Problem**, graphs of the signal and the router delay (drops and lost pings in red), a table
+  of strength, noise margin, steadiness, link speed, drops, roaming, delay, jitter and loss,
+  the nearby networks by channel, and what to do. **Copy report** copies it as text.
 - **Route test (mtr):** for 1 minute up to an hour, loss, delay and jitter at every hop, a
   chart of when it happened and a report to send your provider.
 - **Speed test:** macOS's own `networkQuality`, about 20 seconds, against Apple's servers.
@@ -842,7 +854,8 @@ no tracking. The checks themselves have to reach the internet:
 - GitHub, for update checks at launch and every 6 hours (Settings, Updates turns them off), or
   your organisation's own update server instead when IT has set one;
 - only when you start them: the speed test (Apple's servers), the route test (1.1.1.1 or the
-  host you pick) and the DNS map (Cloudflare and Google DNS over HTTPS, and ip.zscaler.com);
+  host you pick), the Wi-Fi test (a ping to your own router once a second, and a scan of
+  the Wi-Fi networks around, which stays on the Mac) and the DNS map (Cloudflare and Google DNS over HTTPS, and ip.zscaler.com);
 - ✨ Explain, which opens ChatGPT with its prompt in the page address, so OpenAI receives it.
 
 ---

@@ -70,14 +70,14 @@ enum NetCheckPDF {
         ctx.closePDF()
     }
 
-    private static func measure(_ v: AnyView) -> CGFloat {
+    static func measure(_ v: AnyView) -> CGFloat {
         let host = NSHostingView(rootView: v.frame(width: contentWidth, alignment: .leading).environment(\.colorScheme, .light))
         return ceil(host.fittingSize.height)
     }
 
     // MARK: Page furniture
 
-    private struct Page<Content: View>: View {
+    struct Page<Content: View>: View {
         let title: String
         let number: Int
         let total: Int
@@ -98,7 +98,7 @@ enum NetCheckPDF {
         }
     }
 
-    private struct Footer: View {
+    struct Footer: View {
         let number: Int
         let total: Int
         var body: some View {
@@ -191,7 +191,7 @@ enum NetCheckPDF {
 
     // MARK: Report blocks
 
-    private struct SectionHeading: View {
+    struct SectionHeading: View {
         let title: String
         var note: String?
         var body: some View {
