@@ -447,7 +447,9 @@ Is the connection healthy, and which app is using it.
     copies it for a spreadsheet or ticket; **Close** (or Esc) shuts it.
   - **Sending it to someone:** when the check finishes, **Share…** makes a PDF and opens the
     share menu (Mail, Messages, AirDrop, Teams and others); **Export PDF…** saves the PDF
-    where you choose. The PDF has the Mac, the time, the graphs and the full report.
+    where you choose. The PDF opens with a summary page (the Mac, its network, the verdict and
+    every graph), then the problems found, the route tests, and the connections behind each
+    graph as tables. `report.txt` has the same tables as text.
     **Copy report** copies the text; **Show files** opens the folder with `report.txt`,
     `summary.json`, the PDF and, for a Full check, `capture.pcapng` (opens in Wireshark).
   - With fleet metrics set up, the finished check also goes to IT support automatically.

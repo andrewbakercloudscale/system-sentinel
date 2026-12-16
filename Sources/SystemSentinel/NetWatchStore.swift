@@ -139,9 +139,16 @@ final class NetWatchStore: ObservableObject {
             // Names and owners for every address in trouble; a route test to the worst three.
             let hosts = Array(NSOrderedSet(array: troubles.map(\.host)).array as! [String])
             let worst = Array(hosts.filter { !DNSMap.isPrivate($0) }.prefix(3))
-            async let named = Self.lookUp(Array(hosts.prefix(20)))
             async let traced = Self.routes(worst)
-            let (n, o) = await named
+            // Names and owners for the report's tables too: the addresses in trouble first, then every other one seen.
+            let seen = await MainActor.run { () -> [String] in
+                for c in self.watch.conns.values where self.programs[c.first.pid] == nil {
+                    self.programs[c.first.pid] = NetWatch.identify(pid: c.first.pid, process: c.first.process)
+                }
+                return self.watch.conns.values.map(\.first.remoteHost)
+            }
+            let named = await Self.lookUp(Array((NSOrderedSet(array: hosts + seen).array as! [String]).prefix(120)))
+            let (n, o) = named
             let r = await traced
             await MainActor.run {
                 guard self.generation == gen else { return }
@@ -228,6 +235,7 @@ final class NetWatchStore: ObservableObject {
         report = NetFaultReport.text(watch: watch, link: lastLink, macName: Host.current().localizedName ?? "this Mac",
                                      osVersion: ProcessInfo.processInfo.operatingSystemVersionString, names: names, owners: owners,
                                      routes: routes, capture: capture, captureFile: file, captureNote: captureNote, programs: programs)
+            + NetTableText.all(self)
         try? report.write(to: dir.appendingPathComponent(NetDiag.reportFile), atomically: true, encoding: .utf8)
         // Data for the console and the MCP, written last: its presence marks the folder complete.
         let summary = NetDiag.summary(watch: watch, link: lastLink, device: FleetUploader.serial, macName: Host.current().localizedName ?? "this Mac",
@@ -385,7 +393,7 @@ struct NetWatchCard: View {
                     .background(RoundedRectangle(cornerRadius: 8).fill(Theme.heat(70).opacity(0.15)))
             }
             if store.phase == .idle {
-                Text("Start a check, then do what goes wrong (open the app, join the call, load the page). It watches every connection on this Mac: attempts that get no answer, connections cut off, data resent, servers that stop taking data, slow round trips. Then it traces the route to the worst addresses and writes a report for IT or tech support with the app, address, name and port of each problem.")
+                Text("Start a check, then repeat whatever is failing: open the app, join the call or load the page. While it runs, it watches every connection on this Mac for attempts that get no answer, connections that are cut off, data that has to be resent, servers that stop accepting data and slow round trips. When it finishes, it traces the route to the worst addresses and writes a report for IT or tech support, with the app, address, name and port behind each problem.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             options

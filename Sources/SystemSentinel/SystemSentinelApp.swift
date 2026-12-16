@@ -19,7 +19,11 @@ struct SystemSentinelApp: App {
         // leaves straight away.
         Watchdog.runIfAsked()
         UpdateCheckCLI.runIfAsked()
+        #if DEBUG
+        if !CommandLine.arguments.contains("--net-pdf-demo") { SingleInstance.claim() }
+        #else
         SingleInstance.claim()
+        #endif
         Managed.apply()
         SelfGuard.start()
         MenuBarState.placeRight()
@@ -1037,6 +1041,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        // Development only: a 20 s check, then its PDF to the given path, to check the layout.
+        if let i = CommandLine.arguments.firstIndex(of: "--net-pdf-demo"), i + 1 < CommandLine.arguments.count {
+            let out = URL(fileURLWithPath: CommandLine.arguments[i + 1])
+            let store = NetWatchStore.shared
+            store.start(link: NetworkLink())
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { store.stop() }
+            Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    guard store.phase == .done, !store.report.isEmpty else { return }
+                    do { try NetCheckPDF.write(store, to: out); print("PDF written: \(out.path)") } catch { print("PDF failed: \(error)") }
+                    exit(0)
+                }
+            }
+            return
+        }
+        #endif
         if Model.snapshotDir == nil { IconWatch.start(); HotKey.start(); HangWatch.start() }
         DispatchQueue.global(qos: .utility).async { IOSampler.killOrphanedNettop() }
         if Model.snapshotDir == nil {
