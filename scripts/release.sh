@@ -24,16 +24,41 @@
 # Without them the app is ad-hoc signed: users must clear the quarantine flag, `xattr -dr com.apple.quarantine`, on it (see the README).
 set -euo pipefail
 
-# notarytool keeps its password in the data protection keychain, which locks with the screen.
-# Locked, notarytool says "No Keychain password item found" though nothing was deleted
-# (16 Dec 2026: a release run at 17:28 while the Mac was locked from 17:05). Wait for unlock.
+# The Mac's state, checked before anything is built, so a failure says what is really wrong.
+# notarytool keeps its password in the data protection keychain, which locks with the screen:
+# locked, notarytool says "No Keychain password item found" though nothing was deleted
+# (16 Dec 2026: a release run at 17:28 while the Mac was locked from 17:05).
 screen_locked() { [[ "$(ioreg -n Root -d1 -a | plutil -extract IOConsoleLocked raw - 2>/dev/null)" == true ]]; }
+mac_state() {
+    local lock power free net
+    screen_locked && lock="LOCKED (the keychain is locked with it)" || lock="unlocked"
+    power="$(pmset -g batt | head -1 | sed -n "s/.*'\(.*\)'.*/\1/p"), $(pmset -g batt | grep -o '[0-9]*%' | head -1)"
+    free="$(df -h . | awk 'NR==2{print $4}')"
+    curl -s -o /dev/null -m 8 https://appstoreconnect.apple.com && net="reaches Apple's notary service" || net="CANNOT reach Apple's notary service (appstoreconnect.apple.com)"
+    echo "== this Mac: screen $lock; power $power; $free free; network $net"
+}
 wait_unlocked() {
     screen_locked || return 0
     echo "== the Mac is locked, so its keychain is: waiting for it to be unlocked (up to 2 hours)"
     local i
     for i in {1..720}; do sleep 10; screen_locked || return 0; done
-    echo "!! still locked after 2 hours, not releasing" >&2; exit 1
+    echo "!! the Mac stayed locked for 2 hours, so notarytool cannot read its password: unlock it and run again. Not releasing." >&2; exit 1
+}
+# Why the notarisation profile does not work, in words: locked, missing, offline or Apple's answer.
+notary_check() {
+    local out
+    out="$(xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" 2>&1)" && return 0
+    if screen_locked; then
+        echo "!! the Mac is locked, so its keychain is, and notarytool cannot read profile '$NOTARY_PROFILE' (it is not missing): unlock and run again. Not releasing." >&2
+    elif [[ "$out" == *"No Keychain password item"* ]]; then
+        echo "!! notarisation profile '$NOTARY_PROFILE' is not in this Mac's keychain (the Mac is unlocked): xcrun notarytool store-credentials $NOTARY_PROFILE --apple-id <id> --team-id $SENTINEL_PUBLISHER_TEAM. Not releasing." >&2
+    elif ! curl -s -o /dev/null -m 8 https://appstoreconnect.apple.com; then
+        echo "!! cannot reach Apple's notary service (appstoreconnect.apple.com): check the network, proxy or VPN. Not releasing." >&2
+    else
+        echo "!! notarytool refused profile '$NOTARY_PROFILE'. Its answer:" >&2; echo "$out" | sed 's/^/   /' >&2
+        echo "   (an expired app-specific password shows as 401 or 'Unable to authenticate': make a new one and store it again). Not releasing." >&2
+    fi
+    exit 1
 }
 cd "$(dirname "$0")/.."
 
@@ -52,9 +77,11 @@ elif [[ -n "$SENTINEL_PUBLISHER_TEAM" ]]; then
     : "${DEVELOPER_ID:=$(security find-identity -v -p codesigning | sed -n "s/.*\"\(Developer ID Application: .*($SENTINEL_PUBLISHER_TEAM)\)\"/\1/p" | head -1)}"
     [[ "$DEVELOPER_ID" == *"($SENTINEL_PUBLISHER_TEAM)" ]] || { echo "!! no Developer ID Application certificate for team $SENTINEL_PUBLISHER_TEAM in the keychain, not releasing" >&2; exit 1; }
     [[ -n "${NOTARY_PROFILE:-}" ]] || NOTARY_PROFILE=system-sentinel
+    mac_state
     wait_unlocked
-    xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1 \
-        || { echo "!! notarisation profile '$NOTARY_PROFILE' does not work (bash scripts/check-signing.sh), not releasing" >&2; exit 1; }
+    notary_check
+    # Keep the Mac awake and unlocked-by-activity while it builds and notarises (minutes).
+    caffeinate -dimu -w $$ &
 elif [[ -n "${DEVELOPER_ID:-}" && -z "${ALLOW_OTHER_SIGNER:-}" ]]; then
     echo "!! DEVELOPER_ID is set but SENTINEL_PUBLISHER_TEAM is empty: installed copies would refuse this build." >&2
     echo "   Make the switch in sign-id.sh (docs/SIGNING.md), or set ALLOW_OTHER_SIGNER=1 for a test build." >&2

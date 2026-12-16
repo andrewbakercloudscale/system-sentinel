@@ -8,6 +8,8 @@ import SwiftUI
 /// data resent, duplicate or out-of-order data, zero windows and round trips.
 struct NetWatchLive: View {
     @ObservedObject var store: NetWatchStore
+    /// For the PDF: a fixed three-column grid, no buttons or pop-ups.
+    var printable = false
     @State private var shown: NetWatch.Metric?
     private var watch: NetWatch.Watch { store.watch }
 
@@ -51,14 +53,27 @@ struct NetWatchLive: View {
             Metric(id: .rtt, title: "Round trip", value: t.rttMS.map { "\(Int($0)) ms" } ?? "–", color: (t.rttMS ?? 0) >= 400 ? bad : (t.rttMS ?? 0) >= 150 ? warn : calm,
                    points: s.map { $0.rttMS ?? 0 }, tip: "The middle round trip time of the open connections, as the system measures it"),
         ]
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 10)], spacing: 10) {
-            ForEach(metrics) { m in tile(m) }
+        if printable {
+            Grid(horizontalSpacing: 10, verticalSpacing: 10) {
+                ForEach(Array(stride(from: 0, to: metrics.count, by: 3)), id: \.self) { i in
+                    GridRow {
+                        ForEach(metrics[i..<min(i + 3, metrics.count)]) { m in tileBody(m) }
+                    }
+                }
+            }
+        } else {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 10)], spacing: 10) {
+                ForEach(metrics) { m in tile(m) }
+            }
         }
     }
 
     private func tile(_ m: Metric) -> some View {
         Button { shown = m.id } label: { tileBody(m) }
             .buttonStyle(.plain)
+            // The tip goes on the button, not inside its label: its tap gesture inside the
+            // label swallowed the click, so no tile opened.
+            .tip(m.tip + ". Click for the connections behind it.")
             .popover(isPresented: Binding(get: { shown == m.id }, set: { if !$0 { shown = nil } }), arrowEdge: .bottom) {
                 NetWatchDetails(store: store, metric: m.id, title: m.title, meaning: m.tip, color: m.color)
             }
@@ -69,7 +84,7 @@ struct NetWatchLive: View {
             HStack {
                 Text(m.title).font(.callout).foregroundStyle(.secondary)
                 Spacer()
-                Image(systemName: "tablecells").font(.callout).foregroundStyle(Tab.network.color)
+                if !printable { Image(systemName: "tablecells").font(.callout).foregroundStyle(Tab.network.color) }
             }
             Text(m.value).font(.title3.weight(.bold)).monospacedDigit().foregroundStyle(m.color == Tab.network.color ? .primary : m.color)
             Chart(Array(m.points.enumerated()), id: \.offset) { p in
@@ -86,7 +101,6 @@ struct NetWatchLive: View {
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(shown == m.id ? 0.12 : 0.06)))
         .contentShape(Rectangle())
-        .tip(m.tip + ". Click for the connections behind it.")
     }
 
     static func bytes(_ b: UInt64) -> String { ReportDocument.bytes(b) }
@@ -275,5 +289,87 @@ struct NetWatchDetails: View {
         }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(s, forType: .string)
+    }
+}
+
+/// The finished check as a PDF to send to anyone: the figures and graphs on the first page,
+/// then the full report, A4 pages.
+@MainActor
+enum NetCheckPDF {
+    struct ExportError: LocalizedError { var errorDescription: String? { "The PDF could not be drawn." } }
+
+    static func fileName(_ store: NetWatchStore) -> String {
+        let d = store.watch.started ?? Date()
+        return "Network check \(Host.current().localizedName ?? "Mac") \(d.formatted(.iso8601.year().month().day())) \(d.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))).pdf"
+            .replacingOccurrences(of: ":", with: "")
+    }
+
+    @MainActor
+    static func write(_ store: NetWatchStore, to url: URL) throws {
+        let lines = store.report.components(separatedBy: "\n")
+        var pages: [AnyView] = [AnyView(FirstPage(store: store))]
+        let perPage = 68
+        var i = 0
+        while i < lines.count {
+            let chunk = Array(lines[i..<min(i + perPage, lines.count)])
+            pages.append(AnyView(TextPage(lines: chunk, page: pages.count + 1)))
+            i += perPage
+        }
+        var box = CGRect(x: 0, y: 0, width: 595, height: 842)
+        guard let ctx = CGContext(url as CFURL, mediaBox: &box, nil) else { throw ExportError() }
+        for p in pages {
+            let r = ImageRenderer(content: p.frame(width: 595, height: 842, alignment: .topLeading).background(Color.white)
+                .environment(\.colorScheme, .light))
+            r.render { _, draw in
+                ctx.beginPDFPage(nil)
+                draw(ctx)
+                ctx.endPDFPage()
+            }
+        }
+        ctx.closePDF()
+    }
+
+    private struct FirstPage: View {
+        let store: NetWatchStore
+        var body: some View {
+            let w = store.watch
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Network check").font(.system(size: 24, weight: .bold))
+                    Text("\(Host.current().localizedName ?? "This Mac")  ·  \(store.capturing ? "Full (packet capture)" : "Light") check")
+                        .font(.system(size: 12, weight: .semibold))
+                    if let a = w.started, let b = w.ended {
+                        Text("\(a.formatted(date: .abbreviated, time: .standard)) to \(b.formatted(date: .omitted, time: .standard)), \(w.conns.count) connections from \(w.appCount) apps")
+                            .font(.system(size: 11))
+                    }
+                    if Managed.isManaged { Text(Managed.managedLabel).font(.system(size: 11, weight: .semibold)).foregroundStyle(Color(hex: "#7c3aed")) }
+                }
+                NetWatchLive(store: store, printable: true)
+                let troubles = w.troubles
+                Text(troubles.isEmpty ? "No connection problems seen." : "\(troubles.count) connection problem\(troubles.count == 1 ? "" : "s") found: details in the report on the next pages.")
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(troubles.isEmpty ? Color(hex: "#16a34a") : Theme.heat(100))
+                Spacer(minLength: 0)
+                Text("Made by System Sentinel \(Model.appVersion)").font(.system(size: 10)).foregroundStyle(.secondary)
+            }
+            .foregroundStyle(.black)
+            .padding(32)
+        }
+    }
+
+    private struct TextPage: View {
+        let lines: [String]
+        let page: Int
+        var body: some View {
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
+                    Text(l.isEmpty ? " " : l).font(.system(size: 8.5, design: .monospaced)).lineLimit(1).truncationMode(.tail)
+                        .fontWeight(l == l.uppercased() && l.contains(where: \.isLetter) ? .bold : .regular)
+                }
+                Spacer(minLength: 0)
+                Text("Page \(page)").font(.system(size: 9)).foregroundStyle(.secondary)
+            }
+            .foregroundStyle(.black)
+            .padding(32)
+        }
     }
 }

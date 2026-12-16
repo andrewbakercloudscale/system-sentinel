@@ -407,26 +407,55 @@ struct NetWatchCard: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
                 }
                 .tip("Copy the report as text, to paste into a ticket or an email to IT")
+                RowButton(title: "Share…", symbol: "square.and.arrow.up", color: Tab.network.color, filled: true) { sharePDF() }
+                    .tip("Send the check as a PDF by Mail, Messages, AirDrop, Teams and more")
+                RowButton(title: "Export PDF…", symbol: "doc.richtext", color: Tab.battery.color) { exportPDF() }
+                    .tip("Save the check as a PDF: the graphs and the full report. You pick where")
                 if let f = store.folder {
                     RowButton(title: "Show files", symbol: "folder", color: tint) { NSWorkspace.shared.activateFileViewerSelecting([f]) }
                         .tip("The report and, with packet capture, the capture file: attach them to a ticket")
                 }
             }
-            if store.running {
-                if store.phase == .watching {
-                    RowButton(title: "Finish now  \(clock(store.seconds)) / \(clock(store.planned))", symbol: "stop.fill", color: Theme.heat(100)) { store.stop() }
-                        .tip("Stop watching and write the report from what was seen so far")
-                } else {
-                    BusyButton(title: "Finishing…")
-                }
+        }
+    }
+
+    private func exportPDF() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.nameFieldStringValue = NetCheckPDF.fileName(store)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try NetCheckPDF.write(store, to: url); NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        catch { NSSound.beep() }
+    }
+
+    /// The PDF, saved with the check's files, then the share menu under the mouse.
+    private func sharePDF() {
+        let dir = store.folder ?? FileManager.default.temporaryDirectory
+        let url = dir.appendingPathComponent(NetCheckPDF.fileName(store))
+        guard (try? NetCheckPDF.write(store, to: url)) != nil,
+              let window = NSApp.keyWindow ?? NSApp.windows.first(where: \.isVisible), let view = window.contentView else { NSSound.beep(); return }
+        let point = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        let picker = NSSharingServicePicker(items: [url])
+        picker.show(relativeTo: NSRect(x: point.x, y: point.y, width: 1, height: 1), of: view, preferredEdge: .minY)
+    }
+
+    /// Start, Finish now or Check again: beside the time it runs for.
+    @ViewBuilder
+    private var startButton: some View {
+        if store.running {
+            if store.phase == .watching {
+                RowButton(title: "Finish now  \(clock(store.seconds)) / \(clock(store.planned))", symbol: "stop.fill", color: Theme.heat(100)) { store.stop() }
+                    .tip("Stop watching and write the report from what was seen so far")
             } else {
-                RowButton(title: store.phase == .done ? "Check again" : "Start check", symbol: "play.fill", color: tint, filled: true) {
-                    store.start(link: network.link)
-                }
-                .disabled(!store.canStart)
-                .tip(store.canStart ? "Watch every connection for \(label(store.duration)), then report what went wrong"
-                                    : "The Full check needs the capture helper: set it up below, or choose Light")
+                BusyButton(title: "Finishing…")
             }
+        } else {
+            RowButton(title: store.phase == .done ? "Check again" : "Start check", symbol: "play.fill", color: tint, filled: true) {
+                store.start(link: network.link)
+            }
+            .disabled(!store.canStart)
+            .tip(store.canStart ? "Watch every connection for \(label(store.duration)), then report what went wrong"
+                                : "The Full check needs the capture helper: set it up below, or choose Light")
         }
     }
 
@@ -436,8 +465,17 @@ struct NetWatchCard: View {
 
     /// Light or Full, and for how long.
     private var options: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { choices; startButton.padding(.leading, 6); Spacer(minLength: 0) }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) { choices; Spacer(minLength: 0) }
+                startButton
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var choices: some View {
                 Text("Check").font(.callout).foregroundStyle(.secondary)
                 ChipPicker(options: ["Light", "Full (packet capture)"],
                            selection: Binding(get: { store.flavour == .full ? "Full (packet capture)" : "Light" },
@@ -452,9 +490,6 @@ struct NetWatchCard: View {
                            color: tint)
                     .disabled(store.running)
                     .tip("Short for a problem you can make happen now; up to 30 minutes for one that comes and goes")
-                Spacer()
-            }
-        }
     }
 
     @ViewBuilder
