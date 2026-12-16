@@ -52,6 +52,9 @@ struct NetWatchLive: View {
                    tip: Self.meaning(.zeroWindow)),
             Metric(id: .rtt, title: Self.title(.rtt), value: t.rttMS.map { "\(Int($0)) ms" } ?? "–", color: (t.rttMS ?? 0) >= 400 ? bad : (t.rttMS ?? 0) >= 150 ? warn : calm,
                    points: s.map { $0.rttMS ?? 0 }, tip: Self.meaning(.rtt)),
+            Metric(id: .fragments, title: Self.title(.fragments), value: Self.fragmentValue(t.fragments),
+                   color: t.fragments.lost > 0 || t.fragments.tooBig > 0 ? bad : t.fragments.any > 0 ? warn : calm,
+                   points: s.map { Double($0.fragments.any &+ $0.fragments.lost) }, tip: Self.meaning(.fragments)),
         ]
         if printable {
             // Four across, filling the page width.
@@ -120,6 +123,7 @@ struct NetWatchLive: View {
         case .duplicates: "Duplicate / out of order"
         case .zeroWindow: "Zero window"
         case .rtt: "Round trip"
+        case .fragments: "Fragmentation"
         }
     }
 
@@ -137,10 +141,19 @@ struct NetWatchLive: View {
         case .duplicates: "Data that arrived twice or out of order: loss or reordering on the way in"
         case .zeroWindow: "Open connections whose other end takes no more data right now (most at once)"
         case .rtt: "The middle round trip time of the open connections, as the system measures it"
+        case .fragments: "IP packets split into pieces, for the whole Mac: pieces received, pieces lost before the packet could be rebuilt, packets this Mac split, and packets too big to send unsplit. Lost pieces or too-big packets point to a packet size (MTU) problem, often a VPN or tunnel"
         }
     }
 
     static func bytes(_ b: UInt64) -> String { ReportDocument.bytes(b) }
+
+    static func fragmentValue(_ f: NetWatch.Fragments) -> String {
+        if f.any == 0 && f.lost == 0 { return "None" }
+        var parts = ["\(f.received &+ f.made) split"]
+        if f.lost > 0 { parts.append("\(f.lost) lost") }
+        if f.tooBig > 0 { parts.append("\(f.tooBig) too big") }
+        return parts.joined(separator: " · ")
+    }
     static func ratio(_ a: UInt64, _ b: UInt64) -> Double { b == 0 ? 0 : Double(a) / Double(b) }
     static func share(_ a: UInt64, of b: UInt64) -> String {
         a == 0 ? "0" : "\(bytes(a)) · " + String(format: "%.1f%%", ratio(a, b) * 100)
@@ -202,7 +215,18 @@ struct NetWatchDetails: View {
                     .tip("Close this table (Esc)")
             }
             Text(meaning).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if lines.isEmpty {
+            if metric == .fragments {
+                let facts = NetTableFormat.fragmentFacts(store)
+                Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
+                    ForEach(Array(facts.counts.enumerated()), id: \.offset) { _, kv in
+                        GridRow { Text(kv.0).font(.callout); Text(kv.1).font(.callout.weight(.semibold)).monospacedDigit() }
+                    }
+                }
+                .padding(.vertical, 6)
+                ForEach(Array(facts.capture.enumerated()), id: \.offset) { _, l in Text(l).font(.callout).textSelection(.enabled) }
+                Text("These counters are for the whole Mac, so there is no list of connections. The Network tab's Quality card also tests the largest packet that gets through in one piece every 3 minutes.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if lines.isEmpty {
                 Text("No connections behind this graph yet.").font(.callout).padding(.vertical, 20)
             } else {
                 Table(lines, sortOrder: $order) {
@@ -262,6 +286,7 @@ struct NetTableFormat {
         case .duplicates: "Duplicate"
         case .zeroWindow: "Zero window"
         case .rtt: "Worst trip"
+        case .fragments: "Fragments"
         }
     }
 
@@ -276,6 +301,7 @@ struct NetTableFormat {
         case .duplicates: return NetWatchLive.bytes(c.duplicates)
         case .zeroWindow: return "\(c.zeroWindowSeconds) s"
         case .rtt: return c.worstRTT.map { "\(Int($0)) ms" } ?? "–"
+        case .fragments: return "–"
         }
     }
 
@@ -291,7 +317,25 @@ struct NetTableFormat {
         case .duplicates: return Double(c.duplicates)
         case .zeroWindow: return Double(c.zeroWindowSeconds)
         case .rtt: return c.worstRTT ?? 0
+        case .fragments: return 0
         }
+    }
+
+    /// Fragmentation is counted for the whole Mac, not per connection: its "table" is the counts,
+    /// then what the packet capture saw about packets too big for the path.
+    static func fragmentFacts(_ store: NetWatchStore) -> (counts: [(String, String)], capture: [String]) {
+        let f = store.watch.totals.fragments
+        let counts = [("Fragments received", "\(f.received)"), ("Lost before the packet was rebuilt", "\(f.lost)"),
+                      ("Packets this Mac split to send", "\(f.made)"), ("Too big to send unsplit (do-not-fragment)", "\(f.tooBig)")]
+        var seen: [String] = []
+        for flow in store.capture?.flows ?? [] {
+            for i in flow.icmp where i.localizedCaseInsensitiveContains("frag") || i.localizedCaseInsensitiveContains("too big") {
+                seen.append("\(flow.process) → \(flow.host): \(i)")
+            }
+        }
+        let note = store.capturing ? (seen.isEmpty ? ["The packet capture saw no \"fragmentation needed\" or \"packet too big\" replies."] : seen)
+                                   : ["A Full check also lists \"fragmentation needed\" and \"packet too big\" replies from the network, with the server they were about."]
+        return (counts, note)
     }
 
     static func lasted(_ t: TimeInterval, ongoing: Bool) -> String {
@@ -365,6 +409,14 @@ enum NetTableText {
         let f = NetTableFormat(store: store, metric: m)
         let conns = store.watch.details(m)
         let title = "\(NetWatchLive.title(m)): \(conns.count) connection\(conns.count == 1 ? "" : "s")"
+        if m == .fragments {
+            let facts = NetTableFormat.fragmentFacts(store)
+            let h = NetWatchLive.title(m) + " (whole Mac)"
+            var out = h + "\n" + String(repeating: "-", count: h.count) + "\n" + NetWatchLive.meaning(m) + ".\n"
+            for (k, v) in facts.counts { out += cell(k, 44) + " " + v + "\n" }
+            for l in facts.capture { out += l + "\n" }
+            return out
+        }
         var out = title + "\n" + String(repeating: "-", count: title.count) + "\n" + NetWatchLive.meaning(m) + ".\n"
         guard !conns.isEmpty else { return out + "None.\n" }
         let widths = [24, 13, 44, 30, 11, 6, 10, 17, 21, 9]

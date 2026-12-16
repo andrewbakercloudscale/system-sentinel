@@ -289,6 +289,17 @@ final class NetworkTests: XCTestCase {
         let c = PacketHealth.fragmentCounters(ip)
         XCTAssertEqual(c.made, 247)
         XCTAssertEqual(c.lost, 5)
+        // netstat's singular form for 0 or 1.
+        XCTAssertEqual(PacketHealth.fragmentCounters("\t1 output datagram fragmented\n").made, 1)
+
+        let f = NetWatch.Fragments.parse(ip + "\n\t30 datagrams that can't be fragmented\n")
+        XCTAssertEqual(f, NetWatch.Fragments(received: 451, lost: 5, made: 247, tooBig: 30))
+        XCTAssertEqual(NetWatch.Fragments.parse("\t1 fragment received\n\t0 output datagram fragmented\n\t1 datagram that can't be fragmented\n"),
+                       NetWatch.Fragments(received: 1, lost: 0, made: 0, tooBig: 1))
+        var w = NetWatch.Watch()
+        w.add([], at: Date(), fragments: f)
+        w.add([], at: Date(), fragments: NetWatch.Fragments(received: 461, lost: 6, made: 247, tooBig: 32))
+        XCTAssertEqual(w.totals.fragments, NetWatch.Fragments(received: 10, lost: 1, made: 0, tooBig: 2))
 
         let t = NetParse.nettop(",bytes_in,bytes_out,rx_dupe,rx_ooo,re-tx,\napsd.364,242943,652523,1248,0,9444,\n")
         XCTAssertEqual(t[364]?.resent, 9444)

@@ -83,7 +83,9 @@ public enum NetDiag {
         var totals: [String: Any] = ["new_connections": tt.new, "short_lived": tt.shortLived, "cut_off": tt.cutOff, "no_answer": tt.noAnswer,
                                      "bytes_in": Int(tt.bytesIn), "bytes_out": Int(tt.bytesOut), "bytes_resent": Int(tt.resent),
                                      "bytes_duplicate_or_out_of_order": Int(tt.duplicates), "most_zero_windows_at_once": tt.zeroWindow,
-                                     "open_at_end": tt.open]
+                                     "open_at_end": tt.open,
+                                     "fragments_received": Int(tt.fragments.received), "fragments_lost": Int(tt.fragments.lost),
+                                     "packets_fragmented_out": Int(tt.fragments.made), "too_big_to_send_unsplit": Int(tt.fragments.tooBig)]
         if let r = tt.rttMS { totals["middle_round_trip_ms"] = Int(r) }
         o["totals"] = totals
         var l: [String: Any] = ["dns": link.dns, "network": link.label]

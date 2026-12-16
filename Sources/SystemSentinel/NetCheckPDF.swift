@@ -278,6 +278,20 @@ enum NetCheckPDF {
 
         /// A heading block, then the rows in chunks small enough to break across pages.
         static func blocks(_ store: NetWatchStore, _ m: NetWatch.Metric) -> [AnyView] {
+            if m == .fragments {
+                let facts = NetTableFormat.fragmentFacts(store)
+                return [AnyView(
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Fragmentation (whole Mac)").font(.system(size: 11, weight: .bold)).foregroundStyle(NetCheckPDF.ink)
+                        Text(NetWatchLive.meaning(m) + ".").font(.system(size: 8)).foregroundStyle(NetCheckPDF.muted).fixedSize(horizontal: false, vertical: true)
+                        PlainTable(head: ["Counter", "During the check"], rows: facts.counts.map { [$0.0, $0.1] }, numericFrom: 1).padding(.top, 4)
+                        ForEach(Array(facts.capture.enumerated()), id: \.offset) { _, l in
+                            Text(l).font(.system(size: 8)).foregroundStyle(NetCheckPDF.ink).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.top, 12).padding(.bottom, 6)
+                )]
+            }
             let f = NetTableFormat(store: store, metric: m)
             let conns = Array(store.watch.details(m).prefix(500))
             var out: [AnyView] = [AnyView(

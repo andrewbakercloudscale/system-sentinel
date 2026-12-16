@@ -603,7 +603,8 @@ public struct PacketHealth: Equatable, Sendable {
         for line in s.split(separator: "\n") {
             let t = line.trimmingCharacters(in: .whitespaces)
             guard let n = UInt64(t.prefix { $0.isNumber }) else { continue }
-            if t.hasSuffix("output datagrams fragmented") { made = n }
+            // netstat says "datagram" for 0 or 1 and "datagrams" otherwise.
+            if t.contains("output datagram") && t.hasSuffix("fragmented") { made = n }
             else if t.contains("dropped (dup or out of space)") || t.contains("dropped after timeout") { lost += n }
         }
         return (made, lost)

@@ -146,8 +146,50 @@ public enum NetWatch {
 
     /// The live graphs, each with the connections behind it.
     public enum Metric: String, CaseIterable, Sendable, Identifiable {
-        case open, new, shortLived, cutOff, noAnswer, bytesIn, bytesOut, resent, duplicates, zeroWindow, rtt
+        case open, new, shortLived, cutOff, noAnswer, bytesIn, bytesOut, resent, duplicates, zeroWindow, rtt, fragments
         public var id: String { rawValue }
+    }
+
+    /// The Mac's own IP fragment counters (`netstat -s -p ip`), running totals since it started.
+    /// Not per connection: the system keeps them for every app together.
+    public struct Fragments: Equatable, Sendable {
+        /// Pieces of split packets that arrived.
+        public var received: UInt64 = 0
+        /// Pieces thrown away before the packet could be put back together.
+        public var lost: UInt64 = 0
+        /// Packets this Mac split to send.
+        public var made: UInt64 = 0
+        /// Packets marked do-not-split that were too big for the link: what breaks a VPN or tunnel
+        /// whose packet size is wrong.
+        public var tooBig: UInt64 = 0
+        public init(received: UInt64 = 0, lost: UInt64 = 0, made: UInt64 = 0, tooBig: UInt64 = 0) {
+            self.received = received; self.lost = lost; self.made = made; self.tooBig = tooBig
+        }
+        public var any: UInt64 { received &+ made &+ tooBig }
+
+        public static func parse(_ s: String) -> Fragments {
+            var f = Fragments()
+            for line in s.split(separator: "\n") {
+                let t = line.trimmingCharacters(in: .whitespaces)
+                guard let n = UInt64(t.prefix { $0.isNumber }) else { continue }
+                // netstat writes the singular for 0 or 1 ("0 output datagram fragmented").
+                if t.hasSuffix("fragments received") || t.hasSuffix("fragment received") { f.received = n }
+                else if t.contains("dropped (dup or out of space)") || t.contains("dropped after timeout") { f.lost &+= n }
+                else if t.contains("output datagram") && t.hasSuffix("fragmented") { f.made = n }
+                else if t.hasSuffix("can't be fragmented") { f.tooBig = n }
+            }
+            return f
+        }
+
+        /// What changed between two readings (counters only grow; a reset reads as nothing).
+        public func since(_ a: Fragments) -> Fragments {
+            Fragments(received: received &- min(received, a.received), lost: lost &- min(lost, a.lost),
+                      made: made &- min(made, a.made), tooBig: tooBig &- min(tooBig, a.tooBig))
+        }
+
+        public static func + (a: Fragments, b: Fragments) -> Fragments {
+            Fragments(received: a.received &+ b.received, lost: a.lost &+ b.lost, made: a.made &+ b.made, tooBig: a.tooBig &+ b.tooBig)
+        }
     }
 
     static let openStates: Set<String> = ["Established", "SynReceived"]
@@ -175,6 +217,8 @@ public enum NetWatch {
         public var zeroWindow = 0
         /// The middle round trip of the open connections, ms.
         public var rttMS: Double?
+        /// IP fragments since the reading before, for the whole Mac.
+        public var fragments = Fragments()
         public init(at: Date) { self.at = at }
     }
 
@@ -187,17 +231,23 @@ public enum NetWatch {
         public private(set) var ended: Date?
         /// Every app's connections by local port, for naming packets in a capture that lacks the app.
         public private(set) var portOwner: [Int: (pid: Int32, process: String)] = [:]
+        private var lastFragments: Fragments?
 
         public init() {}
 
         /// `interval`: seconds since the previous reading (longer watches read less often).
-        public mutating func add(_ rows: [Row], at now: Date, interval: Int = 1) {
+        /// `fragments`: the Mac's IP fragment counters at this reading, when read.
+        public mutating func add(_ rows: [Row], at now: Date, interval: Int = 1, fragments: Fragments? = nil) {
             let firstReading = started == nil
             if started == nil { started = now }
             ended = now
             readings += 1
             var sample = Sample(at: now)
             sample.seconds = interval
+            if let f = fragments {
+                if let a = lastFragments { sample.fragments = f.since(a) }
+                lastFragments = f
+            }
             var rtts: [Double] = []
             var seen = Set<String>()
             for r in rows {
@@ -262,6 +312,7 @@ public enum NetWatch {
             case .duplicates: return all.filter { $0.duplicates > 0 }.sorted { $0.duplicates > $1.duplicates }
             case .zeroWindow: return all.filter { $0.zeroWindowSeconds > 0 }.sorted { $0.zeroWindowSeconds > $1.zeroWindowSeconds }
             case .rtt: return all.filter { $0.worstRTT != nil }.sorted { ($0.worstRTT ?? 0) > ($1.worstRTT ?? 0) }
+            case .fragments: return []   // counted for the whole Mac, not per connection
             }
         }
 
@@ -272,6 +323,7 @@ public enum NetWatch {
                 t.new += x.new; t.closed += x.closed; t.shortLived += x.shortLived; t.cutOff += x.cutOff; t.noAnswer += x.noAnswer
                 t.bytesIn &+= x.bytesIn; t.bytesOut &+= x.bytesOut; t.resent &+= x.resent; t.duplicates &+= x.duplicates
                 t.zeroWindow = max(t.zeroWindow, x.zeroWindow)
+                t.fragments = t.fragments + x.fragments
             }
             t.open = samples.last?.open ?? 0
             t.connecting = samples.last?.connecting ?? 0
@@ -720,7 +772,10 @@ public enum NetFaultReport {
         s += "\(NetWatch.bytes(tt.bytesIn)) in, \(NetWatch.bytes(tt.bytesOut)) out, \(NetWatch.bytes(tt.resent)) resent (\(NetWatch.percent(tt.resent, tt.bytesOut))), "
         s += "\(NetWatch.bytes(tt.duplicates)) duplicate or out of order, up to \(tt.zeroWindow) zero windows at once"
         s += tt.rttMS.map { ", middle round trip \(Int($0)) ms" } ?? ""
-        s += "\n\n"
+        s += "\n"
+        let fr = tt.fragments
+        s += "Fragmentation (whole Mac): \(fr.received) fragments received, \(fr.lost) lost before reassembly, \(fr.made) packets split to send, \(fr.tooBig) too big to send unsplit"
+        s += fr.lost > 0 || fr.tooBig > 0 ? ". Lost pieces or too-big packets point to a packet size (MTU) problem, often a VPN or tunnel.\n\n" : "\n\n"
 
         let troubles = w.troubles
         s += "CONNECTION PROBLEMS (from the system's per-connection counters, no packet capture)\n"

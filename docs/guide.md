@@ -439,7 +439,9 @@ Is the connection healthy, and which app is using it.
 - **Diagnose my network:** pick **Light** (anyone) or **Full (packet capture)** and how long
   (1 to 30 minutes), then **Start check** beside it and reproduce the problem. Live graphs
   fill in as it runs: connections open, new, short-lived, cut off (resets), no answer, data
-  in and out, resent, duplicate or out of order, zero window and round trip. **Stop check**
+  in and out, resent, duplicate or out of order, zero window, round trip and fragmentation
+  (IP fragments received, lost before they could be rebuilt, split by this Mac, and packets
+  too big to send unsplit: the signs of a packet size (MTU) problem, often a VPN or tunnel). **Stop check**
   (red, with the time run) ends it early.
   - **Click any graph** for the connections behind it: the app, the figure, the server and
     who owns its network, ports, state, when it opened, data in and out and round trip.

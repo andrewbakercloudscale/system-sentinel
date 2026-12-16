@@ -118,11 +118,13 @@ final class NetWatchStore: ObservableObject {
                 let go = await MainActor.run { self.generation == gen && !self.finishEarly }
                 guard go, t0.timeIntervalSince(began) < Double(total) else { break }
                 let rows = NetWatch.parse(sh("/usr/bin/nettop", NetWatch.nettopArgs, timeout: 4))
+                let ip = sh("/usr/sbin/netstat", ["-s", "-p", "ip"], timeout: 3)
+                let fragments: NetWatch.Fragments? = ip.contains("fragment") ? NetWatch.Fragments.parse(ip) : nil   // a failed read is skipped, not zero
                 let gap = previous.map { max(1, Int(t0.timeIntervalSince($0).rounded())) } ?? step
                 previous = t0
                 await MainActor.run {
                     guard self.generation == gen else { return }
-                    self.watch.add(rows, at: t0, interval: gap)
+                    self.watch.add(rows, at: t0, interval: gap, fragments: fragments)
                     self.seconds = min(total, Int(Date().timeIntervalSince(began)))
                     self.identifyNew(gen)
                 }
