@@ -145,8 +145,33 @@ public enum NetWatch {
     /// States a normal close passes through: a connection last seen in one of these closed itself.
     static let closingStates: Set<String> = ["FinWait1", "FinWait2", "TimeWait", "CloseWait", "LastAck", "Closing", "Closed"]
 
+    /// One reading's figures, for the live graphs: what happened since the reading before.
+    public struct Sample: Equatable, Sendable {
+        public var at: Date
+        public var seconds = 1
+        /// Connections open (established) now, and the ones waiting on a connection attempt.
+        public var open = 0
+        public var connecting = 0
+        public var new = 0
+        public var closed = 0
+        /// Opened and gone within 2 seconds, both seen during the watch.
+        public var shortLived = 0
+        public var cutOff = 0
+        public var noAnswer = 0
+        public var bytesIn: UInt64 = 0
+        public var bytesOut: UInt64 = 0
+        public var resent: UInt64 = 0
+        public var duplicates: UInt64 = 0
+        /// Open connections whose other end takes no more data right now.
+        public var zeroWindow = 0
+        /// The middle round trip of the open connections, ms.
+        public var rttMS: Double?
+        public init(at: Date) { self.at = at }
+    }
+
     /// The watch itself: feed it a reading a second, then ask for the findings.
     public struct Watch: Sendable {
+        public private(set) var samples: [Sample] = []
         public private(set) var conns: [String: Conn] = [:]
         public private(set) var readings = 0
         public private(set) var started: Date?
@@ -158,13 +183,31 @@ public enum NetWatch {
 
         /// `interval`: seconds since the previous reading (longer watches read less often).
         public mutating func add(_ rows: [Row], at now: Date, interval: Int = 1) {
+            let firstReading = started == nil
             if started == nil { started = now }
             ended = now
             readings += 1
+            var sample = Sample(at: now)
+            sample.seconds = interval
+            var rtts: [Double] = []
             var seen = Set<String>()
             for r in rows {
                 seen.insert(r.key)
                 portOwner[r.localPort] = (r.pid, r.process)
+                if let old = conns[r.key], old.last.state != "Gone" {
+                    sample.bytesIn &+= r.bytesIn &- min(r.bytesIn, old.last.bytesIn)
+                    sample.bytesOut &+= r.bytesOut &- min(r.bytesOut, old.last.bytesOut)
+                    sample.resent &+= r.resent &- min(r.resent, old.last.resent)
+                    sample.duplicates &+= (r.dupeIn &+ r.outOfOrderIn) &- min(r.dupeIn &+ r.outOfOrderIn, old.last.dupeIn &+ old.last.outOfOrderIn)
+                } else if !firstReading {
+                    sample.new += 1
+                    sample.bytesIn &+= r.bytesIn; sample.bytesOut &+= r.bytesOut
+                    sample.resent &+= r.resent; sample.duplicates &+= r.dupeIn &+ r.outOfOrderIn
+                }
+                if NetWatch.openStates.contains(r.state) { sample.open += 1 }
+                if r.state == "SynSent" { sample.connecting += 1 }
+                if r.state == "Established", r.peerWindow == 0 { sample.zeroWindow += 1 }
+                if r.state == "Established", let t = r.rttMS { rtts.append(t) }
                 var c = conns[r.key] ?? Conn(first: r, last: r, firstAt: now, lastAt: now)
                 c.last = r
                 c.lastAt = now
@@ -179,14 +222,33 @@ public enum NetWatch {
             // Gone since the last reading: how it was last seen says how it ended.
             for (k, c) in conns where !seen.contains(k) && c.last.state != "Gone" {
                 var c = c
-                if NetWatch.openStates.contains(c.last.state) { c.vanishedOpen = true }
-                if c.last.state == "SynSent" { c.vanishedConnecting = true }
+                if NetWatch.openStates.contains(c.last.state) { c.vanishedOpen = true; sample.cutOff += 1 }
+                else if c.last.state == "SynSent" { c.vanishedConnecting = true; sample.noAnswer += 1 }
+                else { sample.closed += 1 }
+                if let s0 = started, c.firstAt > s0, c.lastAt.timeIntervalSince(c.firstAt) <= 2 { sample.shortLived += 1 }
                 c.last = Row(local: c.last.local, localPort: c.last.localPort, remoteHost: c.last.remoteHost, remotePort: c.last.remotePort,
                              state: "Gone", bytesIn: c.last.bytesIn, bytesOut: c.last.bytesOut, dupeIn: c.last.dupeIn,
                              outOfOrderIn: c.last.outOfOrderIn, resent: c.last.resent, rttMS: c.last.rttMS,
                              peerWindow: c.last.peerWindow, pid: c.last.pid, process: c.last.process)
                 conns[k] = c
             }
+            if !rtts.isEmpty { rtts.sort(); sample.rttMS = rtts[rtts.count / 2] }
+            samples.append(sample)
+        }
+
+        /// Totals over the watch, for the figures beside the graphs.
+        public var totals: Sample {
+            var t = Sample(at: ended ?? Date())
+            for x in samples {
+                t.new += x.new; t.closed += x.closed; t.shortLived += x.shortLived; t.cutOff += x.cutOff; t.noAnswer += x.noAnswer
+                t.bytesIn &+= x.bytesIn; t.bytesOut &+= x.bytesOut; t.resent &+= x.resent; t.duplicates &+= x.duplicates
+                t.zeroWindow = max(t.zeroWindow, x.zeroWindow)
+            }
+            t.open = samples.last?.open ?? 0
+            t.connecting = samples.last?.connecting ?? 0
+            let r = samples.compactMap(\.rttMS).sorted()
+            t.rttMS = r.isEmpty ? nil : r[r.count / 2]
+            return t
         }
 
         /// Connections with trouble, grouped by app and remote address and port, worst first.
@@ -623,7 +685,13 @@ public enum NetFaultReport {
             s += "Wi-Fi: signal \(wifi.rssi) dBm, noise \(wifi.noise) dBm" + (wifi.channel.map { ", channel \($0)" } ?? "") + ", rate \(Int(wifi.txRate)) Mb/s\n"
         }
         if !link.dns.isEmpty { s += "DNS servers: \(link.dns.joined(separator: ", "))\n" }
-        s += "Watched: \(w.conns.count) TCP connections from \(w.appCount) apps\n\n"
+        s += "Watched: \(w.conns.count) TCP connections from \(w.appCount) apps\n"
+        let tt = w.totals
+        s += "Totals: \(tt.new) new, \(tt.shortLived) short-lived (under 2 s), \(tt.cutOff) cut off, \(tt.noAnswer) attempts with no answer, "
+        s += "\(NetWatch.bytes(tt.bytesIn)) in, \(NetWatch.bytes(tt.bytesOut)) out, \(NetWatch.bytes(tt.resent)) resent (\(NetWatch.percent(tt.resent, tt.bytesOut))), "
+        s += "\(NetWatch.bytes(tt.duplicates)) duplicate or out of order, up to \(tt.zeroWindow) zero windows at once"
+        s += tt.rttMS.map { ", middle round trip \(Int($0)) ms" } ?? ""
+        s += "\n\n"
 
         let troubles = w.troubles
         s += "CONNECTION PROBLEMS (from the system's per-connection counters, no packet capture)\n"

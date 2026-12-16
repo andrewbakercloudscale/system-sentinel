@@ -730,8 +730,13 @@ private struct DNSHistoryChart: View {
                 BarMark(x: .value("Hour", h.start, unit: .hour), y: .value("Lookups", h.failed)).foregroundStyle(Theme.heat(100))
             }
             .chartYAxis(.hidden)
-            .chartXAxis { AxisMarks(values: .stride(by: .hour, count: 6)) { _ in AxisValueLabel(format: .dateTime.hour()).font(.system(size: 9)) } }
-            .frame(height: 54)
+            .chartXAxis {
+                AxisMarks(values: .stride(by: .hour, count: 2)) { _ in
+                    AxisTick()
+                    AxisValueLabel(format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(), centered: false).font(.caption)
+                }
+            }
+            .frame(height: 64)
             Text("A lookup every 3 minutes through the Mac's own resolver. Red failed, amber took over a second.")
                 .font(.caption).foregroundStyle(.secondary)
         }

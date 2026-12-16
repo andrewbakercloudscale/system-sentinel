@@ -85,13 +85,20 @@ extension View {
 struct TipLayer: View {
     static let space = "tipRoot"
     @ObservedObject var center: TipCenter
+    /// The bubble's own size, measured, so it sits wholly below (or above) the control. Placed by
+    /// its centre, a tall bubble covered the very button it was about.
+    @State private var size: CGSize = .zero
 
     var body: some View {
         GeometryReader { g in
             if let text = center.text {
                 let a = center.anchor
                 let width = min(300, g.size.width - 16)
-                let below = a.maxY + 70 < g.size.height
+                let h = size.height > 0 ? size.height : 40
+                let below = a.maxY + 8 + h + 8 < g.size.height || a.minY - 8 - h < 0
+                let w = size.width > 0 ? size.width : width
+                let x = min(max(a.midX - w / 2, 8), g.size.width - w - 8)
+                let y = below ? a.maxY + 8 : a.minY - 8 - h
                 Text(text)
                     .font(.callout)
                     .foregroundStyle(.primary)
@@ -105,16 +112,20 @@ struct TipLayer: View {
                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.15)))
                     .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
                     .fixedSize()
-                    .alignmentGuide(.leading) { _ in 0 }
-                    .position(x: min(max(a.midX, width / 2 + 8), g.size.width - width / 2 - 8),
-                              y: below ? a.maxY + 8 : a.minY - 8)
-                    .offset(y: below ? 18 : -18)
+                    .background(GeometryReader { b in
+                        Color.clear
+                            .onAppear { size = b.size }
+                            .onChange(of: b.size) { _, s in size = s }
+                    })
+                    .offset(x: x, y: y)
+                    .opacity(size == .zero ? 0 : 1)
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
         }
         .allowsHitTesting(false)
         .animation(.easeOut(duration: 0.12), value: center.text)
+        .onChange(of: center.text) { _, _ in size = .zero }
     }
 }
 

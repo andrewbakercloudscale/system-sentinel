@@ -156,4 +156,40 @@ final class NetWatchTests: XCTestCase {
         XCTAssertEqual(p.terminationStatus, 0)
         XCTAssertTrue(NetCapture.tcpdumpArgs(to: "/x").contains("pktap,all"))
     }
+
+    func testSamplesCountWhatHappenedEachReading() {
+        var w = NetWatch.Watch()
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        w.add(Self.reading("""
+        Teams.812,,0,0,0,0,0,,,
+        tcp4 10.0.0.2:5002<->52.1.1.2:443,Established,100,100,0,0,0,20.0 ms,65000,
+        """), at: t0)
+        w.add(Self.reading("""
+        Teams.812,,0,0,0,0,0,,,
+        tcp4 10.0.0.2:5002<->52.1.1.2:443,Established,600,300,0,0,50,30.0 ms,0,
+        tcp4 10.0.0.2:5003<->52.1.1.3:443,Established,10,10,0,0,0,40.0 ms,65000,
+        tcp4 10.0.0.2:5004<->52.1.1.4:443,SynSent,0,0,0,0,0,,,
+        """), at: t0.addingTimeInterval(1))
+        w.add(Self.reading("""
+        Teams.812,,0,0,0,0,0,,,
+        tcp4 10.0.0.2:5002<->52.1.1.2:443,Established,600,300,0,0,50,30.0 ms,65000,
+        """), at: t0.addingTimeInterval(2))
+        XCTAssertEqual(w.samples.count, 3)
+        let s1 = w.samples[1]
+        XCTAssertEqual(s1.new, 2)
+        XCTAssertEqual(s1.bytesIn, 510)
+        XCTAssertEqual(s1.bytesOut, 210)
+        XCTAssertEqual(s1.resent, 50)
+        XCTAssertEqual(s1.zeroWindow, 1)
+        XCTAssertEqual(s1.connecting, 1)
+        let s2 = w.samples[2]
+        XCTAssertEqual(s2.cutOff, 1, "5003 vanished while open")
+        XCTAssertEqual(s2.noAnswer, 1, "5004 gave up connecting")
+        XCTAssertEqual(s2.shortLived, 2)
+        let t = w.totals
+        XCTAssertEqual(t.new, 2)
+        XCTAssertEqual(t.cutOff, 1)
+        XCTAssertEqual(t.bytesIn, 510)
+        XCTAssertEqual(t.zeroWindow, 1)
+    }
 }

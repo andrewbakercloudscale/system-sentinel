@@ -365,6 +365,7 @@ struct NetWatchCard: View {
             captureRow
             if store.sendsToSupport, let u = FleetUploader.current { SupportSendRow(uploader: u, store: store) }
             if store.running { progress }
+            if store.phase != .idle && !store.watch.samples.isEmpty { NetWatchLive(watch: store.watch) }
             if store.phase != .idle { results }
         }
         .onAppear { store.refreshHelper() }
@@ -446,7 +447,7 @@ struct NetWatchCard: View {
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 if Managed.packetCapture == nil {
-                    RowButton(title: "Remove helper", symbol: "trash", color: .secondary) { store.removeHelper() }
+                    RowButton(title: "Remove helper", symbol: "trash", color: Theme.heat(100)) { store.removeHelper() }
                 }
             case .requiresApproval:
                 Text("Packet capture helper: waiting for an admin to allow it in Login Items.").font(.callout)

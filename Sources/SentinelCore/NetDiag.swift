@@ -79,6 +79,13 @@ public enum NetDiag {
         if let a = w.started { o["started"] = iso.string(from: a) }
         if let b = w.ended { o["ended"] = iso.string(from: b) }
         if let a = w.started, let b = w.ended { o["seconds"] = Int(b.timeIntervalSince(a).rounded()) }
+        let tt = w.totals
+        var totals: [String: Any] = ["new_connections": tt.new, "short_lived": tt.shortLived, "cut_off": tt.cutOff, "no_answer": tt.noAnswer,
+                                     "bytes_in": Int(tt.bytesIn), "bytes_out": Int(tt.bytesOut), "bytes_resent": Int(tt.resent),
+                                     "bytes_duplicate_or_out_of_order": Int(tt.duplicates), "most_zero_windows_at_once": tt.zeroWindow,
+                                     "open_at_end": tt.open]
+        if let r = tt.rttMS { totals["middle_round_trip_ms"] = Int(r) }
+        o["totals"] = totals
         var l: [String: Any] = ["dns": link.dns, "network": link.label]
         if let v = link.interface { l["interface"] = v }
         if let v = link.gateway { l["gateway"] = v }
