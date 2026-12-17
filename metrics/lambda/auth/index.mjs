@@ -1,15 +1,16 @@
 // System Sentinel console sign-in. No Cognito: invited people sign in with a passkey, or with a
 // 6-digit code sent by email (when the stack has a mail address set up), or once with an invite
-// link made by setup-aws.sh. A signed cookie then lets the browser call /api/*.
+// link. The first person (setup-aws.sh --admin-email) is an admin: admins invite, remove and
+// promote people from the console's People page. A signed cookie then lets the browser call /api/*.
 //
 // Table items (one key, "pk", with a "ttl" for the short-lived ones):
-//   user#EMAIL     the person; creds = set of their passkey IDs
+//   user#EMAIL     the person; creds = set of their passkey IDs; admin (bool); by = who invited them
 //   cred#ID        a passkey: email, spki (public key), alg, count
 //   code#EMAIL     a code by email: hash, tries, sent, ttl (10 minutes)
 //   invite#HASH    an invite link: email, ttl (7 days); used once
 //   chal#VALUE     a passkey challenge: kind, email, ttl (5 minutes); used once
 import crypto from "node:crypto";
-import { DynamoDBClient, GetItemCommand, PutItemCommand, DeleteItemCommand, UpdateItemCommand } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient, GetItemCommand, PutItemCommand, DeleteItemCommand, UpdateItemCommand, ScanCommand } from "@aws-sdk/client-dynamodb";
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
 import { SecretsManagerClient, GetSecretValueCommand } from "@aws-sdk/client-secrets-manager";
 
@@ -210,6 +211,65 @@ async function login(b, org) {
   return email;
 }
 
+// ---------------- people (admins only) ----------------
+const INVITE_DAYS = 7;
+const isAdmin = u => u?.admin?.BOOL === true;
+const looksLikeEmail = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+
+async function people() {
+  const out = [];
+  let start;
+  do {
+    const r = await db.send(new ScanCommand({ TableName: TABLE, ExclusiveStartKey: start,
+      FilterExpression: "begins_with(pk, :u)", ExpressionAttributeValues: { ":u": S("user#") } }));
+    for (const it of r.Items || []) out.push({ email: it.pk.S.slice(5), admin: isAdmin(it), passkeys: (it.creds?.SS || []).length,
+      added: it.added ? +it.added.N : null, by: it.by?.S || null, invited: it.invited ? +it.invited.N : null });
+    start = r.LastEvaluatedKey;
+  } while (start);
+  return out.sort((a, b) => (b.admin - a.admin) || a.email.localeCompare(b.email));
+}
+
+// Adds the person (or keeps them, with their passkeys) and makes a one-time link valid 7 days.
+// Emails it when the stack sends mail; otherwise, or if Amazon SES refuses, returns the link.
+async function invite(email, admin, by, org) {
+  await db.send(new UpdateItemCommand({ TableName: TABLE, Key: { pk: S("user#" + email) },
+    UpdateExpression: "SET email = :e, added = if_not_exists(added, :t), invited = :t, #by = if_not_exists(#by, :by)" + (admin ? ", admin = :a" : ""),
+    ExpressionAttributeNames: { "#by": "by" },
+    ExpressionAttributeValues: { ":e": S(email), ":t": N(now()), ":by": S(by), ...(admin ? { ":a": { BOOL: true } } : {}) } }));
+  const tok = b64u(crypto.randomBytes(32));
+  await db.send(new PutItemCommand({ TableName: TABLE, Item: {
+    pk: S("invite#" + sha("invite", tok).toString("hex")), email: S(email), by: S(by), ttl: N(now() + INVITE_DAYS * 86400) } }));
+  const link = `${org}/#invite=${tok}`;
+  if (!MAIL_FROM) return { emailed: false, link, why: "This console has no mail address set up." };
+  try {
+    await new SESv2Client({}).send(new SendEmailCommand({
+      FromEmailAddress: `System Sentinel <${MAIL_FROM}>`,
+      Destination: { ToAddresses: [email] },
+      Content: { Simple: {
+        Subject: { Data: "Your System Sentinel Fleet invitation" },
+        Body: { Text: { Data: `${by} has invited you to System Sentinel Fleet, the console for your organisation's Macs.\n\n`
+          + `Open this link on your computer or phone. It signs you in and asks you to add a passkey (Face ID, Touch ID, Windows Hello or your device passcode):\n\n${link}\n\n`
+          + `The link works once, within ${INVITE_DAYS} days. After that, sign in at ${org}/ with the passkey.\n\nIf you did not expect this, ignore this email.` } },
+      } },
+    }));
+    return { emailed: true };
+  } catch (e) {
+    return { emailed: false, link, why: `The email could not be sent (${e.name}). Amazon SES may still be in its sandbox or the mail domain not yet verified.` };
+  }
+}
+
+async function removePerson(email) {
+  const u = await user(email);
+  if (!u) return;
+  for (const c of u.creds?.SS || []) await db.send(new DeleteItemCommand({ TableName: TABLE, Key: { pk: S("cred#" + c) } }));
+  await db.send(new DeleteItemCommand({ TableName: TABLE, Key: { pk: S("user#" + email) } }));
+}
+
+async function setAdmin(email, admin) {
+  await db.send(new UpdateItemCommand({ TableName: TABLE, Key: { pk: S("user#" + email) },
+    UpdateExpression: "SET admin = :a", ConditionExpression: "attribute_exists(pk)", ExpressionAttributeValues: { ":a": { BOOL: !!admin } } }));
+}
+
 // ---------------- routes ----------------
 // One JSON line per request for CloudWatch Logs Insights: route, outcome, status, who (the address,
 // when known), the caller's IP and the time taken. Never codes, tokens, cookies, keys or signatures.
@@ -225,7 +285,7 @@ async function route(event, L) {
     L.who = email || null;
     if (!u) { L.outcome = email ? "removed" : "no-session"; return reply(401, { error: "signed out" }); }
     L.outcome = "ok";
-    return reply(200, { email, passkeys: (u.creds?.SS || []).length, codes: !!MAIL_FROM });
+    return reply(200, { email, passkeys: (u.creds?.SS || []).length, codes: !!MAIL_FROM, admin: isAdmin(u), by: u.by?.S || null });
   }
   if (method !== "POST") { L.outcome = "unknown-route"; return reply(404, { error: "unknown" }); }
   // Every change is a POST from the console's own page.
@@ -281,6 +341,30 @@ async function route(event, L) {
       const email = await login(b, org);
       L.who = email; L.outcome = "signed-in"; L.how = "passkey";
       return reply(200, { ok: true, email }, [await sessionCookie(email)]);
+    }
+    case "people":
+    case "people/invite":
+    case "people/remove":
+    case "people/admin": {
+      const me = await sessionEmail(event);
+      const u = await user(me);
+      L.who = me;
+      if (!u) { L.outcome = "no-session"; return reply(401, { error: "signed out" }); }
+      if (!isAdmin(u)) { L.outcome = "not-admin"; return reply(403, { error: "Only an admin can manage people. Ask the person who invited you." }); }
+      if (path === "people") { L.outcome = "ok"; return reply(200, { people: await people(), codes: !!MAIL_FROM }); }
+      const email = cleanEmail(b.email);
+      L.target = email || null;
+      if (!looksLikeEmail(email)) throw new Say("That is not an email address.");
+      if (path === "people/invite") {
+        const r = await invite(email, b.admin === true, me, org);
+        L.outcome = r.emailed ? "invited-emailed" : "invited-link"; L.admin = b.admin === true;
+        return reply(200, { ok: true, ...r });
+      }
+      if (email === me) throw new Say(path === "people/remove" ? "You cannot remove yourself." : "You cannot change your own admin rights.");
+      if (path === "people/remove") { await removePerson(email); L.outcome = "removed"; return reply(200, { ok: true }); }
+      try { await setAdmin(email, b.admin === true); } catch (e) { if (e.name === "ConditionalCheckFailedException") throw new Say("That person is not on the list."); throw e; }
+      L.outcome = b.admin === true ? "made-admin" : "admin-removed";
+      return reply(200, { ok: true });
     }
     case "logout":
       L.who = await sessionEmail(event); L.outcome = "signed-out";

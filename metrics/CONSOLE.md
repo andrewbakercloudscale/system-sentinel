@@ -119,7 +119,7 @@ provider: [COLLECTOR.md](COLLECTOR.md), "Internet provider".
 Busiest download and upload are **not a speed test**. They show what people actually pulled and
 sent in their busiest minutes. A provider whose users only read email looks slow here.
 
-Latency, loss, dropouts and DNS come from the automatic network test every Mac runs each minute
+Latency, loss, dropouts and DNS come from the automatic network test every Mac runs every 2 to 3 minutes
 while sending metrics.
 
 The verdict: **Poor** at a median latency of 120 ms or more, 3% loss or more, or 3 or more
@@ -201,7 +201,11 @@ server that answers `/api/*` (for example by invoking the API Lambda directly).
 
 ## Sign-in
 
-- `--admin-email E` or `--invite E` (with `--site-only` to skip the stack update) adds a person.
+- `--admin-email E` adds the first **admin** (the support team lead). Admins invite, remove and
+  promote everyone else on the console's **People** page (Account ▾ → People: invite and
+  remove): each invite is emailed as a one-time link, or shown with a Copy link button when the
+  email cannot be sent. Members see the whole console but cannot manage people.
+- `--invite E` adds a member from the command line, `--remove E` takes access away.
   Once the `--mail-from` domain is verified in SES, it emails them a link they can open once
   within 7 days; until then it prints the link for you to send yourself. The link signs them in
   and asks them to add a passkey.

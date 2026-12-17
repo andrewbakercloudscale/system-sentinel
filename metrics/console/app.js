@@ -1456,6 +1456,7 @@ async function route(quiet = false) {
     else if (h.startsWith("mac/")) await macView(h.slice(4));
     else if (h === "netdiag") await netdiagView();
     else if (h === "isp") await ispView();
+    else if (h === "people") await peopleView();
     else if (h.startsWith("netdiag/")) await netdiagOne(...h.split("/").slice(1, 3));
     else await overview();
     if (seq !== routeSeq) return;
@@ -1509,6 +1510,7 @@ async function start() {
   };
   $("#passkey").onclick = e => { e.preventDefault(); e.target.closest("details").open = false;
     addPasskey().then(() => alertBar("Passkey added. Next time, sign in with it."), err => err.name === "NotAllowedError" || alertBar(err.message)); };
+  $('a[href="#people"]').onclick = e => { e.target.closest("details").open = false; };
   $("#signout").onclick = async e => { e.preventDefault(); e.target.closest("details").open = false; routeSeq++; await auth("logout", {}).catch(() => { }); me = null; state.cache.clear(); await idb.clear(); signInPage(); };
   addEventListener("hashchange", () => { if (config.local || (me && !document.body.classList.contains("signed-out"))) route(); });
   if (config.local) { setWho("Local preview"); return route(); }

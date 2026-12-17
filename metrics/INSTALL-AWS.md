@@ -406,15 +406,38 @@ Then open the console address in a browser and sign in with the invite link (ste
 
 ---
 
-## 6. Invite the first admins
+## 6. Invite the first admin, who invites everyone else
 
-Everyone invited can see the whole console. There are no roles.
+Invite one person here, the support team lead: `--admin-email` makes them an **admin**. They then
+invite the rest of the team themselves from the console: **Account ▾ → People: invite and
+remove**. No one else needs AWS access.
+
+On the **People** page an admin can:
+
+- **Send invite**: type an email address, tick **Admin** if they may invite others too. The
+  console emails a one-time link, valid 7 days. If the email cannot be sent (no `--mail-from`,
+  the domain's DKIM records not added yet, or SES still in sandbox for that address), the page
+  shows the link with a **Copy link** button to send yourself, only to that person.
+- **Resend invite** / **Send new link**: a fresh link, for someone who lost theirs or a new
+  device.
+- **Make admin** / **Make member**.
+- **Remove**: deletes the person and their passkeys at once (click twice to confirm).
+- See each person's role, passkey count ("None yet" means the invite has not been used), who
+  invited them and when.
+
+Admins cannot remove themselves or change their own role, so there is always at least one.
+Members see the whole console but not who else has access. Everyone signed in sees every Mac.
+
+The same from the command line (for the first admin, or if the last admin leaves):
 
 ```bash
 P_ARGS="--aws-profile sentinel-admin --region af-south-1 --stack system-sentinel"
 
-# Invite someone (no stack update)
-bash metrics/setup-aws.sh $P_ARGS --site-only --invite second-admin@example.com
+# Invite an admin (no stack update)
+bash metrics/setup-aws.sh $P_ARGS --site-only --admin-email support-lead@example.com
+
+# Invite a member
+bash metrics/setup-aws.sh $P_ARGS --site-only --invite analyst@example.com
 
 # Remove someone and their passkeys
 bash metrics/setup-aws.sh $P_ARGS --site-only --remove former-admin@example.com
@@ -819,7 +842,8 @@ About 100 KB an hour per Mac in normal use; less on a hotspot or in Low Data Mod
 | No 6-digit code arrives | DKIM not verified yet, or SES sandbox and the address is on another domain (step 4). Check the sign-in log: `aws logs tail /aws/lambda/<AuthFunction> --since 1h`. |
 | "passkey is for another site" | The passkey was made on the other address (custom domain vs `cloudfront.net`) or before a domain change. Sign in with a code or invite link and add a passkey again. |
 | "wrong origin" | The page was opened from an address the stack does not know. Use the console URL `setup-aws.sh` printed. |
-| "This invite link has been used or has run out" | Links work once, within 7 days. Send a new one with `--invite`. |
+| "This invite link has been used or has run out" | Links work once, within 7 days. An admin sends a new one from **People** (**Resend invite**), or with `--invite`. |
+| "Only an admin can manage people" | The person is a member. An admin makes them one on **People**, or run `--admin-email` for them. |
 | ISP performance page empty | The Macs run an app older than 1.0.26, or `MetricsCollectNetwork` is false, or the lookup cannot reach `ip.zscaler.com`, `1.1.1.1` or Team Cymru's DNS (a firewall or DNS filter). The rest of the console still works. |
 | Console empty | No reports yet. Check `raw/` (step 9.5) and the merge log. Macs send only while in use. |
 | Mac shows an error in Settings, Fleet metrics | Certificate missing, or its CN is not exactly the serial, or `MetricsCertificateIssuer` does not exactly match the issuing CA's CN, or the trust anchor holds a different CA. |

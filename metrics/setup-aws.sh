@@ -15,7 +15,8 @@
 #   --domain NAME    optional. Asks ACM (us-east-1) for a certificate and prints the two DNS
 #                    records to add: one to prove the name, one to point it at the console.
 #                    Give it again on every run: left out, the console loses that address.
-#   --admin-email E  invite this person with a one-time link, valid 7 days. Emailed to them once the
+#   --admin-email E  invite this person as an admin (they invite everyone else from the console's
+#                    People page) with a one-time link, valid 7 days. Emailed to them once the
 #                    --mail-from address is verified in SES; until then printed for you to send yourself
 #   --invite E       the same, for anyone else, any time later
 #   --remove E       take someone's access away, with their passkeys
@@ -222,8 +223,8 @@ invite() {
     email=$(tr 'A-Z' 'a-z' <<<"$1" | tr -d ' ')
     [[ $email == *@*.* ]] || die "$1 is not an email address"
     aws dynamodb update-item --table-name "$TABLE" --key "{\"pk\":{\"S\":\"user#$email\"}}" \
-        --update-expression "SET email = :e, added = if_not_exists(added, :t)" \
-        --expression-attribute-values "{\":e\":{\"S\":\"$email\"},\":t\":{\"N\":\"$(date +%s)\"}}"
+        --update-expression "SET email = :e, added = if_not_exists(added, :t)${2:+, admin = :a}" \
+        --expression-attribute-values "{\":e\":{\"S\":\"$email\"},\":t\":{\"N\":\"$(date +%s)\"}${2:+,\":a\":{\"BOOL\":true\}}}"
     tok=$(openssl rand 32 | base64 | tr '+/' '-_' | tr -d '=\n')
     hash=$(printf 'invite\0%s' "$tok" | shasum -a 256 | cut -d' ' -f1)
     aws dynamodb put-item --table-name "$TABLE" --item "{\"pk\":{\"S\":\"invite#$hash\"},\"email\":{\"S\":\"$email\"},\"ttl\":{\"N\":\"$(( $(date +%s) + 7*86400 ))\"}}"
@@ -256,5 +257,5 @@ if [[ -n $REMOVE ]]; then
     aws dynamodb delete-item --table-name "$TABLE" --key "{\"pk\":{\"S\":\"user#$email\"}}"
     echo "Removed:  $email and their passkeys (a session already open ends within 12 hours)"
 fi
-[[ -z $EMAIL ]] || invite "$EMAIL"
+[[ -z $EMAIL ]] || invite "$EMAIL" admin   # an admin: invites and removes others from the console's People page
 [[ -z $INVITE ]] || invite "$INVITE"

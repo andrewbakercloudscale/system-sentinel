@@ -686,7 +686,7 @@ Resources:
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              - {Effect: Allow, Action: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem"], Resource: !GetAtt AuthTable.Arn}
+              - {Effect: Allow, Action: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem", "dynamodb:Scan"], Resource: !GetAtt AuthTable.Arn}
               - {Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: !Ref SessionSecret}
               - Effect: Allow
                 Action: "ses:SendEmail"

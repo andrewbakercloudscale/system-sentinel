@@ -15,7 +15,8 @@ window is dropped. The first report afterwards carries `away: {since, reason}` o
 reason `locked`, `displayOff`, `asleep`, `otherUser` or `notRunning`.
 
 With metrics sending, the network test (pings to the router and 1.1.1.1, a DNS lookup, TCP
-handshakes where pings are blocked) runs every minute instead of every 3 minutes.
+handshakes where pings are blocked) runs every 2 minutes instead of every 3, on mains power and
+not in Low Power Mode.
 
 ## Network use
 
