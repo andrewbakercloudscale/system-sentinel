@@ -874,6 +874,8 @@ struct HistorySettingsCard: View {
 enum Snapshot {
     static func run(_ model: Model, into dir: String) {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        // Country data and threat lists first, so the Network tab's traffic map has them.
+        ThreatIntelStore.shared.loadNow()
         // The exported report, both formats, through the same code as the Export buttons.
         let doc = model.reportDocument()
         try? doc.markdown.write(to: URL(fileURLWithPath: dir).appendingPathComponent("report.md"), atomically: true, encoding: .utf8)
@@ -934,6 +936,40 @@ enum Snapshot {
                     .write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name)-\(appearance == .aqua ? "light" : "dark").png"))
             }
         }
+        // The traffic map, from one live reading of this Mac's connections, plus one Tor relay
+        // from the built-in list so every colour shows.
+        let intel = ThreatIntelStore.shared
+        intel.loadNow()
+        var traffic = NetWatch.parse(sh("/usr/bin/nettop", NetWatch.nettopArgs, timeout: 6)).map {
+            Contacts.Traffic(ip: $0.remoteHost, process: $0.process, pid: $0.pid, port: $0.remotePort, bytesIn: $0.bytesIn, bytesOut: $0.bytesOut,
+                             failed: $0.state == "SynSent" ? 1 : 0, first: Date(), last: Date())
+        }
+        if let tor = intel.lists.first(where: { $0.kind == .tor })?.exact.first {
+            traffic.append(Contacts.Traffic(ip: tor, process: "demo (snapshot only)", pid: 0, port: 9001, bytesIn: 4_000_000, bytesOut: 900_000, first: Date(), last: Date()))
+        }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let size = NSSize(width: 720, height: 1500)
+            let host = NSHostingView(rootView: ContactsPanel(summary: intel.summarize(traffic), rows: 10).padding(14).frame(width: size.width)
+                .background(Color(nsColor: .windowBackgroundColor)))
+            host.appearance = NSAppearance(named: appearance)
+            let win = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+            win.appearance = NSAppearance(named: appearance)
+            win.contentView = host
+            let fit = NSSize(width: size.width, height: host.fittingSize.height)
+            win.setContentSize(fit)
+            host.frame = NSRect(origin: .zero, size: fit)
+            host.layoutSubtreeIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?
+                .write(to: URL(fileURLWithPath: dir).appendingPathComponent("traffic-map-\(appearance == .aqua ? "light" : "dark").png"))
+        }
+        // The network check PDF, from three readings a second apart.
+        var readings: [[NetWatch.Row]] = []
+        for _ in 0..<3 { readings.append(NetWatch.parse(sh("/usr/bin/nettop", NetWatch.nettopArgs, timeout: 6))); usleep(1_000_000) }
+        NetWatchStore.shared.snapshot(readings, link: model.network.link)
+        try? NetCheckPDF.write(NetWatchStore.shared, network: model.network, to: URL(fileURLWithPath: dir).appendingPathComponent("network-check.pdf"))
+        try? NetWatchStore.shared.report.write(to: URL(fileURLWithPath: dir).appendingPathComponent("network-check.txt"), atomically: true, encoding: .utf8)
         // The About window, at the size it opens at.
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             let host = NSHostingView(rootView: AboutView(model: model).background(Color(nsColor: .windowBackgroundColor)))

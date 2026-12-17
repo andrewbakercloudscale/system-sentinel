@@ -107,6 +107,7 @@ final class NetWatchStore: ObservableObject {
         generation += 1
         let gen = generation
         refreshHelper()
+        ThreatIntelStore.shared.load()
         watch = NetWatch.Watch()
         names = [:]; owners = [:]; programs = [:]; lookedUp = []; routes = []; capture = nil; captureNote = nil; folder = nil; report = ""
         seconds = 0
@@ -249,6 +250,7 @@ final class NetWatchStore: ObservableObject {
         report = NetFaultReport.text(watch: watch, link: lastLink, macName: Host.current().localizedName ?? "this Mac",
                                      osVersion: ProcessInfo.processInfo.operatingSystemVersionString, names: names, owners: owners,
                                      routes: routes, capture: capture, captureFile: file, captureNote: captureNote, programs: programs)
+            + contactsText()
             + NetTableText.all(self)
             + wifiSection()
         try? report.write(to: dir.appendingPathComponent(NetDiag.reportFile), atomically: true, encoding: .utf8)
@@ -258,10 +260,33 @@ final class NetWatchStore: ObservableObject {
                                       appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
                                       source: "app", full: capturing, names: names, owners: owners, capture: capture,
                                       captureNote: captureNote, hasCapture: file != nil, programs: programs)
-        try? NetDiag.json(summary).write(to: dir.appendingPathComponent(NetDiag.summaryFile), options: .atomic)
+        var summaryOut = summary
+        summaryOut["contacts"] = Contacts.json(contacts)
+        try? NetDiag.json(summaryOut).write(to: dir.appendingPathComponent(NetDiag.summaryFile), options: .atomic)
         folder = dir
         pcap = nil
         FleetUploader.current?.sendNetworkReports()
+    }
+
+    /// For `--snapshot`: a finished check from readings taken now, report text only (nothing saved or sent).
+    func snapshot(_ readings: [[NetWatch.Row]], link: NetworkLink) {
+        var w = NetWatch.Watch()
+        for (i, r) in readings.enumerated() { w.add(r, at: Date().addingTimeInterval(Double(i))) }
+        watch = w
+        phase = .done
+        report = NetFaultReport.text(watch: watch, link: link, macName: Host.current().localizedName ?? "this Mac",
+                                     osVersion: ProcessInfo.processInfo.operatingSystemVersionString, names: names, owners: owners,
+                                     routes: [], capture: nil, captureFile: nil, captureNote: nil, programs: programs)
+            + contactsText() + NetTableText.all(self)
+    }
+
+    /// Every public address the check saw, with country, owner and threat lists.
+    var contacts: Contacts.Summary { ThreatIntelStore.shared.summarize(Contacts.traffic(watch)) }
+
+    private func contactsText() -> String {
+        let intel = ThreatIntelStore.shared
+        return Contacts.text(contacts, lists: intel.lists, geoMonth: intel.geo?.month, watchCountries: intel.watchCountries,
+                             names: names, programs: programs)
     }
 
     /// The Wi-Fi test run alongside this check (the health report starts both), so IT sees it too.
@@ -432,6 +457,7 @@ struct NetWatchCard: View {
             if store.running { progress }
             if store.phase != .idle && !store.watch.samples.isEmpty { NetWatchLive(store: store) }
             if store.phase != .idle { results }
+            if store.phase != .idle && !store.watch.samples.isEmpty { contacts }
         }
         .onAppear { store.refreshHelper() }
         // Approval happens in System Settings: catch it on coming back, and every few seconds while it waits.
@@ -649,6 +675,15 @@ struct NetWatchCard: View {
             }
         } else if store.phase == .done, let note = store.captureNote {
             Text(note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// Who this Mac talked to during the check: the map, anything worth a look, countries and networks.
+    private var contacts: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            Label("Who this Mac talked to during the check", systemImage: "globe.europe.africa.fill").font(.headline).foregroundStyle(tint)
+            ContactsPanel(summary: store.contacts, names: store.names, programs: store.programs, rows: 10)
         }
     }
 

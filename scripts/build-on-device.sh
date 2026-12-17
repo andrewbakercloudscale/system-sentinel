@@ -58,6 +58,9 @@ mkdir -p "$APP/Contents/Library/LaunchDaemons"
 cp Resources/CaptureDaemon.plist "$APP/Contents/Library/LaunchDaemons/consulting.cloudscale.systemsentinel.capture.plist"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# Country and network owner of each address, the world map, and the built-in threat lists (network check).
+cp Resources/geo.bin Resources/world.json "$APP/Contents/Resources/"
+cp -R Resources/threat-lists "$APP/Contents/Resources/threat-lists"
 cp Resources/LaunchAgent.plist "$APP/Contents/Library/LaunchAgents/consulting.cloudscale.systemsentinel.agent.plist"
 
 # The organisation's identity when given; never this project's publisher certificate, which

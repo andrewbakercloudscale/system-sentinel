@@ -375,3 +375,9 @@ The code is split into `SentinelCore` (sampling, detection, history, insights; t
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
+
+Data built into the app:
+
+- Country and network owner of an IP address: [DB-IP](https://db-ip.com) IP to Country Lite and IP to ASN Lite, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- World map: [Natural Earth](https://www.naturalearthdata.com), public domain.
+- Threat lists: [Tor Project](https://metrics.torproject.org/onionoo.html) relay list (public) and [abuse.ch Feodo Tracker](https://feodotracker.abuse.ch) (CC0). Refreshed daily, with [Emerging Threats](https://rules.emergingthreats.net) compromised IPs and [Spamhaus DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/), which are downloaded but not redistributed.

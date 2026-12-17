@@ -38,6 +38,7 @@ enum NetCheckPDF {
         // the long connection tables last.
         var blocks: [AnyView] = network.map { NetworkHealthPDF.Content.blocks($0, check: store) } ?? []
         blocks += parsed.blocks.map { AnyView(BlockView(block: $0)) }
+        blocks += contacts(store)
         blocks += glossary(store)
         blocks.append(AnyView(SectionHeading(title: "Connections behind each graph", note: "The same tables as clicking each graph in the app, most relevant first. Program names and terms are explained just above.")))
         for m in NetWatch.Metric.allCases { blocks += ConnTable.blocks(store, m) }
@@ -72,6 +73,42 @@ enum NetCheckPDF {
             }
         }
         ctx.closePDF()
+    }
+
+    /// "Who this Mac talked to": the map, what is worth a look, countries and networks, lists checked.
+    static func contacts(_ store: NetWatchStore) -> [AnyView] {
+        // A connection with no data counted yet reads "none", not "0 MB".
+        func vol(_ b: UInt64) -> String { b == 0 ? "none" : ReportDocument.bytes(b) }
+        let s = store.contacts
+        let intel = ThreatIntelStore.shared
+        var out: [AnyView] = [AnyView(SectionHeading(title: "Who this Mac talked to",
+            note: "\(s.destinations.count) public addresses in \(s.countries.count) countries and \(s.networks.count) networks, \(ReportDocument.bytes(s.bytes)) moved. Country and owner from DB-IP Lite\(intel.geo.map { " " + $0.month } ?? ""), checked on this Mac against public threat lists: nothing was sent anywhere to be checked."))]
+        out.append(AnyView(TrafficMap(summary: s, world: intel.world, printable: true).frame(width: contentWidth).padding(.bottom, 10)))
+        if s.concerns.isEmpty {
+            out.append(AnyView(Text("Nothing worth a look: no address on a threat list, no Tor relay, no country on the watch list.")
+                .font(.system(size: 9.5, weight: .semibold)).foregroundStyle(good).padding(.bottom, 8)))
+        } else {
+            for (i, d) in s.concerns.prefix(30).enumerated() {
+                let who = d.pids.compactMap { p in store.programs[p].map { $0.app ?? $0.program } }
+                let apps = (who.isEmpty ? d.processes : who).joined(separator: ", ")
+                out.append(AnyView(BlockView(block: .problem(n: "\(i + 1)",
+                    title: "\(apps)  →  \(store.names[d.ip].map { "\($0) (\(d.ip))" } ?? d.ip)",
+                    points: d.reasons,
+                    details: ["\(GeoIP.countryName(d.place?.country)) · \(d.place?.asn.map { "AS\($0) " } ?? "")\(d.place?.network ?? "unknown owner") · \(vol(d.bytes))"
+                              + (d.ports.isEmpty ? "" : " · port \(d.ports.map(String.init).joined(separator: ", "))")] + d.threats.map(\.meaning)))))
+            }
+        }
+        out.append(AnyView(PlainTable(head: ["Country", "Data", "Addresses", "Connections"],
+            rows: s.countries.prefix(20).map { [$0.name + ($0.watched ? " (watched)" : ""), vol($0.bytes), "\($0.addresses)", "\($0.connections)"] }, numericFrom: 1).padding(.bottom, 8)))
+        for start in stride(from: 0, to: min(s.networks.count, 40), by: 20) {
+            out.append(AnyView(PlainTable(head: ["Network (AS)", "Owner", "Country", "Data", "Addresses"],
+                rows: s.networks[start..<min(start + 20, s.networks.count, 40)].map { [$0.label, $0.name, $0.country ?? "--", vol($0.bytes), "\($0.addresses)"] },
+                numericFrom: 3).padding(.bottom, 8)))
+        }
+        let lines = intel.listLines + ["Watched countries: " + intel.watchCountries.sorted().map { GeoIP.countryName($0) }.joined(separator: ", "),
+            "A match is a lead, not proof, and a clean result is not a guarantee: lists miss new threats and cloud addresses change hands. This complements EDR and web filtering."]
+        for l in lines { out.append(AnyView(BlockView(block: .bullet(l)))) }
+        return out
     }
 
     /// Every program name in the report that people may not know ("nc", "2.1.347"), then the
@@ -395,7 +432,8 @@ enum ReportParser {
 
     static func parse(_ report: String) -> (info: [(String, String)], blocks: [Block]) {
         var lines = report.components(separatedBy: "\n")
-        if let cut = lines.firstIndex(of: NetTableText.heading) { lines = Array(lines[..<cut]) }
+        // The long tables and "Who this Mac talked to" have their own pages, drawn from the data.
+        if let cut = lines.firstIndex(where: { $0 == "CONNECTIONS BEHIND EACH GRAPH" || $0 == Contacts.heading }) { lines = Array(lines[..<cut]) }
         var info: [(String, String)] = []
         var blocks: [Block] = []
         var i = 0

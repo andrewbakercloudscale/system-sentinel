@@ -37,7 +37,7 @@ enum Managed {
     static let allKeys = ["OrganizationName", "SupportContact", "DisableSelfUpdate", "DisableExplain", "DisablePublicDNSLookups", "DisableISPLookup",
                           "InternalDomains", "DisableProcessControl", "DisableAdminActions", "PacketCapture", "autoUpdateCheck",
                           "UpdateURL", "MetricsBucket", "MetricsRegion", "MetricsTrustAnchorARN", "MetricsProfileARN", "MetricsRoleARN",
-                          "MetricsCertificateIssuer", "MetricsPaused"] + fleetPolicyKeys
+                          "MetricsCertificateIssuer", "MetricsPaused", "DisableThreatListDownload", "ThreatListURL", "WatchCountries"] + fleetPolicyKeys
     /// A configuration profile sets something for System Sentinel: an organisation manages this
     /// installation (a Mac merely enrolled in MDM does not count).
     static var isManaged: Bool { allKeys.contains(where: isSet) }
@@ -53,6 +53,7 @@ enum Managed {
         if noProcessControl { r.append("Killing or slowing apps") }
         if noAdminActions { r.append("Admin password actions") }
         if packetCapture == false { r.append("Packet capture") }
+        if noThreatListDownload { r.append("Threat list downloads (built-in lists only)") }
         return r
     }
     /// Fleet metrics in one line, for support.
@@ -97,6 +98,24 @@ enum Managed {
     /// No admin password prompts at all: no root kills, purge, Low Power Mode, Checkup admin
     /// fixes or removing system launch items, and no sudo commands typed into Terminal.
     static var noAdminActions: Bool { on("DisableAdminActions") }
+    /// No threat list downloads (Tor Project, abuse.ch, Spamhaus, Emerging Threats): the network
+    /// maps use the lists built into the app, and ThreatListURL if set.
+    static var noThreatListDownload: Bool { on("DisableThreatListDownload") }
+    /// The organisation's own list of addresses to flag (ThreatListURL): an https file with one
+    /// address or CIDR range a line, downloaded once a day.
+    static var threatListURL: URL? {
+        guard let s = string("ThreatListURL"), s.lowercased().hasPrefix("https://") else { return nil }
+        return URL(string: s)
+    }
+    /// The countries flagged on the network maps (WatchCountries, an array of two-letter codes).
+    /// nil: the default (countries under broad US or EU sanctions).
+    static var watchCountries: Set<String>? {
+        let key = "WatchCountries" as CFString
+        guard CFPreferencesAppValueIsForced(key, domain) else { return nil }
+        let v = CFPreferencesCopyAppValue(key, domain)
+        let list = (v as? [String]) ?? (v as? String).map { $0.split(whereSeparator: { $0 == "," || $0 == " " }).map(String.init) } ?? []
+        return Set(list.map { $0.trimmingCharacters(in: .whitespaces).uppercased() }.filter { $0.count == 2 })
+    }
     /// The packet capture helper: true sets it up at launch (pre-approve it with a managed login
     /// item rule for its label, docs/ENTERPRISE.md), false removes it and hides the setup.
     static var packetCapture: Bool? { flag("PacketCapture") }

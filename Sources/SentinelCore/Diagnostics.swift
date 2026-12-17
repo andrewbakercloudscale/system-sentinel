@@ -124,6 +124,8 @@ public enum Log {
     public static let update = Logger(subsystem: subsystem, category: "update")
     /// The organisation's managed settings as applied.
     public static let policy = Logger(subsystem: subsystem, category: "policy")
+    /// Threat list downloads and the country database (network maps).
+    public static let network = Logger(subsystem: subsystem, category: "network")
 }
 
 /// Where SentinelCore reports failures. The app points `log` at its error log; tests can too.

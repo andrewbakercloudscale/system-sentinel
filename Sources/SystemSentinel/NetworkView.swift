@@ -31,6 +31,7 @@ struct NetworkView: View {
                 InspectionCard(store: store).id("inspection")
             }
             TopApps(model: model, store: store)
+            TrafficMapCard(store: store)
             TopHosts(store: store)
             ProblemsCard(model: model, store: store)
         }
@@ -735,6 +736,32 @@ private struct TopApps: View {
         }
         .padding(8).padding(.leading, 18)
         .background(RoundedRectangle(cornerRadius: 8).fill(netTint.opacity(0.06)))
+    }
+}
+
+/// Always on: where this Mac's traffic went in the last hour, on a world map, with anything on
+/// a threat list, a Tor relay or a watched country called out.
+private struct TrafficMapCard: View {
+    @ObservedObject var store: NetworkStore
+    @ObservedObject var intel = ThreatIntelStore.shared
+
+    var body: some View {
+        let summary = intel.summarize(Contacts.traffic(flows: store.flows, problems: store.problems))
+        let flagged = summary.concerns.count
+        Card(title: "Traffic map, last hour", symbol: "globe.europe.africa.fill", tint: netTint,
+             trailing: AnyView(Text(flagged == 0 ? "\(summary.countries.count) \(summary.countries.count == 1 ? "country" : "countries") · nothing flagged" : "\(flagged) worth a look")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(flagged == 0 ? Tab.battery.color : (summary.concerns.contains(where: \.serious) ? Theme.heat(100) : Color(hex: "#d97706"))))) {
+            if intel.geo == nil {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading the country map and threat lists, a second or two.").font(.callout).foregroundStyle(.secondary)
+                }
+            } else {
+                ContactsPanel(summary: summary, names: store.names)
+            }
+        }
+        .onAppear { intel.load() }
     }
 }
 
