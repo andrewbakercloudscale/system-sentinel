@@ -434,8 +434,11 @@ How full the disk is, what is growing and what you can safely delete.
 - **Automatic clean-up:** off until you tick what it may move (temporary files, old logs,
   developer caches, caches of closed apps, browser caches, old downloads, installers of
   installed apps, old `node_modules`). It runs daily, weekly (the default) or monthly, and at
-  once when free space drops under a level you pick. Files only go to the Trash. **Clean now**,
-  **History** and **Review choices** are on the card; the schedule is also in Settings.
+  once when free space drops under a level you pick. Files only go to the Trash. The card says
+  when it last ran and how much it cleared, and when it runs next (for example "Next run Fri
+  18 Dec at 23:33 (in 6 hours), weekly"); it runs while System Sentinel is open. **Run now**
+  (green) runs it at once, **History** lists every run, and **Change** or **Review choices**
+  opens the setup; the same is in Settings.
 - **App caches:** each app's cache and its size, with a button to clear it. Caches of open
   apps are skipped; **Quit and clear** closes the app, clears it and opens it again.
 - **Downloads:** everything in Downloads with its size; tick items and **Move to Trash**.

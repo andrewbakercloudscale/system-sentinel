@@ -57,6 +57,8 @@ final class CleanupStore: ObservableObject {
         } else {
             settings = CleanupSettings()
         }
+        // Ticked before the clock existed: start counting now, so the schedule still runs.
+        if !readOnly, settings.anything, clock == nil { clock = Date() }
     }
 
     func save(_ s: CleanupSettings) {
@@ -79,7 +81,7 @@ final class CleanupStore: ObservableObject {
         }
         let when = r.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
         let ago = r.date.formatted(.relative(presentation: .named))
-        let why = ["schedule": "on schedule", "lowSpace": "free space was low", "manual": "Clean now"][r.trigger.rawValue] ?? ""
+        let why = ["schedule": "on schedule", "lowSpace": "free space was low", "manual": "Run now"][r.trigger.rawValue] ?? ""
         var t = "Last run \(when) (\(ago), \(why)): "
         let kept = r.moved.filter { !r.putBack.contains($0.path) }
         guard r.cleanedBytes > 0 || !r.moved.isEmpty else { return t + "nothing needed cleaning." }
@@ -110,6 +112,15 @@ final class CleanupStore: ObservableObject {
     var nextRun: Date? {
         guard settings.anything, let start = [clock, lastRun?.date].compactMap({ $0 }).max() else { return nil }
         return start.addingTimeInterval(settings.schedule.seconds)
+    }
+
+    /// "Next run Fri 18 Dec at 23:33 (in 6 hours)", or why there is none.
+    var nextRunText: String {
+        guard settings.anything else { return "Next run: none, nothing is ticked." }
+        guard let n = nextRun else { return "Next run: once you save." }
+        if n <= Date() { return "Next run: within a minute, while System Sentinel is open." }
+        let when = n.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
+        return "Next run \(when) (\(n.formatted(.relative(presentation: .named))), \(settings.schedule.title.lowercased()))."
     }
 
     // MARK: Schedule
@@ -389,24 +400,28 @@ struct CleanupSettingsCard: View {
                 TextField("folders or names, separated by commas, e.g. ~/Library/Caches/JetBrains", text: $exclusions)
                     .textFieldStyle(.roundedBorder)
             }
+            VStack(alignment: .leading, spacing: 3) {
+                Label(CleanupStore.lastRunText(store.lastRun, history: store.history.last), systemImage: "clock.arrow.circlepath")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                if let m = store.monthText { Text(m).font(.callout) }
+                Label(store.nextRunText, systemImage: "calendar")
+                    .font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                if dirty { Text("Save first: Run now uses the saved choices.").font(.callout).foregroundStyle(.orange) }
+            }
             HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(CleanupStore.lastRunText(store.lastRun, history: store.history.last)).font(.callout).fixedSize(horizontal: false, vertical: true)
-                    if let m = store.monthText { Text(m).font(.callout) }
-                }
-                Spacer()
-                Button("History") { CleanupHistoryWindow.show(store) }
-                    .disabled(store.history.isEmpty)
-                    .tip(store.history.isEmpty ? "Not run yet" : "Every run: when, why and how much it cleared")
-                Button("Review choices") { CleanupSetupWindow.show(store) }
-                    .tip("Open the setup screen from the first launch")
                 if store.running {
                     BusyButton(title: "Cleaning…")
                 } else {
-                    Button("Clean now") { CleanupStore.confirmRun(store) }
+                    RowButton(title: "Run now", symbol: "play.fill", color: cleanTint, filled: true) { CleanupStore.confirmRun(store) }
                         .disabled(dirty || store.settings.enabled.isEmpty && !store.settings.emptyTrash)
-                        .tip(dirty ? "Save first: Clean now uses the saved choices" : "Run the ticked categories now")
+                        .tip(dirty ? "Save first: Run now uses the saved choices" : "Run the ticked categories now")
                 }
+                RowButton(title: "History", symbol: "list.bullet.rectangle", color: cleanTint) { CleanupHistoryWindow.show(store) }
+                    .disabled(store.history.isEmpty)
+                    .tip(store.history.isEmpty ? "Not run yet" : "Every run: when, why and how much it cleared")
+                RowButton(title: "Review choices", symbol: "slider.horizontal.3", color: cleanTint) { CleanupSetupWindow.show(store) }
+                    .tip("Open the setup screen from the first launch")
+                Spacer(minLength: 0)
             }
         }
         .onAppear {
@@ -561,14 +576,18 @@ struct CleanupCard: View {
                     Text(schedule(s)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if let r = store.lastRun { last(r) } else { Text(CleanupStore.lastRunText(nil, history: store.history.last)).font(.callout) }
-                HStack {
-                    Spacer()
-                    Button("History") { CleanupHistoryWindow.show(store) }
+                Label(store.nextRunText, systemImage: "calendar").font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    if store.running { BusyButton(title: "Cleaning…") }
+                    else {
+                        RowButton(title: "Run now", symbol: "play.fill", color: cleanTint, filled: true) { CleanupStore.confirmRun(store) }
+                            .tip("Run the ticked categories now")
+                    }
+                    RowButton(title: "History", symbol: "list.bullet.rectangle", color: cleanTint) { CleanupHistoryWindow.show(store) }
                         .disabled(store.history.isEmpty)
                         .tip(store.history.isEmpty ? "Not run yet" : "Every run: when, why and how much it cleared")
-                    Button("Change") { CleanupSetupWindow.show(store) }
-                    if store.running { BusyButton(title: "Cleaning…") }
-                    else { Button("Clean now") { CleanupStore.confirmRun(store) } }
+                    RowButton(title: "Change", symbol: "slider.horizontal.3", color: cleanTint) { CleanupSetupWindow.show(store) }
+                    Spacer(minLength: 0)
                 }
             }
             if let t = storage.found.places["trash"], t >= 100 << 20, !(s.emptyTrash) {
@@ -590,8 +609,7 @@ struct CleanupCard: View {
 
     private func schedule(_ s: CleanupSettings) -> String {
         var t = "\(s.schedule.title)"
-        if let n = store.nextRun { t += ", next \(n.formatted(.relative(presentation: .named)))" }
-        if s.lowSpacePercent > 0 { t += ", and at once under \(s.lowSpacePercent)% free" }
+                if s.lowSpacePercent > 0 { t += ", and at once under \(s.lowSpacePercent)% free" }
         if s.emptyTrash { t += ". Trash items older than \(daysLabel(s.trashKeepDays)) are deleted" }
         return t + "."
     }
@@ -677,7 +695,7 @@ struct CleanupHistoryView: View {
         switch t {
         case .schedule: "On schedule"
         case .lowSpace: "Free space was low"
-        case .manual: "Clean now"
+        case .manual: "Run now"
         }
     }
 
@@ -695,7 +713,7 @@ struct CleanupHistoryView: View {
                 SymbolTile(symbol: "clock.arrow.circlepath", color: cleanTint, size: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Clean-up history").font(.title2.weight(.bold))
-                    Text(store.historyTotalText ?? "Not run yet. Runs show here once clean-up has run, on schedule, when space is low, or from Clean now.")
+                    Text(store.historyTotalText ?? "Not run yet. Runs show here once clean-up has run, on schedule, when space is low, or from Run now.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
