@@ -784,6 +784,52 @@ Resources:
             # Another site's window cannot keep a handle on the console's, nor load its files.
             - {Header: Cross-Origin-Opener-Policy, Value: same-origin, Override: true}
             - {Header: Cross-Origin-Resource-Policy, Value: same-origin, Override: true}
+  # Big answers the API leaves under r/ open only with a valid sign-in cookie: a copied or logged
+  # link alone gets 403. CloudFront checks the cookie's HMAC with the session secret, which
+  # setup-aws.sh copies into this key value store after each deploy.
+  ResultKeys:
+    Type: AWS::CloudFront::KeyValueStore
+    Properties:
+      Name: !Sub "${AWS::StackName}-keys"
+      Comment: System Sentinel session secret, for the sign-in check on /r/
+  ResultGate:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub "${AWS::StackName}-signed-in"
+      AutoPublish: true
+      FunctionConfig:
+        Comment: /r/ answers only for a signed-in console session
+        Runtime: cloudfront-js-2.0
+        KeyValueStoreAssociations: [{KeyValueStoreARN: !GetAtt ResultKeys.Arn}]
+      FunctionCode: !Sub |
+        import cf from 'cloudfront';
+        import crypto from 'crypto';
+        const kvs = cf.kvs('${ResultKeys.Id}');
+        function deny() {
+          return { statusCode: 403, statusDescription: 'Forbidden', headers: { 'cache-control': { value: 'no-store' } } };
+        }
+        function same(a, b) {
+          if (a.length !== b.length) return false;
+          let d = 0;
+          for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+          return d === 0;
+        }
+        async function handler(event) {
+          const req = event.request;
+          const c = req.cookies['__Host-sentinel'];
+          const v = c && c.value;
+          if (!v || v.length > 4096) return deny();
+          const dot = v.indexOf('.');
+          if (dot < 1) return deny();
+          const body = v.substring(0, dot);
+          let secret;
+          try { secret = await kvs.get('session'); } catch (e) { return deny(); }
+          if (!same(crypto.createHmac('sha256', secret).update(body).digest('base64url'), v.substring(dot + 1))) return deny();
+          let s;
+          try { s = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')); } catch (e) { return deny(); }
+          if (!s || typeof s.x !== 'number' || s.x <= Date.now() / 1000) return deny();
+          return req;
+        }
   Distribution:
     Type: AWS::CloudFront::Distribution
     Properties:
@@ -813,6 +859,13 @@ Resources:
           CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6        # CachingOptimized
           ResponseHeadersPolicyId: !Ref Headers
         CacheBehaviors:
+          - PathPattern: /r/*
+            TargetOriginId: site
+            ViewerProtocolPolicy: https-only
+            Compress: true
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6      # CachingOptimized: the check runs before the cache
+            ResponseHeadersPolicyId: !Ref Headers
+            FunctionAssociations: [{EventType: viewer-request, FunctionARN: !GetAtt ResultGate.FunctionMetadata.FunctionARN}]
           - PathPattern: /api/*
             TargetOriginId: api
             ViewerProtocolPolicy: https-only
@@ -836,6 +889,8 @@ Outputs:
   MergeFunctionName: {Value: !Ref MergeFunction}
   SiteBucketName: {Value: !Ref SiteBucket}
   DistributionId: {Value: !Ref Distribution}
+  ResultKeysArn: {Value: !GetAtt ResultKeys.Arn}
+  SessionSecretArn: {Value: !Ref SessionSecret}
   ConsoleURL: {Value: !If [HasDomain, !Sub "https://${ConsoleDomain}/", !Sub "https://${Distribution.DomainName}/"]}
   CloudFrontDomain: {Value: !GetAtt Distribution.DomainName}
   AuthTableName: {Value: !Ref AuthTable}

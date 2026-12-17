@@ -149,6 +149,35 @@ if [[ $SITEONLY == 0 ]]; then
     echo "== stack $STACK is up to date"
 fi
 
+# --- Sign-in check for /r/ answers: CloudFront needs the session secret -------------------
+# Copied from Secrets Manager into the CloudFront key value store whenever they differ. Passed
+# in an owner-only temporary file, never on a command line or in this script's output.
+KVS=$(out ResultKeysArn); SECARN=$(out SessionSecretArn)
+if [[ $KVS == arn:* && $SECARN == arn:* ]]; then
+    python3 - "$KVS" "$SECARN" "$REGION" "$AWSP" <<'PY' || die "could not copy the session secret to CloudFront"
+import json, os, subprocess, sys, tempfile
+kvs, sec, region, profile = sys.argv[1:5]
+base = ["aws", "--region", region] + (["--profile", profile] if profile else [])
+def aws(*a, stdin=None):
+    r = subprocess.run([*base, *a, "--output", "json"], input=stdin, capture_output=True, text=True)
+    if r.returncode: sys.exit(r.stderr.strip())
+    return json.loads(r.stdout or "{}")
+want = aws("secretsmanager", "get-secret-value", "--secret-id", sec)["SecretString"]
+etag = aws("cloudfront-keyvaluestore", "describe-key-value-store", "--kvs-arn", kvs)["ETag"]
+have = subprocess.run([*base, "cloudfront-keyvaluestore", "get-key", "--kvs-arn", kvs, "--key", "session",
+                       "--output", "json"], capture_output=True, text=True)
+if have.returncode or json.loads(have.stdout).get("Value") != want:
+    with tempfile.TemporaryDirectory() as d:   # owner-only folder, gone afterwards
+        f = os.path.join(d, "put.json")
+        with open(os.open(f, os.O_WRONLY | os.O_CREAT, 0o600), "w") as h:
+            json.dump({"KvsARN": kvs, "Key": "session", "Value": want, "IfMatch": etag}, h)
+        aws("cloudfront-keyvaluestore", "put-key", "--cli-input-json", "file://" + f)
+    print("== sign-in check for /r/ answers: secret copied to CloudFront")
+else:
+    print("== sign-in check for /r/ answers: up to date")
+PY
+fi
+
 # --- Console files -------------------------------------------------------------------------
 SITE=$(out SiteBucketName); DIST=$(out DistributionId)
 cat > console/config.json <<EOF
