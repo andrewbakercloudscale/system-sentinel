@@ -43,6 +43,7 @@ import json
 import os
 import re
 import tempfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
@@ -51,10 +52,15 @@ import time
 import boto3
 import rollup
 from botocore.config import Config
+from botocore.exceptions import ClientError, ParamValidationError
 
 s3 = boto3.client("s3", config=Config(max_pool_connections=64, retries={"mode": "standard"}))
 BUCKET = os.environ["BUCKET"]
 MAX_FILE = 2_000_000
+# What one upload may unpack to. A real one is 30 reports at most (about 100 KB); gzip packs up to
+# about 1000:1, so without a cap one Mac's 2 MB file could unpack to 2 GB and stop the merge of
+# every Mac's minute (64 are read at once).
+MAX_UNZIPPED = 16_000_000
 CHUNK = 5000  # uploads read at a time
 SERIAL = re.compile(r"^[A-Z0-9]{6,20}$")
 ANON = re.compile(r"^ANON[0-9A-F]{16}$")
@@ -66,11 +72,60 @@ LOOKBACK = 70  # minutes the scheduled run checks for new uploads (late clocks, 
 PARALLEL = 10  # minutes merged at once
 WORKGROUP = os.environ.get("WORKGROUP")
 DATABASE = os.environ.get("DATABASE")
-athena = boto3.client("athena")
+athena = boto3.client("athena", config=Config(retries={"mode": "standard", "max_attempts": 6}))
 STATE = "pq/state.json"
 TMP = "pqtmp/"  # UNLOAD writes here first
 ROLL = "roll/"  # the daily rollups (rollup.py): roll/mac/dt=.../g=.../ and roll/app/...
 MERGED_URL = f"s3://{BUCKET}/merged/"  # the reports table's location
+
+
+_req = {"id": None}
+
+
+def log(event, **kw):
+    """One JSON line per event, with the invocation's request id (CloudWatch Logs Insights can filter on it)."""
+    print(json.dumps({"event": event, "request_id": _req["id"], **kw}, default=str, separators=(",", ":")))
+
+
+# Compaction, rollups and the hourly files are rewritten by one run at a time. Two scheduled runs
+# can overlap (a run may take longer than 5 minutes at 20,000 Macs) and both would compact the same
+# day: each moves its own Parquet files in before deleting the files from before, so the day would
+# be in pq/ twice. A lock in S3 (a conditional write) keeps the second run out.
+LOCK = "pq/maintenance.lock"
+LEASE = 960  # seconds: longer than the function's 900 s timeout, so an older lock is a dead run's
+
+
+def take_lock():
+    """True if this run now holds the lock (or S3 conditional writes are unavailable to this SDK)."""
+    body = json.dumps({"request_id": _req["id"], "at": time.time()}).encode()
+    try:
+        s3.put_object(Bucket=BUCKET, Key=LOCK, Body=body, IfNoneMatch="*")
+        return True
+    except ParamValidationError:
+        log("lock_unsupported")  # boto3 older than conditional writes: go on as before, unlocked
+        return True
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") not in ("PreconditionFailed", "ConditionalRequestConflict", "412"):
+            raise
+    try:
+        h = s3.head_object(Bucket=BUCKET, Key=LOCK)
+    except ClientError:
+        return False  # released this moment: the next run does it
+    if time.time() - h["LastModified"].timestamp() < LEASE:
+        return False
+    try:  # a run that died holding it: take it over, unless another run just did
+        s3.put_object(Bucket=BUCKET, Key=LOCK, Body=body, IfMatch=h["ETag"])
+        log("lock_taken_over", age=int(time.time() - h["LastModified"].timestamp()))
+        return True
+    except (ClientError, ParamValidationError):
+        return False
+
+
+def drop_lock():
+    try:
+        s3.delete_object(Bucket=BUCKET, Key=LOCK)
+    except ClientError as e:  # it expires after LEASE anyway
+        log("lock_release_failed", error=str(e)[:200])
 
 
 def floor(t, minutes=1):
@@ -104,12 +159,33 @@ def old_keys(m):
     return [f"merged/dt={w:%Y-%m-%d}/{w:%H%M}-{g}.json.gz" for g in ("fleet", "test")]
 
 
+def gunzip(data, limit=MAX_UNZIPPED):
+    """gzip.decompress (members one after another, too), but None past `limit` bytes or if broken."""
+    out, size = [], 0
+    while data:
+        z = zlib.decompressobj(wbits=31)
+        try:
+            chunk = z.decompress(data, limit - size + 1)
+        except zlib.error:
+            return None
+        size += len(chunk)
+        if size > limit or z.unconsumed_tail:
+            return None
+        if not z.eof:
+            return None  # cut short
+        out.append(chunk)
+        data = z.unused_data.lstrip(b"\0")  # gzip allows zero padding between members
+    return b"".join(out)
+
+
 def clean(line, serial):
     try:
         d = json.loads(line)
     except ValueError:
         return None
     if not isinstance(d, dict) or d.get("schema") not in (1, 2) or not isinstance(d.get("device"), dict):
+        return None
+    if not isinstance(d.get("from"), str):  # the duplicate check below uses it as a key
         return None
     d = {k: v for k, v in d.items() if k in FIELDS}
     said = d["device"].get("id")
@@ -129,9 +205,11 @@ def merge(w, objects, listed=None):
         if o["Size"] > MAX_FILE or not SERIAL.match(serial):
             return serial, None
         try:
-            return serial, gzip.decompress(s3.get_object(Bucket=BUCKET, Key=o["Key"])["Body"].read())
-        except (OSError, EOFError):
-            return serial, None
+            return serial, gunzip(s3.get_object(Bucket=BUCKET, Key=o["Key"])["Body"].read(MAX_FILE + 1))
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+                return serial, None  # gone since the listing (the raw/ lifecycle rule)
+            raise
 
     def out(g):
         if g not in files:
@@ -178,9 +256,11 @@ def merge(w, objects, listed=None):
 
 def merge_minute(m):
     """One minute: the invocation each minute gets."""
-    listed = datetime.now(timezone.utc).isoformat()
+    t0, listed = time.time(), datetime.now(timezone.utc).isoformat()
     objects = raw_objects(m)
-    return merge(m, objects, listed) if objects else None
+    out = merge(m, objects, listed) if objects else None
+    log("merge_minute", minute=f"{m:%Y-%m-%dT%H:%MZ}", uploads=len(objects), result=out, ms=int((time.time() - t0) * 1000))
+    return out
 
 
 def due(minutes, force=False):
@@ -223,8 +303,11 @@ def merge_minutes(minutes, context, force=False):
         def one(m):
             if context.get_remaining_time_in_millis() < 200_000:
                 return m, "not started: out of time"
-            r = lam.invoke(FunctionName=context.invoked_function_arn, Payload=json.dumps({"minute": f"{m:%Y-%m-%dT%H:%MZ}"}))
-            body = json.loads(r["Payload"].read() or "null")
+            try:
+                r = lam.invoke(FunctionName=context.invoked_function_arn, Payload=json.dumps({"minute": f"{m:%Y-%m-%dT%H:%MZ}"}))
+                body = json.loads(r["Payload"].read() or "null")
+            except Exception as e:  # noqa: BLE001 - throttled or timed out: this minute is merged next run
+                return m, {"error": f"{type(e).__name__}: {str(e)[:250]}"}
             return m, {"error": str(body)[:300]} if r.get("FunctionError") else body
 
         with ThreadPoolExecutor(PARALLEL) as pool:
@@ -527,9 +610,15 @@ def mark_dirty(days):
 
 def handler(event, context):
     event = event or {}
+    _req["id"] = getattr(context, "aws_request_id", None)
     results = {}
     if "compact" in event or event.get("compact_all"):
-        return compact(context, only=[d for d in merged_days() if d >= "2026-01-01"] if event.get("compact_all") else event["compact"])
+        if not take_lock():
+            return {"busy": "another run is compacting; try again in a few minutes"}
+        try:
+            return compact(context, only=[d for d in merged_days() if d >= "2026-01-01"] if event.get("compact_all") else event["compact"])
+        finally:
+            drop_lock()
     if "minute" in event:
         return merge_minute(datetime.fromisoformat(event["minute"].replace("Z", "+00:00")))
     if "from" in event:
@@ -555,12 +644,20 @@ def handler(event, context):
     while m <= now:
         minutes.append(m)
         m += MINUTE
+    t0 = time.time()
     results.update(merge_minutes(minutes, context))
+    results["merge_ms"] = int((time.time() - t0) * 1000)
     try:
-        results["compacted"] = compact(context)
-        results["rolled"] = roll_days(context)
-        results["compacted_hours"] = compact_hours(context)
+        if take_lock():
+            try:
+                results["compacted"] = compact(context)
+                results["rolled"] = roll_days(context)
+                results["compacted_hours"] = compact_hours(context)
+            finally:
+                drop_lock()
+        else:
+            results["compaction"] = "skipped: another run holds the lock"
     except Exception as e:  # noqa: BLE001 - the merge is done; compaction tries again next run
         results["compact_error"] = str(e)[:300]
-    print(json.dumps(results))
+    log("scheduled_run", results=results, ms=int((time.time() - t0) * 1000))
     return results

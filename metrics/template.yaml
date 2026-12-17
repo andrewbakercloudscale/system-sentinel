@@ -59,6 +59,8 @@ Resources:
           - {Id: roll, Status: Enabled, Prefix: roll/, ExpirationInDays: !Ref KeepDays}
           - {Id: cache, Status: Enabled, Prefix: cache/, ExpirationInDays: 1}
           - {Id: netdiag, Status: Enabled, Prefix: netdiag/, ExpirationInDays: !Ref NetDiagDays, AbortIncompleteMultipartUpload: {DaysAfterInitiation: 1}}
+          # Parts of uploads that never finished (the merge's multipart uploads, a Mac's cut-off capture) are billed until removed.
+          - {Id: abort-incomplete, Status: Enabled, Prefix: "", AbortIncompleteMultipartUpload: {DaysAfterInitiation: 1}}
   BucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:
@@ -72,6 +74,12 @@ Resources:
             Action: "s3:*"
             Resource: [!GetAtt Bucket.Arn, !Sub "${Bucket.Arn}/*"]
             Condition: {Bool: {"aws:SecureTransport": "false"}}
+          - Sid: Tls12OrLater
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt Bucket.Arn, !Sub "${Bucket.Arn}/*"]
+            Condition: {NumericLessThan: {"s3:TlsVersion": "1.2"}}
   TrustAnchor:
     Type: AWS::RolesAnywhere::TrustAnchor
     Properties:
@@ -160,6 +168,15 @@ Resources:
       Timeout: 900
       Role: !GetAtt MergeRole.Arn
       Environment: {Variables: {BUCKET: !Ref Bucket, WORKGROUP: !Ref WorkGroup, DATABASE: !Ref Database, TIME_ZONE: !Ref TimeZone}}
+  # The schedule invokes it asynchronously. No retries of a failed run: the next run, 5 minutes
+  # later, looks back 70 minutes anyway, and a retry would only overlap it.
+  MergeInvokeConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref MergeFunction
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 0
+      MaximumEventAgeInSeconds: 300
   MergeSelfInvoke:
     Type: AWS::IAM::Policy
     Properties:
@@ -542,8 +559,10 @@ Resources:
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              # api.py reads results straight from S3 (athena/*), so not GetQueryResults; it polls a
+              # page's queries in one BatchGetQueryExecution call.
               - Effect: Allow
-                Action: ["athena:StartQueryExecution", "athena:GetQueryExecution", "athena:GetQueryResults"]
+                Action: ["athena:StartQueryExecution", "athena:GetQueryExecution", "athena:BatchGetQueryExecution"]
                 Resource: !Sub "arn:aws:athena:${AWS::Region}:${AWS::AccountId}:workgroup/${WorkGroup}"
               - Effect: Allow
                 Action: ["glue:GetDatabase", "glue:GetTable", "glue:GetPartitions"]
@@ -551,7 +570,12 @@ Resources:
                   - !Sub "arn:aws:glue:${AWS::Region}:${AWS::AccountId}:catalog"
                   - !Sub "arn:aws:glue:${AWS::Region}:${AWS::AccountId}:database/${Database}"
                   - !Sub "arn:aws:glue:${AWS::Region}:${AWS::AccountId}:table/${Database}/*"
-              - {Effect: Allow, Action: ["s3:GetBucketLocation", "s3:ListBucket"], Resource: !GetAtt Bucket.Arn}
+              - {Effect: Allow, Action: "s3:GetBucketLocation", Resource: !GetAtt Bucket.Arn}
+              # Listing only where Athena and the console read: never raw/ (every Mac's uploads by serial).
+              - Effect: Allow
+                Action: "s3:ListBucket"
+                Resource: !GetAtt Bucket.Arn
+                Condition: {StringLike: {"s3:prefix": ["merged/*", "pq/*", "roll/*", "directory/*", "athena/*", "netdiag/*", "cache/*", "config/*"]}}
               - Effect: Allow
                 Action: "s3:GetObject"
                 Resource: [!Sub "${Bucket.Arn}/merged/*", !Sub "${Bucket.Arn}/pq/*", !Sub "${Bucket.Arn}/roll/*", !Sub "${Bucket.Arn}/directory/*", !Sub "${Bucket.Arn}/athena/*"]
@@ -580,7 +604,12 @@ Resources:
       Environment: {Variables: {WORKGROUP: !Ref WorkGroup, DATABASE: !Ref Database, TIME_ZONE: !Ref TimeZone, SECRET_ARN: !Ref SessionSecret, BUCKET: !Ref Bucket, SITE_BUCKET: !Ref SiteBucket}}
   ApiLogs:
     Type: AWS::Logs::LogGroup
-    Properties: {LogGroupName: !Sub "/aws/lambda/${ApiFunction}", RetentionInDays: 30}
+    # 90 days, as the sign-in's: it holds who opened what, and who downloaded a network capture.
+    Properties: {LogGroupName: !Sub "/aws/lambda/${ApiFunction}", RetentionInDays: 90}
+  # Every request through API Gateway, signed in or not (the Lambdas see only the ones they answer).
+  ApiAccessLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/aws/apigateway/${AWS::StackName}-console", RetentionInDays: 90}
   HttpApi:
     Type: AWS::ApiGatewayV2::Api
     Properties: {Name: !Sub "${AWS::StackName}-console", ProtocolType: HTTP}
@@ -612,6 +641,9 @@ Resources:
       StageName: $default
       AutoDeploy: true
       DefaultRouteSettings: {ThrottlingBurstLimit: 20, ThrottlingRateLimit: 10}
+      AccessLogSettings:
+        DestinationArn: !GetAtt ApiAccessLogs.Arn
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","method":"$context.httpMethod","route":"$context.routeKey","path":"$context.path","status":"$context.status","ms":"$context.responseLatency","integrationMs":"$context.integrationLatency","bytes":"$context.responseLength","error":"$context.integrationErrorMessage","time":"$context.requestTime"}'
   ApiPermission:
     Type: AWS::Lambda::Permission
     Properties:
@@ -706,7 +738,7 @@ Resources:
     Type: AWS::S3::Bucket
     Properties:
       # r/: big API answers under random names, read once by the console that asked for them.
-      LifecycleConfiguration: {Rules: [{Id: answers, Status: Enabled, Prefix: r/, ExpirationInDays: 1}]}
+      LifecycleConfiguration: {Rules: [{Id: answers, Status: Enabled, Prefix: r/, ExpirationInDays: 1, AbortIncompleteMultipartUpload: {DaysAfterInitiation: 1}}]}
       PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
       OwnershipControls: {Rules: [{ObjectOwnership: BucketOwnerEnforced}]}
       BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}
@@ -726,6 +758,12 @@ Resources:
             Action: "s3:GetObject"
             Resource: !Sub "${SiteBucket.Arn}/*"
             Condition: {StringEquals: {"AWS:SourceArn": !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"}}
+          - Sid: HttpsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt SiteBucket.Arn, !Sub "${SiteBucket.Arn}/*"]
+            Condition: {Bool: {"aws:SecureTransport": "false"}}
   Headers:
     Type: AWS::CloudFront::ResponseHeadersPolicy
     Properties:
@@ -739,6 +777,13 @@ Resources:
           FrameOptions: {FrameOption: DENY, Override: true}
           ReferrerPolicy: {ReferrerPolicy: no-referrer, Override: true}
           StrictTransportSecurity: {AccessControlMaxAgeSec: 63072000, IncludeSubdomains: false, Override: true}
+        CustomHeadersConfig:
+          Items:
+            # No camera, microphone, location and the like for the console or anything it loads.
+            - {Header: Permissions-Policy, Value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()", Override: true}
+            # Another site's window cannot keep a handle on the console's, nor load its files.
+            - {Header: Cross-Origin-Opener-Policy, Value: same-origin, Override: true}
+            - {Header: Cross-Origin-Resource-Policy, Value: same-origin, Override: true}
   Distribution:
     Type: AWS::CloudFront::Distribution
     Properties:

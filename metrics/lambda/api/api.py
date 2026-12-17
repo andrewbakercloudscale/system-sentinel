@@ -35,6 +35,7 @@ shows the score and the cause that cost the most points, so "slow" always comes 
   DNS      up to 15: failed or slow lookups
 """
 import base64
+import codecs
 import csv
 import gzip
 import io
@@ -54,7 +55,9 @@ from botocore.exceptions import ClientError
 import rollup  # the daily rollups' SQL, shared with merge.py
 
 athena = boto3.client("athena", config=Config(retries={"mode": "standard", "max_attempts": 2}))
-s3 = boto3.client("s3")
+# Up to 16 summaries and 11 result files are read at once: a pool big enough that connections are
+# kept, not dropped and opened again, and standard retries (with backoff) for S3's SlowDown.
+s3 = boto3.client("s3", config=Config(max_pool_connections=32, retries={"mode": "standard", "max_attempts": 4}))
 BUCKET = os.environ.get("BUCKET", "")
 WORKGROUP = os.environ["WORKGROUP"]
 DATABASE = os.environ["DATABASE"]
@@ -614,15 +617,21 @@ SECURITY_RE = ("crowdstrike|falcon|sentinel ?one|sentineld|defender|wdav|sophos|
 TOOLS_KEY = "config/security-tools.json"
 KINDS = ("edr", "dlp", "net", "mgmt")
 MATCH_OK = re.compile(r"[A-Za-z0-9 ._+()&-]{2,60}")
-s3 = boto3.client("s3")
 
 
 def custom_tools():
     try:
-        body = s3.get_object(Bucket=os.environ["BUCKET"], Key=TOOLS_KEY)["Body"].read()
-        return [t for t in json.loads(body).get("custom", []) if MATCH_OK.fullmatch(t.get("match", ""))]
-    except s3.exceptions.NoSuchKey:
+        body = s3.get_object(Bucket=BUCKET, Key=TOOLS_KEY)["Body"].read(1_000_000)
+        items = json.loads(body).get("custom", [])
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in ("NoSuchKey", "404", "AccessDenied"):
+            return []  # none saved yet (AccessDenied: S3's answer for a missing key without ListBucket there)
+        raise
+    except (ValueError, AttributeError):
+        log("custom_tools_unreadable")
         return []
+    return [t for t in items if isinstance(t, dict) and isinstance(t.get("match"), str) and MATCH_OK.fullmatch(t["match"])] \
+        if isinstance(items, list) else []
 
 
 def sec_filter(custom):
@@ -635,23 +644,28 @@ def save_tools(event):
     """POST security-tools: replace the company's list. The custom header keeps other sites from posting it."""
     if (event.get("headers") or {}).get("x-sentinel") != "1":
         return reply(403, {"error": "missing x-sentinel header"})
+    raw = event.get("body") or ""
+    if len(raw) > 200_000:  # 200 tools of 60 characters is about 30 KB
+        return reply(413, {"error": "the list is too long"})
     try:
-        raw = event.get("body") or ""
         if event.get("isBase64Encoded"):
             raw = base64.b64decode(raw).decode()
         items = json.loads(raw).get("custom", [])
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, UnicodeDecodeError):
         return reply(400, {"error": "body must be JSON {custom: [...]}"})
     out = []
     for t in items[:200] if isinstance(items, list) else []:
+        if not isinstance(t, dict):
+            return reply(400, {"error": "each tool must be {match, name, kind}"})
         m, n, k = str(t.get("match", "")).strip(), str(t.get("name", "")).strip()[:60], t.get("kind")
         if not MATCH_OK.fullmatch(m):
             return reply(400, {"error": f"'{m[:60]}': use 2-60 letters, digits, spaces or . _ + ( ) & -"})
         if k not in KINDS:
             return reply(400, {"error": f"kind must be one of {', '.join(KINDS)}"})
         out.append({"match": m, "name": n or m, "kind": k})
-    s3.put_object(Bucket=os.environ["BUCKET"], Key=TOOLS_KEY, ContentType="application/json",
+    s3.put_object(Bucket=BUCKET, Key=TOOLS_KEY, ContentType="application/json",
                   Body=json.dumps({"custom": out}, indent=1).encode())
+    log("security_tools_saved", tools=len(out))
     return reply(200, {"custom": out})
 
 
@@ -857,19 +871,38 @@ def start(sql):
         raise
 
 
+class QueryFailed(Exception):
+    """An Athena query that failed; its reason is logged, never sent to the browser."""
+
+
 def wait(qids, until):
     """The queries' results file (s3://...csv) each, once all have finished; None if `until` (a
     time.time()) comes first. A query that failed raises."""
     delay, left = 0.2, dict(qids)
     while True:
+        try:
+            # One call for all of a page's queries (up to 11), not one each: fewer calls against
+            # Athena's per-account API rate when several admins are polling at once.
+            got = athena.batch_get_query_execution(QueryExecutionIds=list(left.values()))
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") not in ("ThrottlingException", "TooManyRequestsException"):
+                raise
+            got = {}  # throttled: look again after the pause
+        by_id = {e["QueryExecutionId"]: e for e in got.get("QueryExecutions", [])}
         for name, qid in list(left.items()):
-            e = athena.get_query_execution(QueryExecutionId=qid)["QueryExecution"]
+            e = by_id.get(qid)
+            if e is None and got.get("UnprocessedQueryExecutionIds"):
+                # Left out of the batch (rare): asked on its own, which raises for an id Athena
+                # no longer knows (a stale job file), so the page starts afresh.
+                e = athena.get_query_execution(QueryExecutionId=qid)["QueryExecution"]
+            if e is None:
+                continue
             st = e["Status"]
             if st["State"] == "SUCCEEDED":
                 left.pop(name)
                 qids = {**qids, name: e["ResultConfiguration"]["OutputLocation"]}
             elif st["State"] in ("FAILED", "CANCELLED"):
-                raise RuntimeError(st.get("StateChangeReason", st["State"]))
+                raise QueryFailed(st.get("StateChangeReason", st["State"]))
         if not left:
             return qids
         if time.time() + delay > until:
@@ -882,24 +915,56 @@ def rows(location):
     """A query's answer, read from its results file in one go (GetQueryResults gives 1,000 rows a
     call: 20 seconds for a 20,000 Mac fleet's one row per Mac). Unquoted empty is NULL, as there."""
     bucket, key = location[5:].split("/", 1)
-    body = s3.get_object(Bucket=bucket, Key=key)["Body"].read().decode()
-    r = csv.reader(io.StringIO(body), quoting=csv.QUOTE_NOTNULL)
+    r = csv.reader(_lines(s3.get_object(Bucket=bucket, Key=key)["Body"]), quoting=csv.QUOTE_NOTNULL)
     cols = next(r, [])
     return [dict(zip(cols, v)) for v in r]
+
+
+def _lines(body, size=1 << 20):
+    """The results file's lines, read and decoded a megabyte at a time, not whole and then copied
+    (a big fleet's answer is tens of MB). A quoted value with a line break spans two lines; the
+    csv reader joins them, as it would reading a file."""
+    dec, rest = codecs.getincrementaldecoder("utf-8")(), ""
+    while True:
+        chunk = body.read(size)
+        text = rest + dec.decode(chunk or b"", final=not chunk)
+        if not chunk:
+            if text:
+                yield text
+            return
+        parts = text.split("\n")
+        rest = parts.pop()
+        for part in parts:
+            yield part + "\n"
 
 
 SITE_BUCKET = os.environ.get("SITE_BUCKET", "")
 BIG = 1_000_000  # bytes: a reply bigger than this goes by r/
 
 
-def reply(code, body):
-    text = json.dumps(body, separators=(",", ":"))
-    if code == 200 and len(text) > BIG and SITE_BUCKET:
-        name = f"r/{base64.urlsafe_b64encode(os.urandom(18)).decode()}.json"
-        s3.put_object(Bucket=SITE_BUCKET, Key=name, Body=gzip.compress(text.encode(), 6), ContentType="application/json",
-                      ContentEncoding="gzip", CacheControl="private, max-age=86400")
-        text = json.dumps({"url": "/" + name, "meta": body.get("meta")}, separators=(",", ":"))
-    return {"statusCode": code, "headers": {"content-type": "application/json", "cache-control": "no-store"}, "body": text}
+_big = {}  # answer's cache key -> (time, r/ name): a saved answer opened again reuses its file
+
+
+def reply(code, body, reuse=None):
+    """The response. A 200 bigger than BIG goes to the site bucket under r/ (see the module doc);
+    `reuse` (the answer's cache key) lets the same saved answer use the file already written: the
+    console reads meta from this reply, not from the file, so the file's own meta may be older."""
+    hit = _big.get(reuse) if reuse else None
+    if code == 200 and hit and time.time() - hit[0] < CACHE_TTL:
+        text = json.dumps({"url": "/" + hit[1], "meta": body.get("meta")}, separators=(",", ":"))
+    else:
+        text = json.dumps(body, separators=(",", ":"))
+        if code == 200 and len(text) > BIG and SITE_BUCKET:
+            name = f"r/{base64.urlsafe_b64encode(os.urandom(18)).decode()}.json"
+            s3.put_object(Bucket=SITE_BUCKET, Key=name, Body=gzip.compress(text.encode(), 6), ContentType="application/json",
+                          ContentEncoding="gzip", CacheControl="private, max-age=86400")
+            if reuse:
+                if len(_big) > 500:
+                    _big.clear()
+                _big[reuse] = (time.time(), name)
+            text = json.dumps({"url": "/" + name, "meta": body.get("meta")}, separators=(",", ":"))
+    return {"statusCode": code, "body": text,
+            "headers": {"content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff"}}
 
 
 _secret = None
@@ -915,18 +980,37 @@ def signed_in(event):
         if not c.startswith(COOKIE + "="):
             continue
         body, _, sig = c[len(COOKIE) + 1:].partition(".")
-        want = base64.urlsafe_b64encode(hmac.new(_secret, body.encode(), hashlib.sha256).digest()).rstrip(b"=").decode()
-        if not sig or not hmac.compare_digest(sig, want):
+        if len(body) > 4096:
             return None
-        s = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-        return s["e"] if s.get("x", 0) > time.time() else None
+        want = base64.urlsafe_b64encode(hmac.new(_secret, body.encode(), hashlib.sha256).digest()).rstrip(b"=").decode()
+        if not sig or not hmac.compare_digest(sig.encode(), want.encode()):
+            return None
+        try:  # signed by us, so well formed; checked anyway
+            s = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+            x, e = s.get("x", 0), s.get("e")
+            return e if isinstance(e, str) and isinstance(x, (int, float)) and x > time.time() else None
+        except (ValueError, AttributeError):
+            return None
     return None
 
 
 # ---- Saved answers: whole responses in S3 (cache/, kept a day), and in this Lambda's memory ----
 CACHE_TTL = 600
 CACHE_PREFIX = "cache/"
-_mem = {}
+# Answers kept in this Lambda's memory, bounded by their size as JSON: at 20,000 Macs one page's
+# answer is ~40 MB of JSON and several times that as Python objects, so a count alone (200 such)
+# would run the function out of memory. Oldest out first.
+MEM_BUDGET = 96_000_000
+_mem = {}  # key -> (time, answer, size)
+
+
+def _mem_put(key, at, out, size):
+    _mem.pop(key, None)
+    if size > MEM_BUDGET // 2:
+        return  # too big to keep here; S3 has it
+    while _mem and sum(v[2] for v in _mem.values()) + size > MEM_BUDGET:
+        _mem.pop(next(iter(_mem)))  # dicts keep insertion order: the oldest first
+    _mem[key] = (at, out, size)
 
 
 def cache_get(key, ttl):
@@ -937,22 +1021,22 @@ def cache_get(key, ttl):
         o = s3.get_object(Bucket=BUCKET, Key=key)
         if time.time() - o["LastModified"].timestamp() >= ttl:
             return None
-        out = json.loads(gzip.decompress(o["Body"].read()))
-        _mem[key] = (o["LastModified"].timestamp(), out)
+        text = gzip.decompress(o["Body"].read())
+        out = json.loads(text)
+        _mem_put(key, o["LastModified"].timestamp(), out, len(text))
         return out
     except Exception:  # noqa: BLE001 - not saved yet (or unreadable): ask Athena
         return None
 
 
 def cache_put(key, out):
-    if len(_mem) > 200:
-        _mem.clear()
-    _mem[key] = (time.time(), out)
+    text = json.dumps(out).encode()
+    _mem_put(key, time.time(), out, len(text))
     try:
-        s3.put_object(Bucket=BUCKET, Key=key, Body=gzip.compress(json.dumps(out).encode(), 1),
+        s3.put_object(Bucket=BUCKET, Key=key, Body=gzip.compress(text, 1),
                       ContentType="application/json", ContentEncoding="gzip")
     except Exception as e:  # noqa: BLE001 - the answer still goes back
-        print(json.dumps({"cache_put": str(e)[:200]}))
+        log("cache_put_failed", error=str(e)[:200])
 
 
 def job_get(key):
@@ -966,6 +1050,13 @@ def job_get(key):
     return None
 
 
+def job_drop(key):
+    try:
+        s3.delete_object(Bucket=BUCKET, Key=key + ".job")
+    except ClientError as e:  # it is ignored after 10 minutes anyway
+        log("job_drop_failed", error=str(e)[:200])
+
+
 # ---- Network diagnostics: "Diagnose my network" checks the Macs upload themselves ----
 # netdiag/<SERIAL>/<STAMP>/summary.json, report.txt and (Full checks) capture.pcapng, STAMP the UTC
 # start as YYYYMMDDTHHMMSSZ. A Mac writes summary.json last, so a set without it is still arriving
@@ -977,6 +1068,9 @@ ND_FILES = {"report": ("report.txt", "text/plain; charset=utf-8"), "capture": ("
 ND_LIST_MAX = 300      # sets in one list (newest first); summaries are read for these only
 ND_LIST_PAGES = 60     # 60,000 keys (20,000 sets) at most per listing
 _nd_summaries = {}     # key -> summary: a set never changes once its summary is there
+ND_KEEP_MAX = 64_000   # bytes: a bigger summary is read each time, not kept (a Mac can write 1 MB ones)
+_nd_list = {}          # prefix -> (time, sets): the listing, for ND_LIST_TTL seconds
+ND_LIST_TTL = 30
 _nd_dir = {"at": 0, "people": {}}
 
 
@@ -985,8 +1079,12 @@ def nd_stamp_time(stamp):
 
 
 def nd_sets(serial=None):
-    """(serial, stamp, has_capture) of every complete set, newest first."""
+    """(serial, stamp, has_capture) of every complete set, newest first. Kept ND_LIST_TTL seconds:
+    at 20,000 sets the listing is 60 calls one after another."""
     prefix = NETDIAG + (serial + "/" if serial else "")
+    hit = _nd_list.get(prefix)
+    if hit and time.time() - hit[0] < ND_LIST_TTL:
+        return hit[1]
     seen, cap, token = set(), set(), None
     for _ in range(ND_LIST_PAGES):
         kw = {"Bucket": BUCKET, "Prefix": prefix}
@@ -1004,7 +1102,11 @@ def nd_sets(serial=None):
         if not r.get("IsTruncated"):
             break
         token = r["NextContinuationToken"]
-    return sorted(((s, t, (s, t) in cap) for s, t in seen), key=lambda x: x[1], reverse=True)
+    out = sorted(((s, t, (s, t) in cap) for s, t in seen), key=lambda x: x[1], reverse=True)
+    if len(_nd_list) > 200:
+        _nd_list.clear()
+    _nd_list[prefix] = (time.time(), out)
+    return out
 
 
 def nd_summary(serial, stamp):
@@ -1018,6 +1120,8 @@ def nd_summary(serial, stamp):
     except (ClientError, ValueError):
         return {}
     d = d if isinstance(d, dict) else {}
+    if len(body) > ND_KEEP_MAX:
+        return d  # 5,000 of these kept would be gigabytes: a Mac decides its summary's size
     if len(_nd_summaries) > 5000:
         _nd_summaries.clear()
     _nd_summaries[key] = d
@@ -1038,7 +1142,7 @@ def nd_people():
                     if s and p:
                         people[s] = p
         except Exception as e:  # noqa: BLE001 - no directory: show the Mac's own name
-            print(json.dumps({"netdiag_directory": str(e)[:200]}))
+            log("netdiag_directory_failed", error=str(e)[:200])
         _nd_dir.update(at=time.time(), people=people)
     return _nd_dir["people"]
 
@@ -1141,15 +1245,52 @@ def netdiag_file(q, who=None):
     url = _presigner.generate_presigned_url("get_object", ExpiresIn=300, Params={
         "Bucket": BUCKET, "Key": key, "ResponseContentType": ctype,
         "ResponseContentDisposition": f'attachment; filename="{fname}"'})
-    print(json.dumps({"netdiag_download": key, "by": who}))
+    log("netdiag_download", key=key, by=who)
     return reply(200, {"url": url, "file": fname, "bytes": size, "expires_in": 300})
 
 
+_req = {"id": None}
+
+
+def log(event, **kw):
+    """One JSON line per event, with the request id (the same id is in the error the browser sees)."""
+    print(json.dumps({"event": event, "request_id": _req["id"], **kw}, default=str, separators=(",", ":")))
+
+
+def failed(path, e):
+    """A 500 that says what to try, never the exception itself: Athena's reasons name the bucket,
+    tables and SQL. The details go to the log under the request id shown."""
+    reason = str(e)
+    log("error", route=path, kind=type(e).__name__, error=reason[:2000])
+    if "Bytes scanned limit" in reason:
+        msg = "This page reads more than a query may (10 GB). Try a shorter period."
+    elif "exhausted resources" in reason.lower():
+        msg = "Athena ran out of memory for this page. Try a shorter period."
+    else:
+        msg = "Something went wrong on the server. Try again; if it keeps happening, give IT this reference."
+    return reply(500, {"error": f"{msg} (ref {_req['id'] or 'local'})"})
+
+
 def handler(event, context):
-    who = signed_in(event)
-    if not who:
-        return reply(401, {"error": "signed out"})
-    path = event.get("rawPath", "").rstrip("/").rsplit("/", 1)[-1]
+    """Signs in, answers, and logs one line per request: route, status, time, who."""
+    t0 = time.time()
+    _req["id"] = getattr(context, "aws_request_id", None)
+    event = event if isinstance(event, dict) else {}
+    path = str(event.get("rawPath", "")).rstrip("/").rsplit("/", 1)[-1][:40]
+    who, res = None, None
+    try:
+        who = signed_in(event)
+        res = route(event, context, who, path) if who else reply(401, {"error": "signed out"})
+    except Exception as e:  # noqa: BLE001 - a clean JSON error, whatever went wrong
+        res = failed(path, e)
+    q = event.get("queryStringParameters") or {}
+    log("request", route=path, method=event.get("requestContext", {}).get("http", {}).get("method"),
+        status=res["statusCode"], ms=int((time.time() - t0) * 1000), user=who,
+        params={k: str(v)[:40] for k, v in list(q.items())[:8]}, bytes=len(res.get("body") or ""))
+    return res
+
+
+def route(event, context, who, path):
     method = event.get("requestContext", {}).get("http", {}).get("method", "GET")
     if path == "security-tools":
         return save_tools(event) if method == "POST" else reply(200, {"custom": custom_tools()})
@@ -1165,9 +1306,8 @@ def handler(event, context):
             if path == "netdiag-file":
                 return netdiag_file(q, who)
             return reply(404, {"error": "unknown"})
-        except Exception as e:  # noqa: BLE001 - shown to the signed-in admin as is
-            print(json.dumps({"path": path, "error": str(e)}))
-            return reply(500, {"error": str(e)})
+        except Exception as e:  # noqa: BLE001 - a clean JSON error; the details go to the log
+            return failed(path, e)
     try:
         days = min(90, max(1, int(q.get("days", "7"))))
     except ValueError:
@@ -1252,14 +1392,13 @@ def handler(event, context):
                 return reply(202, {"pending": True})
             with ThreadPoolExecutor(len(done)) as pool:
                 out = dict(zip(done, pool.map(rows, done.values())))
-        except Exception as e:  # noqa: BLE001 - shown to the signed-in admin as is
-            print(json.dumps({"path": path, "error": str(e)}))
-            s3.delete_object(Bucket=BUCKET, Key=key + ".job")
-            return reply(500, {"error": str(e)})
+        except Exception as e:  # noqa: BLE001 - a clean JSON error; the next ask starts the queries afresh
+            job_drop(key)
+            return failed(path, e)
         cache_put(key, out)
-        s3.delete_object(Bucket=BUCKET, Key=key + ".job")
+        job_drop(key)
     if path == "security":
         out["custom"] = custom
     out["meta"] = {"days": days, "by": by, "timeZone": TZ, "seconds": round(time.time() - started, 1),
                    "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
-    return reply(200, out)
+    return reply(200, out, reuse=key)
