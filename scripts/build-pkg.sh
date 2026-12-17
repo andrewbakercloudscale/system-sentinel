@@ -8,9 +8,9 @@
 # Before installing it quits a running copy; afterwards it starts the new one for the person
 # logged in, so an MDM update does not leave a hole in the recording.
 #
-# Signed with the publisher team's Developer ID Installer certificate and notarised once
-# SENTINEL_PUBLISHER_TEAM is set in sign-id.sh. Until then the package is unsigned: Jamf and
-# Kandji deploy it as it is; Intune needs the "unmanaged macOS PKG" app type, which accepts it.
+# Signed with the publisher team's Developer ID Installer certificate and notarised, since
+# SENTINEL_PUBLISHER_TEAM is set in sign-id.sh (1.0.14 on). With it empty the package is unsigned:
+# Jamf and Kandji deploy it as it is; Intune needs the "unmanaged macOS PKG" app type.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/sign-id.sh

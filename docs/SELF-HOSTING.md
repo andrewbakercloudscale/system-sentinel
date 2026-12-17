@@ -18,7 +18,8 @@ updates from there and accepts only that signature.
 ### How it works
 
 Set `UpdateURL` in the MDM profile to an HTTPS folder. The app then never contacts GitHub for
-updates. Each check (at launch and every 6 hours) reads `latest.json` from that folder:
+updates. Each check (30 seconds after launch, then every 6 hours) reads `latest.json` from that
+folder:
 
 ```json
 {
@@ -63,7 +64,8 @@ bash scripts/publish-s3.sh --bucket acme-software --prefix system-sentinel \
 
 It uploads:
 
-- the zip, the .pkg and the .dmg, and `SHA256SUMS` when there is one;
+- the zip, and beside it the .pkg, the .dmg and `SHA256SUMS` when they are in `dist/`. With
+  `--from-github` it mirrors the zip, the .pkg and `SHA256SUMS`, not the .dmg;
 - the source archive (`System-Sentinel-VERSION-source.tar.gz`);
 - `install.sh`;
 - `latest.json`, last of all, so a Mac never sees a manifest whose zip is not there yet.
@@ -115,7 +117,14 @@ deploys each version instead; `UpdateURL` is then not used. With `UpdateURL` set
 
 - Settings, Updates says the updates come from your server;
 - "Share with a friend" is turned off, because its message points at GitHub;
-- the list of commits on GitHub since this version is not fetched.
+- the list of commits on GitHub since this version is not fetched;
+- when an update cannot install itself, the **Download the DMG** button opens your folder's
+  address (the `UpdateURL` itself) instead of GitHub's latest DMG. A plain S3 bucket answers a
+  folder address with an error page, not a file list, so tell people the full address of the
+  .dmg in that folder (`System-Sentinel-VERSION.dmg`), or serve a page there.
+
+A value that is not an `https://` address counts as not set: no update is checked, and
+Settings, Updates says the URL is not an https address.
 
 Only a value forced by a profile counts: `defaults write` cannot redirect updates.
 
@@ -157,7 +166,7 @@ through MDM, as in `docs/ROLLOUT.md`.
 | | Prebuilt release | Built in your pipeline | Compiled on each Mac |
 |---|---|---|---|
 | Who compiles | This project | Your build Mac or CI | Every Mac |
-| Signed by | This project's certificate | Your certificate | Ad-hoc, or your certificate on each Mac |
+| Signed by | This project's Developer ID (Team ID `6FFVAKTKNB`, from 1.0.14) | Your certificate | Ad-hoc, or your certificate on each Mac |
 | Updates | GitHub or your bucket | Your bucket | Run the installer again |
 | Needs on each Mac | Nothing | Nothing | Xcode Command Line Tools, about 2 GB free, a few minutes |
 | Best for | Most organisations | Security teams that review source and sign their own builds | Organisations that run no binary built elsewhere |
@@ -236,6 +245,6 @@ requirement from a signed copy with `codesign -d -r- "System Sentinel.app"`.
 | MDM profile | `UpdateURL` | Updates from this HTTPS folder instead of GitHub |
 | MDM profile | `DisableSelfUpdate` | `false` lets the app update itself from `UpdateURL` |
 | `release.sh` | `TEAM_ID`, `SIGN_IDENTITY`, `INSTALLER_IDENTITY`, `NOTARY_PROFILE` | Your signer |
-| `publish-s3.sh` | `--bucket`, `--prefix`, `--region`, `--from-github`, `--team`, `--public`, `--base-url`, `--dry-run` | Publish to your bucket |
+| `publish-s3.sh` | `--bucket`, `--prefix`, `--region`, `--profile`, `--zip`, `--notes`, `--from-github`, `--team`, `--public`, `--base-url`, `--dry-run` | Publish to your bucket |
 | `install.sh` | `--url`, `--build-from-source`, `--ref`, `--team`, `--requirement` (or `SENTINEL_*` variables) | Install from your bucket, compile on the Mac, accept your signer |
 | The app | `--check-update-url URL` | Test a bucket the way installed copies use it |

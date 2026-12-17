@@ -3,17 +3,24 @@
 [Back to README](../README.md) · [User guide](guide.md)
 
 What the processes you're likely to see near the top of the list are, why they get busy,
-and what to do. System Sentinel shows the same notes in the ⓘ popover, in insights and in the
-Explain prompt. For anything not listed, use ✨ **Explain**.
+and what to do. System Sentinel shows the same notes in **What is this?** (each process's
+Actions menu on the Processes tab), in insights and in the Explain prompt. For anything not
+listed, use ✨ **Explain with ChatGPT**.
 
 **Verdicts**
 
 | Verdict | Meaning |
 |---|---|
-| ⏳ **Wait** | Normal background work that finishes on its own. Killing it only postpones the work. |
-| ✅ **Safe to stop** | Fine to quit or kill; macOS starts it again when needed. |
-| ✋ **Do not kill** | macOS depends on it. Find what is making it busy instead. |
-| 👤 **Yours** | Something you started. Your call. |
+| ⏳ **Wait** | Shown in the app as *Normal: it settles on its own*. Background work that finishes on its own. Killing it only postpones the work. |
+| ✅ **Safe to stop** | Shown as *Safe to stop: it comes back when needed*. Fine to quit or kill; macOS starts it again when needed. |
+| ✋ **Do not kill** | Shown as *Do not kill: macOS depends on it*. Find what is making it busy instead. |
+| 👤 **Yours** | Shown as *Something you started: your call*. |
+
+Some processes are protected whatever their verdict: System Sentinel never kills them itself
+and offers only **sudo kill…** for them (WindowServer, kernel_task, launchd, loginwindow,
+Finder, Dock, SystemUIServer, coreaudiod, mds and other core services). Company security,
+VPN and device management agents are never killed, auto-killed or slowed, not even with your
+password.
 
 ---
 

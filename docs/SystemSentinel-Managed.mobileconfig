@@ -6,8 +6,12 @@
   - Settings: forced values for consulting.cloudscale.systemsentinel. Change true/false to
     suit your policy; DisableProcessControl is false here so people can still stop their
     own runaway apps.
-  - Login item: keeps System Sentinel starting at login without a prompt.
+  - Login item: keeps System Sentinel starting at login without a prompt, and pre-approves
+    the packet capture helper.
   Replace the PayloadOrganization and, if you like, the PayloadUUIDs.
+  Every key the app reads is here; the ones commented out are optional. Booleans are
+  <true/> or <false/>. Each key belongs in one profile only: if you also install the fleet
+  metrics profile from metrics/make-setup.sh, which sets the Metrics* keys, delete them here.
 -->
 <plist version="1.0">
 <dict>
@@ -35,6 +39,10 @@
                  (docs/SELF-HOSTING.md), set DisableSelfUpdate to false and add:
             <key>UpdateURL</key><string>https://your-bucket.s3.your-region.amazonaws.com/system-sentinel/</string>
             -->
+            <!-- Automatic update check at launch and every 6 hours (default true). Covered by
+                 DisableSelfUpdate; set it only to keep manual checks but stop automatic ones:
+            <key>autoUpdateCheck</key><false/>
+            -->
             <key>DisableExplain</key><true/>
             <key>DisablePublicDNSLookups</key><true/>
             <key>DisableAdminActions</key><true/>
@@ -43,9 +51,21 @@
             <array>
                 <string>corp.example.com</string>
             </array>
+            <!-- Fleet metrics: off until these six are set. metrics/make-setup.sh writes them,
+                 in its own profile; values here are placeholders.
+            <key>MetricsBucket</key><string>your-fleet-bucket</string>
+            <key>MetricsRegion</key><string>eu-west-1</string>
+            <key>MetricsTrustAnchorARN</key><string>arn:aws:rolesanywhere:eu-west-1:111122223333:trust-anchor/...</string>
+            <key>MetricsProfileARN</key><string>arn:aws:rolesanywhere:eu-west-1:111122223333:profile/...</string>
+            <key>MetricsRoleARN</key><string>arn:aws:iam::111122223333:role/...</string>
+            <key>MetricsCertificateIssuer</key><string>Name of the MDM's issuing CA</string>
+            -->
+            <!-- IT's off switch for fleet metrics without removing the profile: -->
+            <key>MetricsPaused</key><false/>
             <!-- Fleet metrics data collection controls. They apply only once fleet metrics are
-                 set up (MetricsBucket and the other keys metrics/make-setup.sh writes). These
-                 are the defaults; docs/ENTERPRISE.md "Data collection controls" explains each. -->
+                 set up. These are the defaults; docs/ENTERPRISE.md "Data collection controls"
+                 explains each. MetricsCollectNetwork also covers the internet provider (name,
+                 AS number and public address) sent with each network reading. -->
             <key>MetricsCollectApps</key><true/>
             <key>MetricsCollectCrashes</key><true/>
             <key>MetricsCollectNetwork</key><true/>
@@ -56,10 +76,14 @@
             <!-- With MetricsAnonymous true, set a secret of your own:
             <key>MetricsAnonymousSalt</key><string>a long random string</string>
             -->
-            <!-- Set up the packet capture helper at launch (it is approved by the Label rule below):
+            <!-- The packet capture helper: true sets it up at launch (approved by the Label rule
+                 below), false removes it and hides its setup. Not set: a person may set it up and
+                 an admin approves it once.
             <key>PacketCapture</key><true/>
             -->
+            <!-- Minutes between uploads, 2 to 60: -->
             <key>MetricsUploadMinutes</key><integer>2</integer>
+            <!-- Days of use unsent reports are kept on the Mac, 1 to 14: -->
             <key>MetricsQueueDays</key><integer>7</integer>
         </dict>
         <dict>

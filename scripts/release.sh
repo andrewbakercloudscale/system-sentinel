@@ -21,7 +21,8 @@
 #   TEAM_ID=ABCDE12345 NOTARY_PROFILE=acme bash scripts/release.sh      # its Developer ID
 #   SIGN_IDENTITY="Acme Internal Code Signing" bash scripts/release.sh   # any identity
 #
-# Without them the app is ad-hoc signed: users must clear the quarantine flag, `xattr -dr com.apple.quarantine`, on it (see the README).
+# Without them it signs with the publisher's Developer ID (SENTINEL_PUBLISHER_TEAM in sign-id.sh,
+# 6FFVAKTKNB since 1.0.14) and refuses to release if that certificate or the notary profile is missing.
 set -euo pipefail
 
 # The Mac's state, checked before anything is built, so a failure says what is really wrong.

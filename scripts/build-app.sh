@@ -4,7 +4,8 @@
 #   bash scripts/build-app.sh            # test, build, bundle, install, launch
 #   bash scripts/build-app.sh --no-open  # same, without launching (relaunched if it was running)
 #
-# Ad-hoc signed: it runs on this Mac only. Sharing it needs a Developer ID and notarisation.
+# Signed by sign-id.sh: the publisher's Developer ID when it is in the keychain, else any local
+# code signing identity, else ad-hoc (runs on this Mac only). Not notarised: use release.sh to share it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

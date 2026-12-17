@@ -6,7 +6,7 @@ _Formerly CPU Sentinel: installing 0.7.0 replaces it and keeps your settings and
 
 System Sentinel lives in the menu bar. It opens on **Checkup**, which finds what is wrong on
 its own (running hot, memory short, battery draining fast, the disk filling, an app keeping
-the Mac awake or crashing) and lets you pick what feels wrong from eleven symptoms, each with
+the Mac awake or crashing) and lets you pick what feels wrong from twelve symptoms, each with
 fix buttons. It samples every process every 5 seconds and shows the load on a gauge, as charts and as plain-English insights. It records which apps used the
 most CPU over the last day and week, and explains what each macOS process is for. The
 Energy tab shows the Mac's power draw, which apps cost the most battery, what keeps the Mac
@@ -14,7 +14,7 @@ awake and how the battery is wearing. When
 something gets stuck at high CPU it tells you, and it can kill that process in one click or
 automatically.
 
-![The Checkup tab: what was found on its own, each with Fix it and Ignore, and eleven symptoms to pick from](docs/images/checkup-light.png)
+![The Checkup tab: what was found on its own, each with Fix it and Ignore, and twelve symptoms to pick from](docs/images/checkup-light.png)
 
 ## Install
 
@@ -28,54 +28,16 @@ It runs [install.sh](install.sh): downloads the latest release, installs it to A
 clears the quarantine flag and opens it. Run it again any time to update. To share it,
 click **Share with a friend** in About (or **Share** at the bottom of the main window).
 
-**Or** keep a copy of the script in your home folder. Paste this into Terminal. It downloads the latest release, installs it to Applications,
-clears the quarantine flag and launches it:
+**Or** keep a copy of the script in your home folder. Paste this into Terminal. It saves
+[install.sh](install.sh), then runs it:
 
 ```bash
-cat > ~/install-system-sentinel.sh <<'EOF'
-#!/bin/bash
-# Installs (or updates to) the latest System Sentinel release in /Applications.
-set -euo pipefail
-REPO="andrewbakercloudscale/system-sentinel"
-APP="${SYSTEM_SENTINEL_APP:-/Applications/System Sentinel.app}"
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
-
-echo "== Downloading the latest release"
-if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
-  gh release download --repo "$REPO" --pattern '*Sentinel-*.zip' --dir "$TMP"
-else
-  URL="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
-    | grep -o '"browser_download_url": *"[^"]*\.zip"' | head -1 | cut -d'"' -f4 || true)"
-  if [ -z "$URL" ]; then
-    echo "Could not reach the release. If the repository is private, install GitHub CLI"
-    echo "(brew install gh), run: gh auth login, then run this script again."
-    exit 1
-  fi
-  curl -fL --progress-bar -o "$TMP/System-Sentinel.zip" "$URL"
-fi
-ZIP="$(ls "$TMP"/*.zip | head -1)"
-
-echo "== Installing to $APP"
-pkill -x SystemSentinel 2>/dev/null || true
-pkill -x CPUSentinel 2>/dev/null || true        # its name before 0.7.0
-rm -rf "/Applications/CPU Sentinel.app"
-ditto -x -k "$ZIP" "$TMP/unzipped"
-rm -rf "$APP"
-ditto "$(ls -d "$TMP"/unzipped/*.app | head -1)" "$APP"
-# Clear only the download quarantine flag, so it opens without asking.
-xattr -dr com.apple.quarantine "$APP"
-
-if [ -z "${SYSTEM_SENTINEL_NO_OPEN:-}" ]; then
-  echo "== Launching"
-  open "$APP"
-fi
-echo "Done: $(defaults read "$APP/Contents/Info" CFBundleShortVersionString). Look for the red chip in the menu bar."
-EOF
-chmod +x ~/install-system-sentinel.sh && ~/install-system-sentinel.sh
+curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/system-sentinel/main/install.sh -o ~/install-system-sentinel.sh && bash ~/install-system-sentinel.sh
 ```
 
-Run `~/install-system-sentinel.sh` again any time to update. You need macOS 14 or later, on an Apple chip (M1 or later) or an Intel Mac. The script checks first and says so if this Mac cannot run it; on an account that is not an administrator it installs to your own Applications folder.
+Run `bash ~/install-system-sentinel.sh` again any time to update. You need macOS 14 (Sonoma) or later, on an Apple chip (M1 or later) or an Intel Mac. The script checks first and says so if this Mac cannot run it, installs only an app signed by the publisher, and on an account that is not an administrator installs to your own Applications folder.
+
+**Or** download [System-Sentinel.dmg](https://github.com/andrewbakercloudscale/system-sentinel/releases/latest/download/System-Sentinel.dmg), open it and drag the app into Applications.
 Look for the red chip ![menu bar icon](docs/images/menubar-normal.png) in the menu bar.
 
 **For organisations:** updates from your own S3 bucket instead of GitHub, builds you sign with
@@ -107,7 +69,9 @@ System Sentinel answers each of those. It was built after a macOS energy logger
 
 | | |
 |---|---|
-| **Checkup: what's wrong, and the fix** | Found on its own, or picked from eleven symptoms (Slow or hot, Battery drains, Disk full, Wi-Fi or internet, Won't sleep, Mic or camera, App crashes or won't open, Bluetooth, Display or dock, iCloud stuck, Restarted by itself). Then the checks, performance first and security last, and the everyday restarts (sound, Bluetooth, Wi-Fi, Finder, iCloud sync). **Ignore** what is on purpose. |
+| **Checkup: what's wrong, and the fix** | Found on its own, or picked from twelve symptoms (Slow or hot, Battery drains, Disk full, Wi-Fi or internet, Won't sleep, Mic or camera, App crashes or won't open, Bluetooth, Display or dock, Video goes black, iCloud stuck, Restarted by itself). Then the checks, performance first and security last, and the everyday restarts (sound, Bluetooth, Wi-Fi, Finder, iCloud sync). **Ignore** what is on purpose. |
+| **Ask your AI assistant** | Ask Claude, Cursor or any MCP client "why is my Mac slow?" or "what is wrong with my network?" and it asks System Sentinel on your Mac. Read-only. IT gets the same for the whole fleet. [More below](#ask-your-ai-assistant-mcp). |
+| **ISP performance, for IT** | With fleet metrics on, each Mac reports which internet provider it is on, and the fleet console compares the providers: latency, packet loss, dropouts, DNS failures and busiest download and upload. [More below](#isp-performance). |
 | **Route test** | mtr-style, for a minute up to an hour: loss, delay and jitter at every hop, a chart of when it happened, and a report to send your provider. |
 | **Insights in plain English** | "WindowServer is busy because the screen is being captured", "Photos is analysing your library", "3 Chrome tab processes use 40% together". Click **More** to see what is happening, each process involved and who started it, and numbered steps to fix it. |
 | **One-click fixes** | Insights carry buttons that act, not just advise: **Quit Slack**, **Let the Mac sleep (stop 5 caffeinate)**, **Turn on Low Power Mode**, or the exact System Settings page. A minute after you quit or kill something it tells you what changed: "power 14 W → 6 W, about 4 hours more battery". |
@@ -190,20 +154,60 @@ In short:
 6. **Roll out:** a pilot of 10 to 20 Macs for a week, then waves of about 10%, 40% and the rest.
 
 What a Mac sends, and never sends (web addresses, window titles, file paths, command lines, the
-Wi-Fi network's name, IP addresses), anonymous IDs with support codes, costs, updates,
-troubleshooting and uninstall are all in the guide.
+Wi-Fi network's name, IP addresses other than the line's public address described below),
+anonymous IDs with support codes, costs, updates, troubleshooting and uninstall are all in the
+guide.
+
+### ISP performance
+
+Which internet provider is letting your people down? With fleet metrics on, every Mac reports
+the provider of the line it is on, by itself: the provider's name, its network (AS number) and
+the public address. Behind Zscaler it reports the real line underneath, not Zscaler's own
+address. The console's **ISP performance** page then compares the providers, day by day or hour
+by hour:
+
+- latency (median and worst 5%) and packet loss;
+- dropouts per 100 tests (tests where every packet was lost) and DNS failures per 100 lookups;
+- busiest download and upload: the 95th percentile of data the Macs actually moved, not a speed
+  test;
+- how many Macs and people use each provider, and each Mac's current provider and the ones it
+  used before.
+
+Use it to:
+
+- bring evidence to the table when you negotiate with your offices' providers;
+- advise people who work from home which providers hold up and which do not;
+- spot a provider's outage across many homes at once, before the tickets arrive;
+- show that a complaint is the line, not the Mac.
+
+It needs app 1.0.26 or later, fleet metrics set up, and `MetricsCollectNetwork` on (the
+default). The lookup and exactly what it sends are in
+[ENTERPRISE.md](docs/ENTERPRISE.md#data-collection-controls-fleet-metrics). The fleet MCP's
+`isp_performance` tool answers the same questions in plain English.
 
 Docs in this repository: [managed settings and network traffic](docs/ENTERPRISE.md),
 [rollout checklist](docs/ROLLOUT.md), [self-hosting: your own bucket, build and
-signature](docs/SELF-HOSTING.md). The fleet console's code (`metrics/`, with its full install
-guide `metrics/INSTALL-AWS.md`) is on the `metrics` branch for now, until it joins a release;
-fleet metrics need an app version that includes them (Settings shows a **Fleet metrics** card).
+signature](docs/SELF-HOSTING.md), [signing](docs/SIGNING.md). The fleet console's code is in
+`metrics/`, with its full install guide `metrics/INSTALL-AWS.md`. Its newest parts, the ISP
+performance page and the fleet MCP (`metrics/mcp/`), are on the `metrics` branch until they are
+merged. Fleet metrics need an app version that includes them (Settings shows a **Fleet
+metrics** card).
 
 ## Ask your AI assistant (MCP)
 
-System Sentinel ships an MCP server, so Claude, Cursor or any MCP client can ask your Mac what System
-Sentinel sees. It is read-only: it never kills, cleans or changes anything. Everything runs as you,
-no admin needed.
+Two MCP servers let an AI assistant (Claude, Cursor or any MCP client) answer in plain English
+from what System Sentinel measures. Both are read-only: they never kill, clean or change
+anything.
+
+### On your Mac: `sentinel-mcp`
+
+It ships inside the app, at `Contents/MacOS/sentinel-mcp`. Everything runs as you, no admin
+needed, and nothing leaves the Mac except what you send your assistant. Ask, for example:
+
+- "Why is my Mac slow?"
+- "What is using my battery?"
+- "My video calls keep freezing. Watch my network for a minute while I make it happen."
+- "What did System Sentinel kill or flag this week?"
 
 | Tool | What it answers |
 |---|---|
@@ -233,14 +237,38 @@ Claude Desktop (`~/Library/Application Support/Claude/claude_desktop_config.json
 { "mcpServers": { "system-sentinel": { "command": "/Applications/System Sentinel.app/Contents/MacOS/sentinel-mcp" } } }
 ```
 
-Try one tool from Terminal: `".../sentinel-mcp" --call why_is_it_slow`. For the fleet console there is a
-second MCP server, [metrics/mcp](metrics/mcp/README.md).
+Try one tool from Terminal: `".../sentinel-mcp" --call why_is_it_slow`.
+
+### For IT, the whole fleet: the fleet MCP
+
+`metrics/mcp/fleet_mcp.py` (on the `metrics` branch, with its README) asks your fleet console
+the same way. It signs in with your own AWS identity and calls the console's API function
+directly (`aws lambda invoke`): no new web address, no password, Python 3 and the AWS CLI only.
+Only console admins should have the AWS permissions it needs. Ask, for example:
+
+- "How is the fleet doing this week, and who is struggling most?"
+- "Is anything on fire right now?"
+- "Which internet provider has the most dropouts this month?"
+- "What did Thandi's network check find?"
+
+| Tool | What it answers |
+|---|---|
+| `fleet_summary` | Macs, average score and change, struggling Macs, points lost by cause, each office or department, the 10 worst |
+| `struggling_macs` | The worst Macs, or the worst for one cause (memory, processor, heat, Wi-Fi, office network, internet, name lookups) |
+| `urgent_now` | Macs far below their usual in the last minutes, and apps crashing now |
+| `find_mac` | A person's Mac by part of their name or serial |
+| `mac_detail` | One Mac: score and causes, worst days, heaviest apps, crashes, process storms, recent changes |
+| `apps` | The heaviest apps, the ones crashing on the most Macs, process storms |
+| `security_tools` | What each security tool costs the Macs, versions, Macs with two or more |
+| `network` | Internet and office network round trip, loss, speed, DNS and Wi-Fi by office or department |
+| `isp_performance` | Internet providers compared: latency, loss, dropouts, DNS failures, busiest download and upload, Macs and people on each, over time, and which provider each Mac is on |
+| `network_diagnostics` | The "Diagnose my network" checks people ran, newest first, and one in full |
 
 ## Things to know
 
 **Figures**
 
-- **History is kept 7 days by default**, 14 or 28 in Settings. "Last 30 days" views use what is kept.
+- **History is kept 90 days by default**; 7, 14 or 28 in Settings. After a week, hourly app history folds the smallest apps into "Other apps"; after 28 days, memory and power keep one reading per 10 minutes.
 - **Power per app is an estimate.** The Mac measures only its total draw. Each hour, the draw
   above idle (2.5 W for screen and idle chip) is split between apps by their Energy Impact.
 - **Swap per app includes compressed memory.** macOS reports how much of an app's memory is
@@ -253,7 +281,7 @@ second MCP server, [metrics/mcp](metrics/mcp/README.md).
 
 **Installing and updating**
 
-- **Signed with a Developer ID and notarised by Apple** from 1.0.14 on. Copies of 1.0.13 and
+- **Signed with a Developer ID** (Developer ID Application: Andrew Baker, Team ID `6FFVAKTKNB`) **and notarised by Apple** from 1.0.14 on. Copies of 1.0.13 and
   older refuse it as an update, because the signer changed: install it once with the line above,
   the .dmg or the .pkg. macOS may ask again for permissions such as Full Disk Access.
 - **Updates install only from the same signer** as the copy already installed, and never
@@ -290,13 +318,16 @@ second MCP server, [metrics/mcp](metrics/mcp/README.md).
 
 ## Privacy
 
-Nothing about you, your files or your apps is uploaded, and there is no tracking. History
-stays in `~/Library/Application Support/SystemSentinel/`. To test the connection the app itself
-pings 1.1.1.1 every 3 minutes, looks up www.apple.com and loads captive.apple.com every 10
-minutes, checks the certificates of github.com, npm and PyPI every 30 minutes, and asks GitHub
-for updates. The speed test, route test and DNS map contact Apple, Cloudflare, Google and
-Zscaler only when you run them. **Explain** opens ChatGPT with a prompt describing the process
-and your Mac, so OpenAI receives it. [Details](docs/guide.md#files-and-privacy).
+Nothing about you, your files or your apps is uploaded, and there is no tracking, unless your
+organisation turns on fleet metrics, which go only to its own AWS account. History stays in
+`~/Library/Application Support/SystemSentinel/`. To test the connection the app itself pings
+1.1.1.1 every 3 minutes, asks your DNS servers about www.apple.com and one made-up name and
+loads captive.apple.com every 10 minutes, checks the certificates of github.com, npm and PyPI
+every 30 minutes, and asks GitHub for updates every 6 hours. The speed test, route test and DNS
+map contact Apple, Cloudflare, Google, Zscaler and Team Cymru only when you run them.
+**Explain** copies a prompt describing the process and your Mac and opens ChatGPT; OpenAI
+receives it only if you paste and send it. Every destination, for IT:
+[ENTERPRISE.md](docs/ENTERPRISE.md#network-traffic). [Details](docs/guide.md#files-and-privacy).
 
 ## Uninstall
 
@@ -314,13 +345,14 @@ Diagnostics, Reset all settings…**.
 ## Development
 
 ```bash
-swift test                     # 296 tests, including a real CPU burner that must be flagged and killed
+swift test                     # the tests, including a real CPU burner that must be flagged and killed
 swift build                    # debug build
-bash scripts/build-app.sh      # test, build, bundle, install, launch
-bash scripts/release.sh        # zip and .dmg in dist/; signs and notarises
-                               # when DEVELOPER_ID and NOTARY_PROFILE are set
-bash scripts/publish-release.sh NOTES.md  # release.sh, then tag, push and publish all, and the .dmg files to S3
-                               # three files, and check the website's .dmg link serves it
+bash scripts/build-app.sh      # test, build, bundle, install to ~/Applications, launch
+bash scripts/release.sh        # universal zip, .dmg and .pkg in dist/, signed with the publisher's
+                               # Developer ID and notarised (docs/SIGNING.md)
+bash scripts/publish-release.sh NOTES.md  # release.sh, a 60 s live test, then tag, push, publish the zip,
+                               # both .dmg files, the .pkg and SHA256SUMS, check the website's
+                               # .dmg link serves it, and copy the .dmg files to S3
 bash scripts/publish-s3.sh --bucket B --region R  # a release to an organisation's own bucket (docs/SELF-HOSTING.md)
 bash scripts/build-on-device.sh  # compile and install on this Mac, ad-hoc or SIGN_IDENTITY signed
 ```

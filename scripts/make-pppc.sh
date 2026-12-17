@@ -5,9 +5,9 @@
 #   bash scripts/make-pppc.sh                               # build/System Sentinel.app
 #   bash scripts/make-pppc.sh "/Applications/System Sentinel.app" --full-disk-access
 #
-# Writes dist/SystemSentinel-Privacy.mobileconfig. Works with today's self-signed builds (the
-# requirement names the certificate) and with Developer ID builds (it names the Team ID):
-# make a new one after the switch, since the old one will not match the new signer.
+# Writes dist/SystemSentinel-Privacy.mobileconfig. Works with Developer ID builds (1.0.14 on: the
+# requirement names the Team ID) and with self-signed ones (it names the certificate). A profile
+# made from a build with another signer does not match: make a new one after any signer change.
 #
 # Approves Apple Events to Finder (empty the Trash), Google Chrome (its tabs) and System
 # Events (bring a Chrome tab forward). Never Terminal: approving it would let the app run any
