@@ -10,7 +10,7 @@ const REPORT_TABS = [
   ["refresh", "Inventory and ordering", () => refreshView()],
   ["issues", "Issues", () => issuesView()],
   ["network", "Network", () => networkView()],
-  ["isp", "Internet providers", () => ispView()],
+  ["isp", "ISP performance", () => ispView()],
   ["apps", "Apps", () => { appsTab = "usage"; return appsView(); }],
   ["processes", "Processes", () => processesView()],
   ["security", "Security", () => securityView()],

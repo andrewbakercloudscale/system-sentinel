@@ -47,7 +47,7 @@ async function ispView() {
   const worstDrop = [...tested].sort((a, b) => b.drop - a.drop)[0];
   const totalMacs = new Set(macs.map(x => x.serial)).size;
 
-  view().innerHTML = pageHead("Internet providers", `Each internet provider (ISP) the Macs used, against the others, ${hourly ? "hour by hour" : "day by day"} over ${periodText()}. Each Mac looks up the provider of the line it is on. Times in ${esc(tz())}.`) + (summary.length ? `
+  view().innerHTML = pageHead("ISP performance", `Each internet provider (ISP) the Macs used, against the others, ${hourly ? "hour by hour" : "day by day"} over ${periodText()}. Each Mac looks up the provider of the line it is on. Times in ${esc(tz())}.`) + (summary.length ? `
     <div class="grid g4">
       <div class="card kpi tone-accent"><div class="l">Providers seen</div><div class="v">${summary.length}</div><div class="s">Used by ${totalMacs} Mac${totalMacs === 1 ? "" : "s"} in ${periodText()}</div></div>
       <div class="card kpi"><div class="l">Lowest latency</div><div class="v" style="font-size:22px">${best ? esc(best.isp) : "–"}</div><div class="s">${best ? `Median ${f0(best.lat)} ms to the internet, on ${best.macs} Mac${best.macs === 1 ? "" : "s"}` : "Not enough tests yet (10 per provider)"}</div></div>
