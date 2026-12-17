@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 880" width="1240" height="880" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" role="img" aria-label="System Sentinel Fleet architecture">
+<title>System Sentinel Fleet architecture</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker>
+<style>.title{font-size:20px;font-weight:700;fill:#0f172a}.h{font-size:13px;font-weight:700;fill:#0f766e;letter-spacing:.04em;text-transform:uppercase}.b{font-size:13px;font-weight:600;fill:#92400e}.t{font-size:14px;font-weight:700;fill:#0f172a}.s{font-size:12px;fill:#475569}.l{font-size:12px;font-weight:600;fill:#1e293b}</style></defs>
+<rect width="1240" height="880" fill="#f8fafc"/>
+<text x="20" y="32" class="title">System Sentinel Fleet: how the cloud installation fits together</text>
+<rect x="260" y="50" width="740" height="810" rx="16" fill="#fffbeb" stroke="#d97706" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="276" y="74" class="b">Your AWS account, one region (for example af-south-1). One CloudFormation stack.</text>
+<text x="20" y="74" class="h">Your company's Macs</text>
+<rect x="20" y="90" width="210" height="120" rx="10" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.5"/>
+<text x="32" y="112" class="t">MDM</text>
+<text x="32" y="131" class="s">Jamf, Intune, Kandji and others</text>
+<text x="32" y="147" class="s">Pushes the settings, the</text>
+<text x="32" y="163" class="s">device certificate and the</text>
+<text x="32" y="179" class="s">privacy profile</text>
+<rect x="20" y="260" width="210" height="150" rx="10" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.5"/>
+<text x="32" y="282" class="t">Each Mac</text>
+<text x="32" y="301" class="s">System Sentinel app</text>
+<text x="32" y="317" class="s">Measures every 2 minutes</text>
+<text x="32" y="333" class="s">Holds a device certificate</text>
+<text x="32" y="349" class="s">(name = serial number)</text>
+<text x="32" y="365" class="s">Uploads only its own file</text>
+<polyline points="125,210 125,258" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="132" y="240" class="l">profiles</text>
+<text x="276" y="100" class="h">1 · Collect</text>
+<rect x="285" y="110" width="190" height="110" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="297" y="132" class="t">IAM Roles Anywhere</text>
+<text x="297" y="151" class="s">Trusts your MDM's CA</text>
+<text x="297" y="167" class="s">Swaps the certificate for</text>
+<text x="297" y="183" class="s">1-hour credentials that can</text>
+<text x="297" y="199" class="s">only write this Mac's file</text>
+<rect x="510" y="100" width="230" height="230" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="522" y="122" class="t">S3 data bucket</text>
+<text x="522" y="141" class="s">Encrypted, HTTPS only,</text>
+<text x="522" y="157" class="s">no public access</text>
+<text x="522" y="173" class="s"></text>
+<text x="522" y="189" class="s"> raw/  uploads, kept 7 days</text>
+<text x="522" y="205" class="s"> merged/  1-minute files, recent</text>
+<text x="522" y="221" class="s"> pq/  Parquet, by hour and day</text>
+<text x="522" y="237" class="s"> roll/  a row per Mac per day</text>
+<text x="522" y="253" class="s"> directory/  the people list</text>
+<text x="522" y="269" class="s"> cache/  answers, 10 minutes</text>
+<text x="522" y="285" class="s"> netdiag/  network checks, 90 days</text>
+<text x="522" y="307" class="s"> Kept if the stack is deleted</text>
+<rect x="775" y="100" width="200" height="95" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="787" y="122" class="t">Merge job · Lambda</text>
+<text x="787" y="141" class="s">Joins raw/ into 1-minute files;</text>
+<text x="787" y="157" class="s">finished hours and days become</text>
+<text x="787" y="173" class="s">Parquet in pq/, days roll/</text>
+<rect x="775" y="225" width="200" height="60" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="787" y="247" class="t">EventBridge schedule</text>
+<text x="787" y="266" class="s">Runs the merge every 5 min</text>
+<polyline points="230,290 285,200" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="290" y="244" class="l">1 certificate → 1-hour credentials</text>
+<polyline points="230,330 508,300" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="300" y="312" class="l">2 upload to raw/</text>
+<polyline points="875,225 875,197" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/>
+<polyline points="740,135 773,135" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/>
+<polyline points="775,165 742,165" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="1020" y="320" width="200" height="120" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.5"/>
+<text x="1032" y="342" class="t">Your admin's Mac</text>
+<text x="1032" y="361" class="s">setup-aws.sh builds and</text>
+<text x="1032" y="377" class="s">updates everything</text>
+<text x="1032" y="393" class="s">make-setup.sh writes the</text>
+<text x="1032" y="409" class="s">MDM profiles</text>
+<polyline points="1020,385 742,312" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="840" y="392" class="l">people list → directory/</text>
+<text x="276" y="380" class="h">2 · Query</text>
+<text x="285" y="408" class="s">Athena reads recent merged/,</text><text x="285" y="424" class="s">then pq/, roll/ and directory/.</text><text x="285" y="440" class="s">No database server to run.</text>
+<rect x="510" y="365" width="230" height="85" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="522" y="387" class="t">Athena + Glue</text>
+<text x="522" y="404" class="s">reports, reports_pq, macday,</text>
+<text x="522" y="420" class="s">appday, directory</text>
+<text x="522" y="438" class="s">10 GB scan limit per query</text>
+<polyline points="625,332 625,363" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="276" y="500" class="h">3 · Console</text>
+<rect x="510" y="475" width="230" height="85" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="522" y="497" class="t">Console API · Lambda</text>
+<text x="522" y="516" class="s">A fixed set of queries; answers</text>
+<text x="522" y="532" class="s">kept 10 min. No SQL from browsers</text>
+<polyline points="625,475 625,452" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="510" y="600" width="230" height="70" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="522" y="622" class="t">API Gateway (HTTP API)</text>
+<text x="522" y="641" class="s">/api and /auth, signed-in only</text>
+<polyline points="625,600 625,562" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="285" y="600" width="190" height="70" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="297" y="622" class="t">Sign-in · Lambda</text>
+<text x="297" y="641" class="s">Passkeys, invite links,</text>
+<text x="297" y="657" class="s">6-digit emailed codes</text>
+<polyline points="510,635 477,635" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="285" y="690" width="190" height="40" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="297" y="712" class="t">DynamoDB</text>
+<text x="380" y="716" class="s">users, passkeys</text>
+<rect x="285" y="740" width="190" height="40" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="297" y="762" class="t">Secrets Manager</text>
+
+<rect x="285" y="790" width="190" height="55" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="297" y="812" class="t">SES</text>
+<text x="297" y="831" class="s">emails sign-in codes</text>
+<polyline points="380,670 380,688" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/>
+<line x1="275" y1="635" x2="275" y2="817" stroke="#334155" stroke-width="1.5"/><line x1="275" y1="760" x2="283" y2="760" stroke="#334155" stroke-width="1.5" marker-end="url(#a)"/><line x1="275" y1="817" x2="283" y2="817" stroke="#334155" stroke-width="1.5" marker-end="url(#a)"/><line x1="275" y1="635" x2="285" y2="635" stroke="#334155" stroke-width="1.5"/>
+<rect x="775" y="600" width="200" height="70" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="787" y="622" class="t">CloudFront</text>
+<text x="787" y="641" class="s">HTTPS, strict security headers</text>
+<text x="787" y="657" class="s">/api/* and /auth/* to the API</text>
+<polyline points="775,635 742,635" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="775" y="700" width="200" height="60" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="787" y="722" class="t">S3 site bucket (private)</text>
+<text x="787" y="741" class="s">The console's web pages</text>
+<polyline points="875,670 875,698" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="775" y="785" width="200" height="60" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="787" y="807" class="t">ACM certificate</text>
+<text x="787" y="826" class="s">us-east-1, for your address</text>
+<line x1="875" y1="760" x2="875" y2="783" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="1020" y="580" class="h">Your IT team</text>
+<rect x="1020" y="600" width="200" height="90" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.5"/>
+<text x="1032" y="622" class="t">Web browser</text>
+<text x="1032" y="641" class="s">Invited people only</text>
+<text x="1032" y="657" class="s">Signs in over HTTPS</text>
+<text x="1032" y="673" class="s">No passwords</text>
+<polyline points="1020,635 977,635" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="1020" y="740" class="s">Nothing about your Macs</text><text x="1020" y="756" class="s">leaves your AWS account.</text>
+</svg>

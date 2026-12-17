@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>System Sentinel MDM checklist</title>
+<style>
+@page { size: A4; margin: 10mm 11mm 9mm; }
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { font-family: -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 9.2pt; line-height: 1.26; color: #111827; margin: 0; }
+@media screen { body { max-width: 188mm; margin: 0 auto; padding: 10mm 0; } }
+header { background: #0b2545; color: #fff; padding: 3mm 4mm; display: flex; justify-content: space-between; align-items: flex-end; }
+header h1 { margin: 0; font-size: 15pt; }
+header .meta { font-size: 9.5pt; text-align: right; color: #e2e8f0; }
+.cols { columns: 2; column-gap: 6mm; margin-top: 3mm; }
+h2 { font-size: 10.5pt; color: #fff; background: #0f766e; margin: 0 0 1.2mm; padding: 1mm 2mm; break-after: avoid; }
+.blk { break-inside: avoid; margin-bottom: 2.2mm; }
+.item { display: grid; grid-template-columns: 5mm 1fr; margin-bottom: 1mm; }
+.cb { width: 3.4mm; height: 3.4mm; border: 1.4px solid #0b2545; margin-top: .4mm; }
+code { font-family: "SF Mono", Menlo, monospace; font-size: 8.4pt; background: #eef2f6; padding: 0 .7mm; color: #0f172a; }
+b { color: #0b2545; }
+.dec { font-size: 8.4pt; font-weight: 700; color: #78350f; background: #fef3c7; border: 1px solid #f59e0b; padding: 0 1mm; border-radius: 4px; white-space: nowrap; }
+footer { margin-top: 1mm; font-size: 9pt; color: #1f2937; border-top: 1px solid #cbd5e1; padding-top: 1.5mm; display: flex; justify-content: space-between; }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>System Sentinel: MDM checklist</h1><div style="font-size:10pt;color:#99f6e4">For any MDM · app 1.0.29 · Fleet Manager in your AWS account</div></div>
+  <div class="meta">Prepared by CloudScale Consulting<br>17 December 2026</div>
+</header>
+
+<div class="cols">
+
+<div class="blk"><h2>1. Before you start</h2>
+<div class="item"><span class="cb"></span><span>Macs on <b>macOS 14</b> or later (Apple chip or Intel).</span></div>
+<div class="item"><span class="cb"></span><span>Security and privacy have reviewed the guide's section 7 and settled the choices in section 1 (we recommend <b>named Macs</b>).</span></div>
+<div class="item"><span class="cb"></span><span>Cloud team has built the console (guide Part B) and handed over <code>SystemSentinel-Metrics.mobileconfig</code> from <code>make-setup.sh</code>.</span></div>
+<div class="item"><span class="cb"></span><span>App owner named. Pilot group of 10 to 20 Macs created (several offices, plus home workers).</span></div>
+</div>
+
+<div class="blk"><h2>2. Settings profile</h2>
+<div class="item"><span class="cb"></span><span>Start from <code>docs/SystemSentinel-Managed.mobileconfig</code>. <code>PayloadOrganization</code> = your organisation.</span></div>
+<div class="item"><span class="cb"></span><span><code>OrganizationName</code> = your organisation; <code>SupportContact</code> = service desk address.</span></div>
+<div class="item"><span class="cb"></span><span><b>Updates</b> <span class="dec">decision</span>: MDM installs them → <code>DisableSelfUpdate</code> true; Macs update themselves → false plus <code>UpdateURL</code> = your bucket.</span></div>
+<div class="item"><span class="cb"></span><span><b>true:</b> <code>DisableExplain</code>, <code>DisablePublicDNSLookups</code>, <code>DisableAdminActions</code>.</span></div>
+<div class="item"><span class="cb"></span><span><b>false:</b> <code>DisableProcessControl</code>, <code>PacketCapture</code>, <code>DisableISPLookup</code>.</span></div>
+<div class="item"><span class="cb"></span><span><code>InternalDomains</code> = your internal DNS suffixes (replace <code>corp.example.com</code>).</span></div>
+<div class="item"><span class="cb"></span><span><b>Delete every <code>Metrics…</code> key</b> from this profile: they live in the fleet metrics profile only.</span></div>
+<div class="item"><span class="cb"></span><span>Keep the login item payload (app and capture helper rules).</span></div>
+</div>
+
+<div class="blk"><h2>3. Privacy (PPPC) profile</h2>
+<div class="item"><span class="cb"></span><span>On a Mac with 1.0.29 installed: <code>bash scripts/make-pppc.sh "/Applications/System Sentinel.app"</code>.</span></div>
+<div class="item"><span class="cb"></span><span>No <code>--full-disk-access</code> unless decided. Never approve Terminal.</span></div>
+</div>
+
+<div class="blk"><h2>4. Certificate profile (SCEP / MDM PKI)</h2>
+<div class="item"><span class="cb"></span><span>Subject <code>CN=</code> the MDM's serial variable only (Jamf <code>$SERIALNUMBER</code>, Intune <code>{{SerialNumber}}</code>).</span></div>
+<div class="item"><span class="cb"></span><span>Key usage Digital signature; EKU Client Authentication <code>1.3.6.1.5.5.7.3.2</code>.</span></div>
+<div class="item"><span class="cb"></span><span><b>Allow all apps access</b> to the private key: on. Key not extractable.</span></div>
+<div class="item"><span class="cb"></span><span>Issued by the CA the Cloud team gave <code>--ca-cert</code>. CA refuses a cert in another Mac's name.</span></div>
+</div>
+
+<div class="blk"><h2>5. Fleet metrics profile</h2>
+<div class="item"><span class="cb"></span><span>Made with <code>make-setup.sh --mdm YOUR-MDM</code>. Upload unchanged (Intune: Custom profile, channel Device). <code>MetricsAnonymous</code> <b>false</b> (named Macs, recommended).</span></div>
+<div class="item"><span class="cb"></span><span><code>MetricsCertificateIssuer</code> matches the issuing CA's CN exactly.</span></div>
+</div>
+
+<div class="blk"><h2>6. Package</h2>
+<div class="item"><span class="cb"></span><span>Download <code>System-Sentinel-1.0.29.pkg</code> and <code>SHA256SUMS-1.0.29.txt</code> from the GitHub releases page.</span></div>
+<div class="item"><span class="cb"></span><span><code>shasum -a 256</code> matches. <code>pkgutil --check-signature</code> names <b>Developer ID Installer: Andrew Baker (6FFVAKTKNB)</b>. <code>spctl -a -vvv -t install</code> says accepted, Notarized Developer ID.</span></div>
+<div class="item"><span class="cb"></span><span>Upload to MDM (Intune: macOS LOB app). Never deploy below 1.0.14.</span></div>
+</div>
+
+<div class="blk"><h2>7. Scope and order</h2>
+<div class="item"><span class="cb"></span><span>All five items scoped to the <b>same pilot group</b>. Profiles first, the .pkg last.</span></div>
+<div class="item"><span class="cb"></span><span>Each later wave only widens the scope. Nothing changes in AWS.</span></div>
+</div>
+
+<div class="blk"><h2>8. Pilot checks (one week)</h2>
+<div class="item"><span class="cb"></span><span>Purple "Managed by" tag with your name; About lists what IT turned off.</span></div>
+<div class="item"><span class="cb"></span><span>Red chip in the menu bar after restart. No privacy prompts.</span></div>
+<div class="item"><span class="cb"></span><span>No EDR or Zscaler alerts (else allow-list bundle id <code>consulting.cloudscale.systemsentinel</code>, Team ID <code>6FFVAKTKNB</code>).</span></div>
+<div class="item"><span class="cb"></span><span>Settings → Fleet metrics: no error, recent send. Mac appears in the console under its person.</span></div>
+<div class="item"><span class="cb"></span><span>Network allows <code>ip.zscaler.com</code>, <code>1.1.1.1/cdn-cgi/trace</code>, DNS TXT <code>*.asn.cymru.com</code>. After a day: ISP page lists real providers; its "no provider" card is empty.</span></div>
+<div class="item"><span class="cb"></span><span>Battery life unchanged; no service desk complaints.</span></div>
+</div>
+
+<div class="blk"><h2>9. Waves and running</h2>
+<div class="item"><span class="cb"></span><span>Wave 1: about 10% (200 Macs). Wait two working days; check the desk queue.</span></div>
+<div class="item"><span class="cb"></span><span>Cloud team raises AWS Roles Anywhere quota <code>L-A9D9612A</code> before the last wave.</span></div>
+<div class="item"><span class="cb"></span><span>Wave 2: about 40%. Wave 3: everyone else.</span></div>
+<div class="item"><span class="cb"></span><span>Service desk note sent (what it is, what it sends, <b>Copy for support</b>).</span></div>
+<div class="item"><span class="cb"></span><span>Each release: test on a few Macs, verify hash and signature, then update the package in MDM (or the update bucket).</span></div>
+</div>
+
+<div class="blk"><h2>If something goes wrong</h2>
+<div class="item"><span class="cb"></span><span>Stop reporting: remove the fleet metrics profile, or set <code>MetricsPaused</code> true.</span></div>
+<div class="item"><span class="cb"></span><span>Error -25308: turn on "Allow all apps access" in the certificate profile.</span></div>
+<div class="item"><span class="cb"></span><span>Remove app: script <code>pkill -x SystemSentinel; rm -rf "/Applications/System Sentinel.app"</code>, then remove profiles.</span></div>
+</div>
+
+</div>
+<footer><span>Details: the Rollout Guide, Part A, B10 to B12 and section 8</span><span>Replace placeholders with your values</span></footer>
+</body>
+</html>

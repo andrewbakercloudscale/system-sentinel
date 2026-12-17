@@ -1,0 +1,1009 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>System Sentinel enterprise rollout guide</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ============================ COVER ============================ -->
+<section class="cover">
+  <div class="client">Enterprise rollout guide</div>
+  <h1>System Sentinel<br>rollout and configuration guide</h1>
+  <div class="sub">How to deploy System Sentinel to your Macs through MDM, and run the fleet console (Fleet Manager) in your own AWS account. Examples use the Cape Town region (af-south-1); any AWS region works.</div>
+  <table>
+    <tr><td>App version</td><td>1.0.29</td></tr>
+    <tr><td>Updated</td><td>17 December 2026</td></tr>
+    <tr><td>For</td><td>Any organisation rolling out System Sentinel and Fleet Manager</td></tr>
+    <tr><td>Audience</td><td>Mac/MDM team, Cloud (AWS) team, Security and privacy, Service desk</td></tr>
+  </table>
+  <div class="band"></div>
+  <div class="foot"><b>Prepared by CloudScale Consulting</b><br>Companion document: the one-page MDM checklist
+    <div class="web-only dl">
+      <a class="dlbtn" href="System-Sentinel-Rollout-Guide.pdf">Download this guide (PDF)</a>
+      <a class="dlbtn" href="checklist.html">One-page MDM checklist</a>
+      <a class="dlbtn" href="System-Sentinel-MDM-Checklist.pdf">Checklist (PDF)</a>
+      <a class="dlbtn alt" href="https://github.com/andrewbakercloudscale/system-sentinel">Source on GitHub</a>
+    </div></div>
+</section>
+
+<!-- ============================ CONTENTS ============================ -->
+<section>
+  <h1>Contents</h1>
+  <div class="toc">
+    <div><b>1. Summary</b> (one page)</div>
+    <div><b>2. Highlights</b>: ISP performance, AI assistants</div>
+    <div><b>3. Prerequisites</b></div>
+    <div><b>Part A. The Mac app</b><br>A1 Download and check the signature · A2 Package · A3 Settings profile · A4 Privacy profile · A5 Login item and packet capture · A6 Zscaler and endpoint security · A7 Pilot and waves · A8 Updates · A9 Rollback and removal</div>
+    <div><b>Part B. The fleet console in your AWS account</b><br>B1 What gets installed · B2 AWS preparation · B3 Deploy · B4 Options · B5 Certificate authority · B6 DNS and mail · B7 Check the install · B8 Invite people · B9 People directory · B10 Fleet metrics profile and certificate · B11 What IT pushes · B12 Staged rollout and quotas · B13 Retention · B14 Costs · B15 Updating the console</div>
+    <div><b>Part C. Using it</b><br>C1 The Mac app · C2 The console · C3 ISP performance in detail · C4 Setting up the AI assistants (MCP)</div>
+    <div><b>7. Security and privacy</b> (for your security team)</div>
+    <div><b>8. Pilot acceptance checks and troubleshooting</b></div>
+    <div><b>9. Appendix</b>: every managed key; commands cheat sheet; versions</div>
+  </div>
+
+  <h3>How to read this guide</h3>
+  <ul>
+    <li><span class="tag dec">Your decision</span> marks a choice you make as you install. Each one has our recommendation and the reason. Section 1 lists them all.</li>
+    <li>Values in <code>CAPITALS</code> and names under <code>corp.example</code> are placeholders. Replace them with your own. This guide does not contain your real domains, accounts or addresses.</li>
+    <li>"The Mac app" is System Sentinel on each Mac. "The console" is System Sentinel Fleet, the web console in your AWS account. "MCP" is the standard way an AI assistant (Claude, Cursor and others) asks a tool for information.</li>
+    <li>Every statement comes from the product documentation and code at version 1.0.29. Where something has not been tested yet, the guide says so.</li>
+  </ul>
+
+  <div class="box note">
+    <h4>Status of the parts</h4>
+    <ul>
+      <li><b>The Mac app</b> is released on GitHub (version 1.0.29). It is signed with a Developer ID and notarised by Apple.</li>
+      <li><b>The fleet console</b>, the ISP performance page and the fleet MCP are on the <code>metrics</code> branch of the same repository until they are merged. You deploy the console from that branch.</li>
+      <li>The Mac's certificate sign-in to AWS has been tested in af-south-1 (12 December 2026) with test and pilot certificate authorities. It has <b>not yet been run with a certificate issued by an MDM</b>. Your pilot may be among the first. Plan for that in the pilot (section 8).</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ============================ 1. SUMMARY ============================ -->
+<section class="part summary">
+  <p class="kicker">Section 1</p>
+  <h1>Summary</h1>
+
+  <p><b>System Sentinel</b> is a menu bar app for macOS. It finds what is wrong with a Mac (hot, short of memory, battery draining, disk filling, apps crashing, network trouble), says why in plain English, and offers the fix. It changes nothing unless the person asks. Optionally, each Mac sends a small performance report to <b>your own AWS account</b> (af-south-1), where a web console shows IT how the whole fleet is doing.</p>
+
+  <h3>What you get</h3>
+  <div class="grid4">
+    <div class="card"><h4>Self-help on each Mac</h4><p>Checkup with fix buttons; network reports for the service desk.</p></div>
+    <div class="card"><h4>Fleet console</h4><p>Each Mac's experience score and its cause; who to call; what to order.</p></div>
+    <div class="card"><h4>ISP performance</h4><p>Home and office providers compared. Works behind Zscaler.</p></div>
+    <div class="card"><h4>AI assistants (MCP)</h4><p>One on each Mac, one for IT. Both read-only.</p></div>
+  </div>
+
+  <h3>The rollout in 5 phases</h3>
+  <table>
+    <thead><tr><th style="width:4%">#</th><th style="width:17%">Phase</th><th style="width:45%">What happens</th><th style="width:18%">Who</th><th style="width:16%">Done when</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td><b>Decide and review</b></td><td>Security reviews section 7; you make the remaining choices below and name an app owner.</td><td>Security, IT lead</td><td>Choices written down</td></tr>
+      <tr><td>2</td><td><b>Build the console</b></td><td>Enable af-south-1; run <code>setup-aws.sh</code>; DNS records; invite admins; people list.</td><td>Cloud team, DNS owner</td><td>Section B7 passes</td></tr>
+      <tr><td>3</td><td><b>Prepare MDM</b></td><td>Settings, privacy, certificate (SCEP) and fleet metrics profiles; the signed .pkg.</td><td>MDM team, PKI owner</td><td>Scoped to the pilot</td></tr>
+      <tr><td>4</td><td><b>Pilot</b></td><td>10 to 20 Macs for one week, several offices and home workers.</td><td>MDM team, service desk</td><td>Section 8 passes</td></tr>
+      <tr><td>5</td><td><b>Waves, then run</b></td><td>About 10% (200 Macs), then 40%, then everyone. Then each release through MDM.</td><td>MDM team, app owner</td><td>All Macs reporting</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Our recommendations</h3>
+  <table>
+    <thead><tr><th style="width:34%">Topic</th><th style="width:66%">Recommendation</th></tr></thead>
+    <tbody>
+      <tr><td>Fleet metrics and the console</td><td class="rec">On (Part B)</td></tr>
+      <tr><td>MDM</td><td class="rec">Any MDM that pushes custom profiles, SCEP certificates and a signed .pkg: Jamf, Intune, Kandji/Iru, Mosyle, Workspace ONE (B10 gives each one's steps)</td></tr>
+      <tr><td>Named or anonymous Macs</td><td class="rec">Named. Keep <code>MetricsAnonymous</code> <code>false</code>: anonymous Macs cannot be matched to a person, office or support call, so the console loses most of its value (B10)</td></tr>
+      <tr><td>The line's provider and public IP</td><td class="rec">Send it: <code>MetricsCollectNetwork</code> <code>true</code>, <code>DisableISPLookup</code> <code>false</code>, after your privacy check (7.4)</td></tr>
+      <tr><td>Staff using <code>sentinel-mcp</code> with AI assistants</td><td class="rec">Allow it, per your AI policy (C4)</td></tr>
+      <tr><td>Network rules for the provider lookup</td><td class="rec">Allow <code>https://ip.zscaler.com</code>, <code>https://1.1.1.1/cdn-cgi/trace</code> and DNS TXT to <code>*.asn.cymru.com</code>. The console's ISP page and the app both say when a Mac is blocked (A6)</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Choices you make as you install (our recommendation, reasons in the section named)</h3>
+  <table>
+    <thead><tr><th style="width:29%">Choice</th><th style="width:21%">Recommendation</th><th style="width:29%">Choice</th><th style="width:21%">Recommendation</th></tr></thead>
+    <tbody>
+      <tr><td>Who installs updates: MDM, or the Macs themselves</td><td class="rec">Either works (A8)</td><td>AWS retention: reports / raw / checks</td><td class="rec">760 / 7 / 90 days (B13)</td></tr>
+      <tr><td>App owner</td><td class="rec">Named at install (Prerequisites)</td><td>Certificate authority for the Macs</td><td class="rec">Your MDM's SCEP or PKI (B5)</td></tr>
+      <tr><td>Full Disk Access?</td><td class="rec">No (A4)</td><td>Console address, mail sender</td><td class="rec">Your domain; the support lead invites the rest (B8)</td></tr>
+      <tr><td>Let people quit their own runaway apps?</td><td class="rec">Yes (A3)</td><td>Service desk contact; internal DNS suffixes</td><td class="rec">Your values (A3)</td></tr>
+      <tr><td>Packet capture helper?</td><td class="rec">Off (A5)</td><td></td><td></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ============================ 2. HIGHLIGHTS ============================ -->
+<section class="part">
+  <p class="kicker">Section 2</p>
+  <h1>Highlights</h1>
+
+  <h2>ISP performance: which internet providers serve your people well</h2>
+  <p>With fleet metrics on, every Mac (app 1.0.26 or later) reports the internet provider of the line it is on: the provider's name, its network (AS number) and the line's public IP address. Nobody runs anything; there is no extra agent and no speed test. The console's <b>ISP performance</b> page compares the providers, hour by hour for the last 24 hours, or day by day.</p>
+
+  <table>
+    <thead><tr><th style="width:28%">Measure on the page</th><th style="width:52%">What it counts</th><th style="width:20%">Better is</th></tr></thead>
+    <tbody>
+      <tr><td>Latency</td><td>Median round trip from the Mac to the internet, in milliseconds; also the worst 5%</td><td>Lower</td></tr>
+      <tr><td>Packet loss</td><td>Average share of test packets to the internet that were lost, %</td><td>Lower</td></tr>
+      <tr><td>Dropouts</td><td>Internet tests where every packet was lost (the line was down), per 100 tests</td><td>Lower</td></tr>
+      <tr><td>DNS failures</td><td>Name lookups that failed, per 100 lookups</td><td>Lower</td></tr>
+      <tr><td>Busiest download / upload</td><td>95th percentile of the data the Macs actually moved, Mbit/s. <b>Not a speed test</b></td><td>Higher</td></tr>
+      <tr><td>Macs and people on it</td><td>Different Macs (and people, from the directory) that used the provider</td><td>&nbsp;</td></tr>
+    </tbody>
+  </table>
+
+  <div class="grid2">
+    <div class="card"><h4>Negotiate with ISPs using evidence</h4><p>Weeks of latency, loss and dropouts for each branch or office line, compared with the other providers. Not anecdotes.</p></div>
+    <div class="card"><h4>Advise staff who work from home</h4><p>Which providers hold up for your people, and which do not, from real use.</p></div>
+    <div class="card"><h4>Spot a provider outage early</h4><p>Dropouts rising for one provider in the same hour, on Macs in different places, before the tickets arrive.</p></div>
+    <div class="card"><h4>Prove it is the line, not the Mac</h4><p>The person's provider is bad for everyone on it, while other providers are fine.</p></div>
+  </div>
+
+  <div class="box">
+    <h4>Works behind Zscaler</h4>
+    <p>Through Zscaler, the Mac asks <code>ip.zscaler.com</code>, which names the address of the line <b>before</b> Zscaler (the gateway address). That address is the one sent, so the page shows the real home or office provider, not Zscaler. If Zscaler's page names only Zscaler's own address, no provider is sent for that network. The privacy side of this is stated in section 7.4.</p>
+  </div>
+
+  <h2>Two AI assistant servers (MCP), both read-only</h2>
+  <table>
+    <thead><tr><th style="width:18%"></th><th style="width:41%"><code>sentinel-mcp</code>, on each Mac</th><th style="width:41%">Fleet MCP, for IT</th></tr></thead>
+    <tbody>
+      <tr><td><b>Who uses it</b></td><td>The person at the Mac, in Claude, Cursor or any MCP client</td><td>Console admins in your IT</td></tr>
+      <tr><td><b>Where it runs</b></td><td>Inside the app (<code>Contents/MacOS/sentinel-mcp</code>), as the person, no admin rights. Opens no network port</td><td>Python 3 and the AWS CLI on the admin's Mac. Calls the console's API function in your AWS account directly. No new web address</td></tr>
+      <tr><td><b>Can it change things?</b></td><td>No. It never kills, cleans or changes anything</td><td>No. It cannot change settings, invite people or touch a Mac</td></tr>
+      <tr><td><b>Tools</b></td><td><code>why_is_it_slow</code>, <code>mac_status</code>, <code>checkup</code>, <code>top_apps</code>, <code>recent_events</code>, <code>network_now</code>, <code>diagnose_network</code>, <code>network_reports</code></td><td><code>fleet_summary</code>, <code>struggling_macs</code>, <code>urgent_now</code>, <code>find_mac</code>, <code>mac_detail</code>, <code>apps</code>, <code>security_tools</code>, <code>network</code>, <b><code>isp_performance</code></b>, <code>network_diagnostics</code></td></tr>
+      <tr><td><b>Example questions</b></td><td>"Why is my Mac slow?"<br>"What is using my battery?"<br>"Watch my network for a minute while my call freezes."<br>"What did System Sentinel flag this week?"</td><td>"How is the fleet doing this week, and who is struggling most?"<br>"Is anything on fire right now?"<br>"Which internet provider has the most dropouts this month?"<br>"Which provider is this person on?"<br>"What did this person's network check find?"</td></tr>
+    </tbody>
+  </table>
+  <p>Set-up for both is in section C4. The AWS permissions the fleet MCP needs are in section 7.7.</p>
+</section>
+
+<!-- ============================ 3. PREREQUISITES ============================ -->
+<section class="part">
+  <p class="kicker">Section 3</p>
+  <h1>Prerequisites</h1>
+  <table>
+    <thead><tr><th style="width:4%"></th><th style="width:28%">What</th><th style="width:44%">Detail</th><th style="width:24%">Owner</th></tr></thead>
+    <tbody>
+      <tr><td><span class="cb"></span></td><td><b>macOS 14 (Sonoma) or later</b></td><td>Apple chips and Intel; one universal app. Older Macs cannot run it.</td><td>Mac/MDM team</td></tr>
+      <tr><td><span class="cb"></span></td><td><b>MDM</b></td><td>Jamf, Intune, Kandji/Iru, Mosyle, Workspace ONE or similar. It must push custom configuration profiles, a SCEP (or its own PKI) certificate profile, and a signed .pkg.</td><td>Mac/MDM team</td></tr>
+      <tr><td><span class="cb"></span></td><td><b>Certificate authority</b></td><td>The public certificate (PEM) of the CA that issues the Macs' certificates through MDM (SCEP or the MDM's PKI). Never its private key. For a pilot without MDM certificates, <code>--pilot-ca</code> instead (section B5).</td><td>PKI owner</td></tr>
+      <tr><td><span class="cb"></span></td><td><b>AWS account</b></td><td>One you control; a dedicated account is simplest. Region <b>af-south-1 (Cape Town)</b> must be enabled (it is an opt-in region). Organisation SCPs must allow the services in section B2.</td><td>Cloud (AWS) team</td></tr>
+      <tr><td><span class="cb"></span></td><td><b>An admin Mac</b></td><td>AWS CLI version 2, <code>openssl</code>, <code>python3</code>, <code>git</code>. <code>make-setup.sh</code> needs macOS.</td><td>Cloud team</td></tr>
+      <tr><td><span class="cb"></span></td><td><b>Mail domain for sign-in codes (SES)</b></td><td>An address such as <code>sentinel@corp.example</code> and access to that domain's DNS to add 3 DKIM records. Optional: without it, people sign in with invite links and passkeys only.</td><td>DNS / mail owner</td></tr>
+      <tr><td><span class="cb"></span></td><td><b>Console address</b></td><td>Optional, e.g. <code>sentinel.corp.example</code>, and its DNS (2 records). Without it the console uses a <code>cloudfront.net</code> address.</td><td>DNS owner</td></tr>
+      <tr><td><span class="cb"></span></td><td><b>People directory</b></td><td>A CSV of <code>serial,person,department,office</code>, exported from MDM. Without it Macs show by serial under "Unassigned".</td><td>MDM team</td></tr>
+      <tr><td><span class="cb"></span></td><td><b>Security review</b></td><td>Section 7 of this guide: what leaves each Mac, and when.</td><td>Security, privacy</td></tr>
+      <tr><td><span class="cb"></span></td><td><b>An app owner</b></td><td>Receives each release, tests it on a few Macs and updates the package in MDM (or the update bucket, A8).</td><td>IT lead</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ============================ PART A ============================ -->
+<section class="part">
+  <p class="kicker">Part A</p>
+  <h1>The Mac app</h1>
+
+  <h2>A1. Download and check the signature</h2>
+  <ol>
+    <li>Download <code>System-Sentinel-1.0.29.pkg</code> and <code>SHA256SUMS-1.0.29.txt</code> from <code>https://github.com/andrewbakercloudscale/system-sentinel/releases</code>.</li>
+    <li>Check the hash matches the line in <code>SHA256SUMS-1.0.29.txt</code>:
+<pre>shasum -a 256 System-Sentinel-1.0.29.pkg</pre></li>
+    <li>Check the package signature. It must name <b>Developer ID Installer: Andrew Baker (6FFVAKTKNB)</b>:
+<pre>pkgutil --check-signature System-Sentinel-1.0.29.pkg
+spctl -a -vvv -t install System-Sentinel-1.0.29.pkg      # expect "accepted", "Notarized Developer ID"</pre></li>
+    <li>After installing on a test Mac, check the app. It must show <code>TeamIdentifier=6FFVAKTKNB</code>:
+<pre>codesign -dvv "/Applications/System Sentinel.app"
+spctl -a -vvv "/Applications/System Sentinel.app"        # expect "accepted", "Notarized Developer ID"</pre></li>
+  </ol>
+
+  <table>
+    <thead><tr><th style="width:45%">What</th><th>Signed by</th></tr></thead>
+    <tbody>
+      <tr><td>The app, its helpers (<code>sentinel-mcp</code>, <code>sentinel-capture</code>) and the .dmg</td><td>Developer ID Application: Andrew Baker (6FFVAKTKNB), notarised by Apple</td></tr>
+      <tr><td>The .pkg for MDM</td><td>Developer ID Installer: Andrew Baker (6FFVAKTKNB), notarised and stapled</td></tr>
+      <tr><td>Certificates expire</td><td>11 January 2028. New ones are made for the same team; installed copies keep updating because they check the Team ID, not the certificate</td></tr>
+    </tbody>
+  </table>
+  <p>Releases from 1.0.14 on are signed this way. Use 1.0.14 or later only; this guide assumes 1.0.29.</p>
+
+  <h2>A2. Package: where the app comes from</h2>
+  <table>
+    <thead><tr><th style="width:22%">Option</th><th style="width:44%">How</th><th style="width:34%">For you</th></tr></thead>
+    <tbody>
+      <tr><td><b>Prebuilt release .pkg</b></td><td>The signed .pkg from GitHub, uploaded to MDM (Intune: as a macOS LOB app).</td><td class="rec">Recommended</td></tr>
+      <tr><td>Your own bucket</td><td>Mirror the release to your own S3 bucket with <code>scripts/publish-s3.sh --from-github v1.0.29</code>; take the .pkg from there, optionally let Macs update from it (<code>UpdateURL</code>).</td><td>Option, if Macs must never reach GitHub for downloads</td></tr>
+      <tr><td>Built and signed by your organisation</td><td>Build from reviewed source with your own Developer ID (<code>TEAM_ID=… bash scripts/release.sh</code>).</td><td>Option, if Security requires source review and its own signature</td></tr>
+    </tbody>
+  </table>
+  <p>The .pkg installs to <code>/Applications/System Sentinel.app</code> (owned by root), quits a running copy first, starts the new one for the person logged in, and removes copies people installed in <code>~/Applications</code>.</p>
+</section>
+
+<section>
+  <h2>A3. The settings profile (managed settings)</h2>
+  <p>Start from <code>docs/SystemSentinel-Managed.mobileconfig</code> in the repository. Preference domain: <code>consulting.cloudscale.systemsentinel</code>. Only values a profile forces count: a person cannot turn a policy off with <code>defaults write</code>. A key left out keeps its default (off for every <code>Disable…</code> key).</p>
+  <ol>
+    <li>Set <code>PayloadOrganization</code> to <code>Example Corp</code>.</li>
+    <li>Set the keys as in the table below.</li>
+    <li><b>Delete the <code>Metrics…</code> keys from this profile.</b> They go in the fleet metrics profile that <code>make-setup.sh</code> writes (section B10). Each key must be set by one profile only: macOS does not say which value wins when two profiles disagree.</li>
+    <li>Upload to MDM as a custom profile, device scope. Scope it to the pilot group first.</li>
+  </ol>
+
+  <table>
+    <thead><tr><th style="width:21%">Setting</th><th style="width:33%">What it does</th><th style="width:17%">Your value</th><th style="width:29%">Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>OrganizationName</code></td><td>Shows "Managed by …" as a purple tag under the app's name, in About, in copied details, and to the assistant</td><td class="rec"><code>Example Corp</code></td><td>Staff see the app is IT's</td></tr>
+      <tr><td><code>SupportContact</code></td><td>Shown in About. An email or web address gets a <b>Contact IT support</b> button</td><td class="rec">Service desk address <span class="tag dec">Your decision</span></td><td>One click to the right team. Placeholder: <code>it-support@corp.example</code></td></tr>
+      <tr><td><code>DisableSelfUpdate</code></td><td>No update checks, no Install or Reinstall, no "Share with a friend". IT deploys each version</td><td class="rec"><code>true</code> if MDM installs updates; <code>false</code> if the Macs update themselves <span class="tag dec">Your decision</span></td><td>See A8 for both ways</td></tr>
+      <tr><td><code>autoUpdateCheck</code></td><td>Stops only the automatic update check</td><td class="rec">Leave out</td><td>Covered by <code>DisableSelfUpdate</code></td></tr>
+      <tr><td><code>UpdateURL</code></td><td>An HTTPS folder the app updates from instead of GitHub</td><td class="rec">Leave out with MDM updates; your bucket if the Macs update themselves</td><td>Then Macs update from your bucket, never GitHub (A8)</td></tr>
+      <tr><td><code>DisableExplain</code></td><td>Removes "Explain with ChatGPT"</td><td class="rec"><code>true</code></td><td>No process details go to an outside AI service</td></tr>
+      <tr><td><code>DisablePublicDNSLookups</code></td><td>The DNS map asks only the Mac's own DNS servers: no 1.1.1.1, 8.8.8.8, DNS over HTTPS or root walk</td><td class="rec"><code>true</code></td><td>Internal names never go to public resolvers</td></tr>
+      <tr><td><code>DisableISPLookup</code> (app 1.0.28+)</td><td><code>true</code> stops the internet provider lookup (ip.zscaler.com, 1.1.1.1, Team Cymru): no provider, AS number or public IP is sent. Other network rows still go</td><td class="rec"><code>false</code> (recommended)</td><td>Keeps the ISP performance page</td></tr>
+      <tr><td><code>InternalDomains</code></td><td>Names under these domains are never sent to public DNS, on or off the VPN</td><td class="rec">Your internal DNS suffixes <span class="tag dec">Your decision</span></td><td>Belt and braces with the key above. Placeholders: <code>corp.example</code>, <code>example.internal</code></td></tr>
+      <tr><td><code>DisableProcessControl</code></td><td>No Kill, Kill many, Force kill, Auto-kill, memory quit rules or lowering priority. Monitoring and alerts stay</td><td class="rec"><code>false</code> <span class="tag dec">Your decision</span></td><td>People can quit their own runaway apps. Set <code>true</code> for a read-only app</td></tr>
+      <tr><td><code>DisableAdminActions</code></td><td>Nothing asks for the admin password: no root kills, purge, Low Power Mode, Checkup admin fixes, removing system startup items or sudo kill</td><td class="rec"><code>true</code></td><td>No privileged actions from the app</td></tr>
+      <tr><td><code>PacketCapture</code></td><td><code>true</code> sets up the root packet capture helper at launch; <code>false</code> removes it and hides its setup</td><td class="rec"><code>false</code> <span class="tag dec">Your decision</span></td><td>Light network checks need no admin. Enable later for a support group if wanted (A5)</td></tr>
+    </tbody>
+  </table>
+
+  <p>The same profile carries the <b>login item</b> payload (<code>com.apple.servicemanagement</code>), so the app starts at login and people cannot switch it off by mistake. Keep it.</p>
+
+  <h3>The resulting policy payload (excerpt)</h3>
+<pre>&lt;key&gt;OrganizationName&lt;/key&gt;&lt;string&gt;Example Corp&lt;/string&gt;
+&lt;key&gt;SupportContact&lt;/key&gt;&lt;string&gt;it-support@corp.example&lt;/string&gt;     &lt;!-- placeholder --&gt;
+&lt;key&gt;DisableSelfUpdate&lt;/key&gt;&lt;true/&gt;         &lt;!-- false, plus UpdateURL, if the Macs update themselves (A8) --&gt;
+&lt;key&gt;DisableExplain&lt;/key&gt;&lt;true/&gt;
+&lt;key&gt;DisablePublicDNSLookups&lt;/key&gt;&lt;true/&gt;
+&lt;key&gt;DisableISPLookup&lt;/key&gt;&lt;false/&gt;          &lt;!-- true: no provider or public IP sent --&gt;
+&lt;key&gt;DisableAdminActions&lt;/key&gt;&lt;true/&gt;
+&lt;key&gt;DisableProcessControl&lt;/key&gt;&lt;false/&gt;
+&lt;key&gt;PacketCapture&lt;/key&gt;&lt;false/&gt;
+&lt;key&gt;InternalDomains&lt;/key&gt;
+&lt;array&gt;&lt;string&gt;corp.example&lt;/string&gt;&lt;string&gt;example.internal&lt;/string&gt;&lt;/array&gt;   &lt;!-- placeholders --&gt;</pre>
+</section>
+
+<section>
+  <h2>A4. The privacy (PPPC) profile</h2>
+  <p>It pre-approves the privacy prompts, so people are not asked. Make it on a Mac with the release installed:</p>
+<pre>bash scripts/make-pppc.sh "/Applications/System Sentinel.app"
+# writes dist/SystemSentinel-Privacy.mobileconfig</pre>
+  <table>
+    <thead><tr><th style="width:36%">Approves</th><th style="width:34%">Used for</th><th style="width:30%">Yours</th></tr></thead>
+    <tbody>
+      <tr><td>Apple Events to Finder</td><td>Empty the Trash</td><td class="rec">Include</td></tr>
+      <tr><td>Apple Events to Google Chrome</td><td>Chrome's tab list (tabs ranked by likely energy use)</td><td class="rec">Include</td></tr>
+      <tr><td>Apple Events to System Events</td><td>Bring a Chrome tab forward</td><td class="rec">Include</td></tr>
+      <tr><td>Full Disk Access (<code>--full-disk-access</code>)</td><td>Storage sizes every folder, including ones the person has not opened</td><td class="rec">Leave out <span class="tag dec">Your decision</span></td></tr>
+      <tr><td>Terminal</td><td>Never approved. Approving it would let the app run any shell command without a prompt</td><td>Never</td></tr>
+    </tbody>
+  </table>
+  <p>The profile names the app's signature (Team ID <code>6FFVAKTKNB</code>). Make it from 1.0.14 or later. After any change of signer (for example, if you later sign its own builds), make a new one.</p>
+
+  <h2>A5. Login item and packet capture helper</h2>
+  <ul>
+    <li><b>Login item:</b> the settings profile approves the app (rule <code>BundleIdentifier</code> = <code>consulting.cloudscale.systemsentinel</code>). If the app ever crashes, it opens again by itself.</li>
+    <li><b>Packet capture helper</b> (<code>sentinel-capture</code>, label <code>consulting.cloudscale.systemsentinel.capture</code>): a root helper used only by "Diagnose my network" Full checks. It captures headers only (192 bytes per packet: addresses, ports, timing, DNS names; never contents), for 1 to 30 minutes, at most 32 MB. It answers only System Sentinel signed by the same team, and makes no network connections.</li>
+    <li>With <code>PacketCapture</code> = <code>false</code> (recommended), the helper is removed and its setup hidden. People still have Light checks, which need no admin.</li>
+    <li>To enable it later for a support group: a separate profile scoped to that group with <code>PacketCapture</code> = <code>true</code>. The login item rule for the helper's label is already in the settings profile, so no one is asked to approve it.</li>
+  </ul>
+
+  <h2>A6. Zscaler and endpoint security</h2>
+  <ul>
+    <li>If EDR, Zscaler or another agent raises alerts in the pilot, allow-list by bundle id <code>consulting.cloudscale.systemsentinel</code> and Team ID <code>6FFVAKTKNB</code>. Helpers inside: <code>sentinel-mcp</code> (<code>consulting.cloudscale.systemsentinel.mcp</code>) and <code>sentinel-capture</code> (<code>consulting.cloudscale.systemsentinel.capture</code>), same team.</li>
+    <li>The app never kills, slows or removes security, VPN or MDM software (Zscaler, CrowdStrike, Defender, Netskope, Intune, Jamf and others), even with the admin password. It still reports when they use a lot of CPU.</li>
+    <li>Zscaler drops pings. When pings get no answer, the internet test uses TCP port 443 handshakes instead (no data sent).</li>
+    <li>The Mac's sign-in to AWS proves itself with a signature in a request header, not a TLS client certificate. So it does not need the TLS connection to reach AWS unopened; Zscaler's re-encryption does not break it (from the code). Confirm uploads in the pilot.</li>
+    <li>Destinations the Network team must let through (details in section 7.2): <code>rolesanywhere.af-south-1.amazonaws.com</code> and <code>BUCKET.s3.af-south-1.amazonaws.com</code> for reports, and the three below for the internet provider.</li>
+  </ul>
+  <h3>Network rules for the internet provider lookup</h3>
+  <table>
+    <thead><tr><th style="width:38%">Allow</th><th style="width:32%">Why</th><th style="width:30%">If blocked</th></tr></thead>
+    <tbody>
+      <tr><td>HTTPS to <code>https://ip.zscaler.com</code></td><td>Names the address of the line before Zscaler</td><td rowspan="2">No public address: no provider for that Mac</td></tr>
+      <tr><td>HTTPS to <code>https://1.1.1.1/cdn-cgi/trace</code></td><td>Fallback when ip.zscaler.com does not answer</td></tr>
+      <tr><td>DNS TXT lookups of <code>*.origin.asn.cymru.com</code>, <code>*.origin6.asn.cymru.com</code> and <code>*.asn.cymru.com</code> through your resolvers</td><td>Team Cymru turns the address into the provider's name and AS number</td><td>Address found, provider not</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li><b>Where it shows when blocked.</b> The console's ISP performance page has a card "Why a Mac may have no provider": the rules above, how many Macs sent network readings but no provider, the likely reason for each (app too old, or the lookup blocked) and a list of those Macs. The fleet MCP's <code>isp_performance</code> answer carries the same list. On the Mac, Settings → Fleet metrics and "See what is sent" say which step failed and which rule to add (app 1.0.29+).</li>
+    <li>Behind Zscaler, a Mac whose ip.zscaler.com page names only Zscaler's own address sends no provider for that network. That is by design.</li>
+  </ul>
+
+  <h2>A7. Pilot, then waves</h2>
+  <ol>
+    <li><b>Profiles arrive before the package.</b> Scope the settings, privacy, certificate and fleet metrics profiles to the pilot group, then the .pkg.</li>
+    <li><b>Pilot: 10 to 20 Macs for one week</b>, IT staff and volunteers in more than one office, plus home workers. Acceptance checks are in section 8.</li>
+    <li><b>Wave 1:</b> about 10% (about 200 Macs), a mix of offices, departments and home workers. Wait two working days; check the service desk queue.</li>
+    <li><b>Wave 2:</b> about 40%. <b>Wave 3:</b> everyone else. Before wave 3, raise the AWS Roles Anywhere quota (section B12).</li>
+    <li>Give the service desk a note: what the app is; that it only reads and changes nothing unless the person asks; that the only data it sends is fleet metrics and network check reports, to your own AWS account; who owns it; and that About → <b>Copy for support</b> gives version, management status, what IT turned off and the serial number.</li>
+  </ol>
+</section>
+
+<section>
+  <h2>A8. Updates</h2>
+  <table>
+    <thead><tr><th style="width:20%"></th><th style="width:40%">Model 1: MDM deploys each version</th><th style="width:40%">Model 2: Macs update from your bucket</th></tr></thead>
+    <tbody>
+      <tr><td><b>Your decision</b></td><td class="rec">Supported</td><td class="rec">Supported</td></tr>
+      <tr><td><b>Suits you when</b></td><td>IT wants to test and time every release itself</td><td>Macs should get fixes without MDM work each release</td></tr>
+      <tr><td><b>Profile</b></td><td><code>DisableSelfUpdate</code> = <code>true</code></td><td><code>DisableSelfUpdate</code> = <code>false</code>, <code>UpdateURL</code> = <code>https://BUCKET.s3.af-south-1.amazonaws.com/system-sentinel/</code></td></tr>
+      <tr><td><b>Steps per release</b></td><td>App owner reads the release, tests the .pkg on a few Macs, checks the hash and signature (A1), updates the package in MDM</td><td>Publish to the bucket with <code>scripts/publish-s3.sh</code>, check it with <code>--check-update-url</code>, publish to a pilot folder first and point the pilot group's profile at it</td></tr>
+      <tr><td><b>Traffic from Macs</b></td><td>None for updates</td><td>Your bucket only, never GitHub. The bucket must be readable without credentials: limit it to your network addresses, or put CloudFront in front</td></tr>
+      <tr><td><b>Safety checks</b></td><td colspan="2">An update installs only when signed by the same signer as the running copy, never older than it, and (from a bucket) only if the zip matches the SHA-256 in <code>latest.json</code>. Someone who can write to the bucket still cannot get another program installed.</td></tr>
+    </tbody>
+  </table>
+<pre># Model 2: test a bucket exactly as an installed copy would (exit code 0 = all checks pass)
+"/Applications/System Sentinel.app/Contents/MacOS/SystemSentinel" --check-update-url https://BUCKET.s3.af-south-1.amazonaws.com/system-sentinel/</pre>
+  <ul>
+    <li><b>Download the DMG button.</b> If an update cannot install itself, the app shows <b>Download the DMG</b> (in the message, the update banner, Settings → Updates and About). It opens GitHub's latest DMG or, when <code>UpdateURL</code> is set, <code>System-Sentinel.dmg</code> in that folder (app 1.0.28+; <code>publish-s3.sh</code> uploads it). With <code>DisableSelfUpdate</code> on, this does not come up.</li>
+    <li><b>Versions 1.0.13 and older cannot update themselves</b> to any later version: they were signed with a different, self-signed certificate. If any of your Macs already has such a copy, install the .pkg over it once through MDM, together with a privacy profile made from 1.0.14 or later. Settings and history are kept.</li>
+  </ul>
+
+  <h2>A9. Rollback and removal</h2>
+  <table>
+    <thead><tr><th style="width:28%">Situation</th><th>What to do</th></tr></thead>
+    <tbody>
+      <tr><td>Go back a version</td><td>Deploy the earlier release's .pkg; it replaces a newer copy. <b>Do not go below 1.0.14</b>: older releases have a different signer, so the privacy profile no longer matches and later updates are refused.</td></tr>
+      <tr><td>Stop fleet reporting at once</td><td>Remove the fleet metrics profile from the group, or set <code>MetricsPaused</code> = <code>true</code>. Reports already waiting stay on the Mac up to <code>MetricsQueueDays</code>.</td></tr>
+      <tr><td>Remove the app</td><td>Scope an MDM script: <code>pkill -x SystemSentinel; rm -rf "/Applications/System Sentinel.app"</code>, then remove the profiles. History stays in each person's <code>~/Library/Application Support/SystemSentinel</code> until deleted.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ============================ PART B ============================ -->
+<section class="part">
+  <p class="kicker">Part B</p>
+  <h1>The fleet console in your AWS account</h1>
+
+  <h2>B1. What gets installed</h2>
+  <p>One CloudFormation stack (default name <code>system-sentinel</code>) in af-south-1, created and updated by one script, <code>metrics/setup-aws.sh</code>. A second script, <code>metrics/make-setup.sh</code>, writes the profile MDM pushes to the Macs. Get the code from the <code>metrics</code> branch:</p>
+<pre>git clone --branch metrics https://github.com/andrewbakercloudscale/system-sentinel.git
+cd system-sentinel</pre>
+  <figure>
+    <img src="images/architecture.svg" alt="Architecture: Macs upload through IAM Roles Anywhere to an S3 bucket in your AWS account; a Lambda merges uploads; Athena queries them; the console runs on CloudFront, API Gateway and Lambda">
+    <figcaption><b>Figure 1.</b> How the parts fit. Every box except the ACM certificate (us-east-1) and CloudFront (global) is in the one region.</figcaption>
+  </figure>
+  <table>
+    <thead><tr><th style="width:20%">Part</th><th style="width:24%">AWS services</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td>Data bucket</td><td>S3</td><td>Raw uploads, merged reports, Parquet, daily rollups, people list, network checks. Encrypted, HTTPS only, no public access. Kept if the stack is deleted.</td></tr>
+      <tr><td>Mac sign-in</td><td>IAM Roles Anywhere, IAM</td><td>A Mac's MDM certificate (common name = serial) buys one-hour credentials that can only write its own files.</td></tr>
+      <tr><td>Merge job</td><td>Lambda (arm64), EventBridge</td><td>Every 5 minutes, joins uploads into one file per minute; skips files over 2 MB; compacts hours and days.</td></tr>
+      <tr><td>Query layer</td><td>Glue, Athena</td><td>Tables over the bucket; a 10 GB scan limit per query.</td></tr>
+      <tr><td>Console API</td><td>API Gateway, Lambda</td><td>A fixed set of queries; no SQL from the browser; signed-in people only; answers kept 10 minutes (2 for Urgent Attention).</td></tr>
+      <tr><td>Console sign-in</td><td>Lambda, DynamoDB, Secrets Manager, SES</td><td>Invited people only. Passkeys, a one-time invite link, or a 6-digit code by email. No passwords.</td></tr>
+      <tr><td>Console site</td><td>S3 (private), CloudFront</td><td>The web console with strict security headers.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>B2. AWS preparation</h2>
+  <ol>
+    <li><b>Enable af-south-1.</b> It is an opt-in region: AWS console → account menu → Account → AWS Regions → Enable. It can take minutes to a few hours. Check:
+<pre>aws account get-region-opt-status --region-name af-south-1 --profile PROFILE --region us-east-1</pre></li>
+    <li><b>An identity that can deploy.</b> An administrator role in a dedicated account is simplest. A narrower policy is in <code>metrics/INSTALL-AWS.md</code>, step 2. It covers CloudFormation; IAM roles named <code>system-sentinel-*</code>; S3, Lambda, DynamoDB and Logs resources named <code>system-sentinel*</code>; and EventBridge, Glue, Athena, API Gateway, Secrets Manager, SES, CloudFront, ACM and Roles Anywhere. Treat it as an administrator policy for System Sentinel: anyone who can run the script can change the stack, read the data and invite console users.</li>
+    <li><b>A CLI profile</b> (AWS CLI version 2), for example through IAM Identity Center:
+<pre>aws configure sso --profile PROFILE
+aws sts get-caller-identity --profile PROFILE</pre></li>
+    <li><b>The issuing CA certificate</b> from the MDM/PKI. Convert from DER if needed, and note its common name (CN); <code>make-setup.sh</code> needs it exactly:
+<pre>openssl x509 -inform der -in issuing-ca.cer -out issuing-ca.pem
+openssl x509 -in issuing-ca.pem -noout -subject -enddate</pre></li>
+    <li><b>Run the read-only prerequisite check.</b> It changes nothing. Fix every FAIL; read every WARN.
+<pre>bash metrics/scripts/aws-prereqs.sh --aws-profile PROFILE --region af-south-1 \
+    --ca-cert issuing-ca.pem --mail-from sentinel@corp.example --domain sentinel.corp.example</pre></li>
+  </ol>
+
+  <h2>B3. Deploy</h2>
+<pre>bash metrics/setup-aws.sh \
+    --aws-profile PROFILE \
+    --region af-south-1 \
+    --stack system-sentinel \
+    --ca-cert issuing-ca.pem \
+    --mail-from sentinel@corp.example \
+    --domain sentinel.corp.example \
+    --time-zone Africa/Johannesburg \
+    --admin-email IT-LEAD@corp.example</pre>
+  <p>What it does, in order: checks the sign-in; checks the CA file holds no private key; with <code>--domain</code>, requests an ACM certificate in us-east-1 and waits for its DNS record; packages and deploys the stack (first deploy about 5 to 15 minutes); copies the sign-in secret to CloudFront; uploads the console; prints the console address, the DNS records still needed and the next commands; invites <code>--admin-email</code>. <b>Save the output.</b> The invite link is a key: send it only to that person.</p>
+  <p><b>Keep the exact command in a script</b> (for example <code>update-sentinel.sh</code>) and reuse it for every update (B15).</p>
+</section>
+
+<section>
+  <h2>B4. Every option of <code>setup-aws.sh</code></h2>
+  <table>
+    <thead><tr><th style="width:22%">Option</th><th style="width:40%">Meaning</th><th style="width:20%">Your value</th><th style="width:18%">Note</th></tr></thead>
+    <tbody>
+      <tr><td><code>--region R</code></td><td>The region for everything. Required</td><td class="rec"><code>af-south-1</code></td><td>Data stays in Cape Town</td></tr>
+      <tr><td><code>--aws-profile P</code></td><td>AWS CLI profile. Without it, the default credentials</td><td class="rec">Your admin profile</td><td></td></tr>
+      <tr><td><code>--stack NAME</code></td><td>Stack name, default <code>system-sentinel</code></td><td class="rec">Default</td><td>One stack per account and region</td></tr>
+      <tr><td><code>--ca-cert FILE</code></td><td>The Macs' issuing CA (public certificate). First run; later runs keep it</td><td class="rec">MDM issuing CA</td><td>Replacing it takes effect at once</td></tr>
+      <tr><td><code>--pilot-ca</code></td><td>Instead of <code>--ca-cert</code>: makes a pilot CA in <code>~/.system-sentinel-metrics-ca</code></td><td>Only for a no-MDM trial</td><td>Keep <code>ca.key</code> private</td></tr>
+      <tr><td><code>--domain NAME</code></td><td>Console address. Without it, <code>https://dxxxx.cloudfront.net/</code></td><td class="rec"><code>sentinel.corp.example</code> <span class="tag dec">decision</span></td><td><b>Give it on every run</b></td></tr>
+      <tr><td><code>--mail-from ADDR</code></td><td>Sender of 6-digit codes and invitations. Later runs keep it</td><td class="rec"><code>sentinel@corp.example</code> <span class="tag dec">decision</span></td><td>3 DKIM records</td></tr>
+      <tr><td><code>--time-zone TZ</code></td><td>Hours on the console. Default <code>Africa/Johannesburg</code></td><td class="rec"><code>Africa/Johannesburg</code></td><td><b>Give it on every run</b></td></tr>
+      <tr><td><code>--keep-days N</code></td><td>Days merged reports, Parquet and daily rollups are kept. Default 760 (two years)</td><td class="rec">760 <span class="tag dec">decision</span></td><td>Later runs keep it</td></tr>
+      <tr><td><code>--raw-days N</code></td><td>Days each Mac's raw uploads are kept. Default 7</td><td class="rec">7 <span class="tag dec">decision</span></td><td>Raw file names hold the serial</td></tr>
+      <tr><td><code>--netdiag-days N</code></td><td>Days "Diagnose my network" checks are kept. Default 90</td><td class="rec">90 <span class="tag dec">decision</span></td><td>Later runs keep it</td></tr>
+      <tr><td><code>--admin-email E</code>, <code>--invite E</code></td><td>Invite a person: emailed once the mail domain is verified, printed before that</td><td>Console admins</td><td>Link: once, 7 days</td></tr>
+      <tr><td><code>--remove E</code></td><td>Remove a person and their passkeys</td><td></td><td>Open session ends within 12 h</td></tr>
+      <tr><td><code>--site-only</code></td><td>No stack update: only console files, and <code>--invite</code>/<code>--remove</code></td><td></td><td>Day-to-day admin</td></tr>
+      <tr><td><code>-h</code>, <code>--help</code></td><td>Print the options</td><td></td><td></td></tr>
+    </tbody>
+  </table>
+
+  <h2>B5. Certificate authority: production or pilot</h2>
+  <table>
+    <thead><tr><th style="width:24%"></th><th style="width:38%"><code>--ca-cert issuing-ca.pem</code> (production)</th><th style="width:38%"><code>--pilot-ca</code></th></tr></thead>
+    <tbody>
+      <tr><td>Who issues each Mac's certificate</td><td>Your MDM, through SCEP or its own PKI</td><td><code>make-setup.sh --pilot</code> on the admin Mac</td></tr>
+      <tr><td>Where the CA key lives</td><td>Your PKI. AWS gets only the public certificate</td><td><code>~/.system-sentinel-metrics-ca/ca.key</code> on the admin Mac</td></tr>
+      <tr><td>How it reaches a Mac</td><td>MDM pushes it; nobody handles keys</td><td>One profile file per Mac, sent to its owner, double-clicked</td></tr>
+      <tr><td>Certificate life</td><td>Your PKI policy; MDM renews</td><td>90 days (<code>--days N</code>); the CA itself 1 year</td></tr>
+      <tr><td>Good for</td><td class="rec">The whole estate. Recommended</td><td>5 to 20 Macs, to try it</td></tr>
+    </tbody>
+  </table>
+  <p>AWS trusts one CA at a time. Switching from the pilot CA to the MDM CA replaces it at once: pilot Macs stop sending until they have a certificate from the new CA. If your PKI team can issue SCEP certificates for the pilot group, start with the production CA and skip the pilot CA entirely.</p>
+</section>
+
+<section>
+  <h2>B6. DNS and mail records</h2>
+  <table>
+    <thead><tr><th style="width:18%">When</th><th style="width:9%">Type</th><th style="width:28%">Name (example)</th><th style="width:25%">Value (example)</th><th style="width:20%">Purpose</th></tr></thead>
+    <tbody>
+      <tr><td><code>--domain</code>, during the run</td><td>CNAME</td><td><code>_xxxx.sentinel.corp.example</code></td><td><code>_yyyy.acm-validations.aws</code></td><td>Proves the name to ACM. Keep it: ACM renews with it</td></tr>
+      <tr><td><code>--domain</code>, after the run</td><td>CNAME</td><td><code>sentinel.corp.example</code></td><td><code>dxxxx.cloudfront.net</code></td><td>Points the console address at CloudFront</td></tr>
+      <tr><td><code>--mail-from</code></td><td>CNAME × 3</td><td><code>TOKEN._domainkey.corp.example</code></td><td><code>TOKEN.dkim.amazonses.com</code></td><td>DKIM: verifies the mail domain in SES</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li>Use the exact names and values the script prints. Re-running the same command prints them again.</li>
+    <li>On Cloudflare DNS, set each record to <b>DNS only</b> (not proxied); proxied records break validation and DKIM.</li>
+    <li>SES shows verified usually within an hour (AWS allows up to 72 hours).</li>
+    <li><b>SES sandbox:</b> new SES accounts send only to verified identities. Once your domain is verified, codes reach every address on that domain. If any admin uses another domain, request production access in the SES console, in af-south-1.</li>
+  </ul>
+
+  <h2>B7. Check the install</h2>
+<pre>P="--profile PROFILE --region af-south-1"; S=system-sentinel
+aws cloudformation describe-stacks $P --stack-name $S --query 'Stacks[0].StackStatus' --output text
+curl -sI https://sentinel.corp.example/ | head -1          # expect HTTP/2 200
+curl -s  https://sentinel.corp.example/api/fleet           # expect {"error": "signed out"}</pre>
+
+  <h2>B8. Invite people and sign in</h2>
+  <p><b>One command, once:</b> invite the support team lead as the first <b>admin</b>. They invite everyone else from the console. No one else needs AWS access.</p>
+<pre>bash metrics/setup-aws.sh --aws-profile PROFILE --region af-south-1 --stack system-sentinel --site-only --admin-email SUPPORT-LEAD@corp.example</pre>
+  <p>Then, in the console: <b>Account ▾ → People: invite and remove</b>.</p>
+  <img src="images/people.png" alt="People page" style="width:68%;display:block;margin:0 auto;border:1px solid #ddd;border-radius:6px">
+  <table style="break-inside:avoid;margin-top:14px">
+    <tr><th>Button</th><th>What it does</th></tr>
+    <tr><td><b>Send invite</b></td><td>Emails a one-time link (once, within 7 days). Tick <b>Admin</b> if they may invite others too. If the email cannot be sent (mail domain not verified, or SES still in sandbox), the page shows the link with a <b>Copy link</b> button: send it only to that person.</td></tr>
+    <tr><td><b>Resend invite</b> / <b>Send new link</b></td><td>A fresh link, for a lost email or a new device.</td></tr>
+    <tr><td><b>Make admin</b> / <b>Make member</b></td><td>Admins manage people; members see the console only.</td></tr>
+    <tr><td><b>Remove</b> (click twice)</td><td>Deletes the person and their passkeys at once. An open session ends within 12 hours.</td></tr>
+  </table>
+  <ul>
+    <li>The link signs the person in and asks them to add a <b>passkey</b> (Touch ID, Face ID, Windows Hello or a security key). After that they sign in with the passkey. "None yet" under Passkeys means the invite has not been used.</li>
+    <li>A 6-digit code by email also works once the mail domain is verified (B6).</li>
+    <li>Admins cannot remove themselves or change their own role, so there is always one admin. If the last admin leaves, run <code>--admin-email</code> again for their successor.</li>
+    <li><b>Everyone signed in sees the whole console.</b> Invite only people who need named, fleet-wide data.</li>
+    <li>Passkeys belong to the console's address. If <code>--domain</code> changes, everyone adds a passkey again.</li>
+  </ul>
+
+  <h2>B9. People directory (<code>people.csv</code>)</h2>
+  <p>A CSV with exactly this header, one row per Mac. Export from MDM (Intune: Devices → macOS → Export; Jamf Pro: Advanced Computer Search) and rename the columns.</p>
+<pre>serial,person,department,office
+C02ABC123XYZ,Jane Example,Finance,Head Office
+FVFXYZ789ABC,Sam Example,Engineering,Branch 001</pre>
+  <ul>
+    <li><code>serial</code> must match exactly: capitals, no spaces. UTF-8, Unix line endings. Quote values that contain commas.</li>
+    <li>Upload: <code>aws s3 cp people.csv s3://BUCKET/directory/people.csv --sse AES256 --profile PROFILE --region af-south-1</code>. Keep one file and replace it. The console picks it up on its next query.</li>
+    <li>Optional trial: <code>metrics/fake-fleet.py</code> uploads 50 made-up Macs (serials <code>ZZTEST…</code>). Delete them with <code>--delete</code> before real Macs report.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>B10. The fleet metrics profile and the Mac certificate</h2>
+  <h3>Make the fleet metrics profile</h3>
+<pre>bash metrics/make-setup.sh --stack system-sentinel --aws-profile PROFILE --region af-south-1 \
+    --mdm MDM --issuer "EXACT CN OF THE ISSUING CA" --org "Example Corp"</pre>
+  <ul>
+    <li><code>--mdm</code>: <code>jamf</code>, <code>intune</code>, <code>kandji</code>, <code>mosyle</code>, <code>workspaceone</code> or <code>other</code>. <code>SETUP.md</code> then gives that MDM's steps.</li>
+    <li><code>--issuer</code>: the CA's common name, exactly as <code>openssl x509 -noout -subject</code> printed it. The app picks the certificate whose issuer and subject names match exactly.</li>
+    <li>It reads the stack's outputs (changes nothing in AWS) and writes <code>dist/metrics-setup/SystemSentinel-Metrics.mobileconfig</code> (the six destination keys plus the collection controls at their defaults) and <code>SETUP.md</code> (steps for the chosen MDM).</li>
+    <li>Other options: <code>--days N</code> (pilot certificate life), <code>--ca DIR</code>, <code>--out DIR</code>; <code>--bucket --trust-anchor --profile-arn --role</code> instead of <code>--stack</code>; <code>--pilot SERIAL…</code> for per-Mac pilot certificates.</li>
+  </ul>
+  <p>Before uploading, check the collection keys in that profile against these values:</p>
+  <table>
+    <thead><tr><th style="width:24%">Key</th><th style="width:34%">What it does</th><th style="width:15%">Your value</th><th style="width:27%">Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>MetricsBucket</code>, <code>MetricsRegion</code>, <code>MetricsTrustAnchorARN</code>, <code>MetricsProfileARN</code>, <code>MetricsRoleARN</code>, <code>MetricsCertificateIssuer</code></td><td>Where reports go and which certificate signs in. All six turn fleet metrics on</td><td class="rec">As written by <code>make-setup.sh</code></td><td>Do not edit by hand</td></tr>
+      <tr><td><code>MetricsPaused</code></td><td><code>true</code> stops sending without removing the profile</td><td class="rec"><code>false</code></td><td>IT's off switch</td></tr>
+      <tr><td><code>MetricsCollectApps</code></td><td>Per-app rows: names, versions, CPU, memory, graphics, page-ins, data moved</td><td class="rec"><code>true</code></td><td>Apps, Security tools and Insights pages</td></tr>
+      <tr><td><code>MetricsCollectCrashes</code></td><td>Crash and out-of-memory counts by program</td><td class="rec"><code>true</code></td><td>Find apps crashing fleet-wide</td></tr>
+      <tr><td><code>MetricsCollectNetwork</code></td><td>Per-minute network rows and the internet provider (name, AS number, public IP)</td><td class="rec"><code>true</code> (recommended)</td><td>Network and ISP pages. Privacy: section 7.4</td></tr>
+      <tr><td><code>MetricsSendNetworkReports</code></td><td>Network checks people run go to <code>netdiag/</code> for support</td><td class="rec"><code>true</code> <span class="tag dec">decision</span></td><td>The desk sees the check without asking for a file</td></tr>
+      <tr><td><code>MetricsCollectStorageScan</code></td><td>Folder sizes and "could be cleaned" figures</td><td class="rec"><code>true</code></td><td>Disk-full calls</td></tr>
+      <tr><td><code>MetricsAnonymous</code></td><td><code>ANON</code> + 16 hex digits instead of the serial</td><td class="rec"><code>false</code> (strongly recommended)</td><td>Named Macs are the point: without names the console cannot say who needs help</td></tr>
+      <tr><td><code>MetricsAnonymousSalt</code></td><td>Secret for anonymous IDs. The built-in one is public</td><td class="rec">Leave out</td><td>Otherwise IDs can be worked out from serials</td></tr>
+      <tr><td><code>MetricsUploadMinutes</code></td><td>Minutes between uploads, 2 to 60. Reports are still made every 2 minutes</td><td class="rec"><code>2</code></td><td>Freshest Urgent Attention. 10 cuts S3 request cost to a fifth</td></tr>
+      <tr><td><code>MetricsQueueDays</code></td><td>Days of use unsent reports are kept on the Mac, 1 to 14</td><td class="rec"><code>7</code></td><td>The default: a week of use offline</td></tr>
+    </tbody>
+  </table>
+
+  <h3>The certificate profile (SCEP or MDM PKI)</h3>
+  <ul>
+    <li><b>Subject:</b> <code>CN=</code>the MDM's serial number variable, and nothing else in the CN.</li>
+    <li><b>Key usage:</b> Digital signature. <b>Extended key usage:</b> Client Authentication (<code>1.3.6.1.5.5.7.3.2</code>).</li>
+    <li><b>Allow all apps access</b> to the private key: on. Key not extractable. Without this the app reports error -25308.</li>
+    <li>Issued by the CA given to <code>--ca-cert</code>. <b>The CA must not let a Mac request a certificate in another Mac's name.</b></li>
+  </ul>
+  <table>
+    <thead><tr><th style="width:18%">MDM</th><th style="width:22%">Serial variable</th><th>Where</th></tr></thead>
+    <tbody>
+      <tr><td>Jamf Pro</td><td><code>$SERIALNUMBER</code></td><td>Configuration Profiles: upload the profile. Certificate: SCEP (or AD CS) payload in a second profile.</td></tr>
+      <tr><td>Intune</td><td><code>{{SerialNumber}}</code></td><td>Devices → macOS → Configuration → Custom, channel Device. Trusted certificate profile for the CA, then SCEP (or Cloud PKI), channel Device.</td></tr>
+      <tr><td>Kandji / Iru</td><td><code>$SERIAL_NUMBER</code> (check the variable list)</td><td>Library → Custom Profile. Certificate: SCEP Library item.</td></tr>
+      <tr><td>Mosyle</td><td><code>%SerialNumber%</code> (check the variable list)</td><td>Management → Custom Profiles. Certificate: Certificates → SCEP.</td></tr>
+      <tr><td>Workspace ONE</td><td><code>{DeviceSerialNumber}</code></td><td>Profiles → macOS → Device: Custom Settings. Certificate: SCEP payload from a CA under Enterprise Integration.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>B11. What IT pushes through MDM, in order</h2>
+  <table>
+    <thead><tr><th style="width:5%">#</th><th style="width:38%">What</th><th style="width:30%">From</th><th style="width:27%">Scope</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>Settings profile (policy and login item), without <code>Metrics…</code> keys</td><td><code>docs/SystemSentinel-Managed.mobileconfig</code>, edited (A3)</td><td>Pilot group, then waves</td></tr>
+      <tr><td>2</td><td>Privacy (PPPC) profile</td><td><code>scripts/make-pppc.sh</code> (A4)</td><td>Same group</td></tr>
+      <tr><td>3</td><td>Certificate profile: CN = serial</td><td>Your MDM's SCEP or PKI (B10)</td><td>Same group</td></tr>
+      <tr><td>4</td><td>Fleet metrics profile</td><td><code>metrics/make-setup.sh</code> (B10)</td><td>Same group</td></tr>
+      <tr><td>5</td><td><code>System-Sentinel-1.0.29.pkg</code></td><td>GitHub release, checked (A1)</td><td>Same group, last</td></tr>
+    </tbody>
+  </table>
+  <p>Each stage only widens the MDM scope of the same items. Nothing changes in AWS between stages.</p>
+
+  <h2>B12. Staged rollout and quotas</h2>
+  <table>
+    <thead><tr><th style="width:16%">Stage</th><th style="width:30%">Macs</th><th>Move on when</th></tr></thead>
+    <tbody>
+      <tr><td>1. Pilot</td><td>10 to 20: IT staff and volunteers in more than one office, plus home workers</td><td>Each shows in the console under its person; Settings → Fleet metrics shows no error; the ISP performance page lists their providers; section 8 passes</td></tr>
+      <tr><td>2. Early group</td><td>About 10% (about 200), a mix of offices, departments and home workers</td><td>A week of data; no complaints about speed or battery; AWS costs in line with B14</td></tr>
+      <tr><td>3. Everyone</td><td>The rest, in a few waves (about 40%, then the remainder)</td><td>Watch Overview and Urgent Attention after each wave</td></tr>
+    </tbody>
+  </table>
+  <div class="box warn">
+    <h4>Raise one AWS quota before stage 3</h4>
+    <p>Each Mac signs in to AWS about once an hour. IAM Roles Anywhere allows 20 sign-ins a second per account by default (quota <code>L-A9D9612A</code>). Many Macs waking at the same time, such as at the start of the working day, can come close. For thousands of Macs the documentation advises asking AWS to raise it before the last stage. Request it in Service Quotas, in af-south-1.</p>
+  </div>
+  <p>A Mac sends <b>only while in use</b>: nothing while locked, asleep, with the display off, or logged out.</p>
+
+  <h2>B13. Retention</h2>
+  <table>
+    <thead><tr><th style="width:34%">Data</th><th style="width:16%">Kept</th><th style="width:22%">Set by</th><th style="width:28%">You</th></tr></thead>
+    <tbody>
+      <tr><td>Merged reports, Parquet, daily rollups (what the console reads)</td><td>760 days</td><td><code>--keep-days</code></td><td><span class="tag dec">Your decision</span></td></tr>
+      <tr><td>Each Mac's raw uploads</td><td>7 days</td><td><code>--raw-days</code></td><td><span class="tag dec">Your decision</span></td></tr>
+      <tr><td>Network checks people ran (<code>netdiag/</code>)</td><td>90 days</td><td><code>--netdiag-days</code></td><td><span class="tag dec">Your decision</span></td></tr>
+      <tr><td>Athena query results / cached answers</td><td>7 days / 1 day</td><td>Fixed</td><td></td></tr>
+      <tr><td>Merge job logs / API, sign-in and access logs</td><td>30 days / 90 days</td><td>Fixed</td><td>Access logs record who opened what</td></tr>
+      <tr><td>Unsent reports on a Mac</td><td>7 days of use</td><td><code>MetricsQueueDays</code></td><td>7</td></tr>
+      <tr><td>History in the app on each Mac</td><td>90 days</td><td>The person (7, 14, 28 or 90)</td><td>Stays on the Mac</td></tr>
+    </tbody>
+  </table>
+
+  <h2>B14. Costs</h2>
+  <p>Everything is pay-per-use in your AWS account. The authors' rough estimate for <b>2,000 Macs in af-south-1</b> (from the header of <code>setup-aws.sh</code>):</p>
+  <table>
+    <thead><tr><th style="width:42%">Item</th><th>Rough monthly cost (USD)</th></tr></thead>
+    <tbody>
+      <tr><td>S3 requests (about 400,000 uploads a day at the 2-minute default)</td><td>About $75. With <code>MetricsUploadMinutes</code> = 10, about a fifth of that</td></tr>
+      <tr><td>Merge job, Athena, sign-in (Lambda, DynamoDB, SES), CloudFront</td><td>A few dollars</td></tr>
+    </tbody>
+  </table>
+  <p>This is an estimate, not a quote. Use the AWS Pricing Calculator for your own figures, and set an AWS Budget alert on the account. Athena cost grows with fleet size and the period viewed (capped at 10 GB scanned per query).</p>
+
+  <h2>B15. Updating the console</h2>
+<pre>git pull
+bash metrics/setup-aws.sh --aws-profile PROFILE --region af-south-1 --stack system-sentinel \
+    --domain sentinel.corp.example --time-zone Africa/Johannesburg</pre>
+  <ul>
+    <li><b>Always pass the same <code>--domain</code> and <code>--time-zone</code>.</b> Without <code>--domain</code>, the console moves to its <code>cloudfront.net</code> address and passkeys stop working.</li>
+    <li><code>--ca-cert</code>, <code>--mail-from</code>, <code>--keep-days</code>, <code>--raw-days</code> and <code>--netdiag-days</code> keep their values when left out. The run is safe to repeat.</li>
+  </ul>
+</section>
+
+<!-- ============================ PART C ============================ -->
+<section class="part">
+  <p class="kicker">Part C</p>
+  <h1>Using it</h1>
+
+  <h2>C1. The Mac app</h2>
+  <p>Look for the red chip <img src="images/menubar-normal.png" alt="menu bar icon" style="height:5mm;vertical-align:-1.2mm"> in the menu bar. Screenshots are from a test Mac in light mode; every screen also has a dark design.</p>
+  <div class="grid2">
+    <figure><div class="crop" style="height:92mm"><img src="images/app-checkup.png" alt="Checkup tab"></div><figcaption><b>Checkup.</b> What is wrong, found on its own or picked from 12 symptoms, with fix buttons and Ignore.</figcaption></figure>
+    <figure><div class="crop" style="height:92mm"><img src="images/app-overview.png" alt="Overview tab"></div><figcaption><b>Overview.</b> CPU and graphics load, power, and the same experience score the console uses.</figcaption></figure>
+    <figure><div class="crop" style="height:92mm"><img src="images/app-processes.png" alt="Processes tab"></div><figcaption><b>Processes.</b> The top 30 with uptime, a 15-minute trend, memory and "Why is it slow?".</figcaption></figure>
+    <figure><div class="crop" style="height:92mm"><img src="images/app-energy.png" alt="Energy tab"></div><figcaption><b>Energy.</b> Power draw, which apps cost the most battery, what keeps the Mac awake, battery health.</figcaption></figure>
+  </div>
+  <table>
+    <thead><tr><th style="width:24%">Also in the app</th><th>What it is for</th></tr></thead>
+    <tbody>
+      <tr><td>Trends</td><td>CPU by hour, stacked by app; the heaviest users over 24 hours or 7 days.</td></tr>
+      <tr><td>Events</td><td>Everything flagged, killed or auto-killed over 7 days; a weekly report.</td></tr>
+      <tr><td>Network → Diagnose my network</td><td>Watches 1 to 30 minutes while the person reproduces the problem; writes a report for IT. With fleet metrics, sent to the console's Network checks page.</td></tr>
+      <tr><td>Network health report</td><td>Runs the network and Wi-Fi tests together and saves one PDF to share with the desk.</td></tr>
+      <tr><td>Settings → Fleet metrics</td><td>Where reports go, each value marked "Set by your organisation", last send, any error, and <b>See what is sent</b> (the exact report).</td></tr>
+      <tr><td>About</td><td>"Managed by Example Corp", what IT turned off, the serial, <b>Copy for support</b>, Contact IT support.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>C2. The fleet console</h2>
+  <p>Every page has: find a person or serial; period (24 hours, 3, 7, 14, 30 or 90 days); group by office or department; Export to PDF (this page, or all pages with an executive summary first). Screenshots are from the made-up test fleet (people called "Test User", serials starting ZZTEST).</p>
+  <div class="grid2">
+    <figure><div class="crop" style="height:88mm"><img src="images/console-overview.png" alt="Console overview"></div><figcaption><b>Overview.</b> Fleet score and its causes, struggling Macs, who to call, what to fix, what stands out.</figcaption></figure>
+    <figure><div class="crop" style="height:88mm"><img src="images/console-urgent.png" alt="Urgent Attention"></div><figcaption><b>Urgent Attention.</b> What needs someone now, refreshed every minute, each with what to do.</figcaption></figure>
+    <figure><div class="crop" style="height:88mm"><img src="images/console-calls.png" alt="Call list"></div><figcaption><b>Call list.</b> Who to call, what to fix remotely through MDM, what hardware to plan.</figcaption></figure>
+    <figure><div class="crop" style="height:88mm"><img src="images/console-heat.png" alt="Heat map"></div><figcaption><b>Heat map.</b> Offices or departments hour by hour, coloured by experience.</figcaption></figure>
+  </div>
+</section>
+
+<section>
+  <div class="grid2">
+    <figure><div class="crop" style="height:88mm"><img src="images/console-network.png" alt="Network"></div><figcaption><b>Network.</b> Wi-Fi, office network, internet path and DNS by office, with the DNS doctor.</figcaption></figure>
+    <figure><div class="crop" style="height:88mm"><img src="images/console-netdiag.png" alt="Network checks"></div><figcaption><b>Network checks.</b> The "Diagnose my network" checks people ran, each in full.</figcaption></figure>
+    <figure><div class="crop" style="height:88mm"><img src="images/console-refresh.png" alt="Inventory and ordering"></div><figcaption><b>Inventory &amp; ordering.</b> What to replace, upgrade or hand on, and when.</figcaption></figure>
+    <figure><div class="crop" style="height:88mm"><img src="images/console-security.png" alt="Security"></div><figcaption><b>Security.</b> What each security tool (EDR, DLP, Zscaler) costs the Macs running it.</figcaption></figure>
+  </div>
+  <table>
+    <thead><tr><th style="width:24%">Other pages</th><th>What it answers</th></tr></thead>
+    <tbody>
+      <tr><td>Issues</td><td>For each cause: fleet-wide, one office's or department's, or a few people's?</td></tr>
+      <tr><td>Investigate a person</td><td>Every Mac, worst first; a row opens that Mac's page and its network checks.</td></tr>
+      <tr><td>Apps / Processes</td><td>Heaviest apps, impact, versions, crashes; short-lived process storms.</td></tr>
+      <tr><td>Mac types / Power</td><td>How each model, chip and memory size copes; energy used.</td></tr>
+      <tr><td>Insights</td><td>What a change did to the fleet: score before and after each version of an app or agent.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>C3. ISP performance in detail</h2>
+  <figure><div class="crop" style="height:150mm"><img src="images/console-isp.png" alt="ISP performance page"></div><figcaption><b>Figure 2.</b> ISP performance over 7 days, from the made-up test fleet: tiles, a latency line per provider, and the providers table with a verdict for each.</figcaption></figure>
+  <ul>
+    <li><b>Tiles:</b> providers seen; the one with the lowest latency; the one with the most dropouts; the most used.</li>
+    <li><b>Chart:</b> one measure per provider over time, for the 8 providers with the most Macs. Measures as in section 2.</li>
+    <li><b>Providers compared:</b> each provider with its AS number, a verdict, Macs and people, and every measure. Fewer than 3 Macs is marked "few Macs: read with care".</li>
+    <li><b>Each Mac's provider:</b> provider, AS number and public IP address when last seen (up to 500 Macs), and how many providers it used. More than one means the person moved between lines (home, office, phone hotspot).</li>
+  </ul>
+</section>
+
+<section>
+  <table>
+    <thead><tr><th style="width:18%">Verdict</th><th>Rule (any one is enough)</th></tr></thead>
+    <tbody>
+      <tr><td><span class="tag off">Poor</span></td><td>Median latency 120 ms or more, packet loss 3% or more, or 3 or more dropouts per 100 tests</td></tr>
+      <tr><td><span class="tag dec">So-so</span></td><td>Median latency 60 ms or more, loss 1% or more, or 1 or more dropouts per 100 tests</td></tr>
+      <tr><td><span class="tag on">Good</span></td><td>Below all three</td></tr>
+    </tbody>
+  </table>
+  <table>
+    <thead><tr><th style="width:40%">Question</th><th>Where to look</th></tr></thead>
+    <tbody>
+      <tr><td>Is this office's line worth what we pay?</td><td>Find the office's Macs in "Each Mac's provider"; compare that provider's latency, loss and dropouts with the others over 30 or 90 days.</td></tr>
+      <tr><td>Which provider should a home worker choose?</td><td>"Providers compared", sorted by verdict or latency, ignoring providers with few Macs.</td></tr>
+      <tr><td>Is a provider down right now?</td><td>Period "Last 24 hours", measure Dropouts: one provider's line rising in the same hour, on many Macs.</td></tr>
+      <tr><td>Is it the person's Mac or their line?</td><td>Their Mac's provider in the list, then that provider's figures for everyone on it.</td></tr>
+    </tbody>
+  </table>
+  <div class="box note">
+    <ul>
+      <li>Busiest download and upload are <b>not a speed test</b>. They show what people actually moved in their busiest minutes. A provider whose users only read email looks slow here.</li>
+      <li>Latency, loss, dropouts and DNS come from the automatic network test each Mac runs while sending metrics: every 2 minutes on mains power, every 3 minutes on battery or in Low Power Mode (from the code).</li>
+      <li>Needs app 1.0.26 or later, fleet metrics on and <code>MetricsCollectNetwork</code> not turned off. Until then the page says no Mac has reported its provider.</li>
+    </ul>
+  </div>
+
+  <h2>C4. Setting up the AI assistants (MCP)</h2>
+  <h3>On a Mac: <code>sentinel-mcp</code></h3>
+<pre># Claude Code
+claude mcp add system-sentinel -- "/Applications/System Sentinel.app/Contents/MacOS/sentinel-mcp"
+
+# Claude Desktop: ~/Library/Application Support/Claude/claude_desktop_config.json
+{ "mcpServers": { "system-sentinel": { "command": "/Applications/System Sentinel.app/Contents/MacOS/sentinel-mcp" } } }
+
+# Try one tool from Terminal
+"/Applications/System Sentinel.app/Contents/MacOS/sentinel-mcp" --call why_is_it_slow</pre>
+  <p>Staff can connect it to their AI assistants, if your AI policy allows. What it returns goes to the person's AI assistant, so treat it like any text a person pastes into an AI tool. With <code>DisablePublicDNSLookups</code> its network check skips the network-owner lookups.</p>
+
+  <h3>For IT: the fleet MCP</h3>
+<pre># Claude Code (from a clone of the metrics branch)
+claude mcp add sentinel-fleet -- python3 /path/to/metrics/mcp/fleet_mcp.py \
+  --profile PROFILE --region af-south-1 --stack system-sentinel
+
+# Try it from Terminal
+python3 fleet_mcp.py --profile PROFILE --region af-south-1 --call fleet_summary '{"days": 7}'
+python3 fleet_mcp.py --profile PROFILE --region af-south-1 --call isp_performance '{"days": 1, "over_time": true}'</pre>
+  <p>With AWS SSO, sign in first (<code>aws sso login --profile PROFILE</code>). Each answer takes a few seconds and repeats from the console's 10-minute cache. Permissions: section 7.7.</p>
+</section>
+
+<!-- ============================ 7. SECURITY ============================ -->
+<section class="part">
+  <p class="kicker">Section 7</p>
+  <h1>Security and privacy</h1>
+  <p>For your security team. Every destination below comes from the app's code, as documented at 1.0.29.</p>
+
+  <h2>7.1 In short</h2>
+  <ul>
+    <li><b>No telemetry, analytics or crash reporting</b> goes to CloudScale or anyone else.</li>
+    <li>The only data the app sends about a Mac is <b>fleet metrics and network check reports</b>, and only when your profile sets them up. They go only to the S3 bucket in <b>your own AWS account</b>.</li>
+    <li>Nothing in the background traffic carries a user name, file, window title or web address.</li>
+    <li>With your recommended profile, the Macs make no update calls to GitHub and open nothing to ChatGPT.</li>
+  </ul>
+
+  <h2>7.2 Every destination a Mac contacts</h2>
+  <h3>In the background (nobody clicks anything)</h3>
+  <table>
+    <thead><tr><th style="width:30%">Destination</th><th style="width:28%">When</th><th style="width:24%">What is sent</th><th style="width:18%">With your profile</th></tr></thead>
+    <tbody>
+      <tr><td><code>api.github.com</code> (update check); github.com downloads</td><td>30 s after launch, then every 6 hours; downloads only when installing</td><td>An ordinary HTTPS request; nothing about the Mac</td><td><span class="tag off">Off</span> with MDM updates (<code>DisableSelfUpdate</code>); your bucket instead if the Macs update themselves</td></tr>
+      <tr><td>1.1.1.1 (8 pings) and the router</td><td>Every 3 minutes; every 2 minutes while fleet metrics send, on mains power; once at launch</td><td>Nothing about the Mac</td><td><span class="tag on">On</span></td></tr>
+      <tr><td>1.1.1.1, then 8.8.8.8, then 17.253.144.10 (Apple): TCP 443 handshakes</td><td>With that test, only when pings get no answer (Zscaler drops them)</td><td>A connection opened and closed, no data</td><td><span class="tag on">On</span></td></tr>
+      <tr><td>1.1.1.1, 8.8.8.8, 9.9.9.9 (growing pings); www.apple.com, 1.1.1.1, www.netflix.com (TCP 443 handshake); the Zscaler tunnel's own server</td><td>Packet size checks: at most every 30 minutes, and when the tunnel changes</td><td>Nothing about the Mac</td><td><span class="tag on">On</span></td></tr>
+      <tr><td>www.apple.com through the Mac's DNS; each of the Mac's DNS servers directly</td><td>With the test; every 10 minutes</td><td>A DNS lookup</td><td><span class="tag on">On</span></td></tr>
+      <tr><td>A fixed made-up name (<code>nxdomain-check-7f3a9c2e.system-sentinel-test.com</code>) through the Mac's DNS</td><td>Every 10 minutes</td><td>A lookup that should fail (finds resolvers that invent answers)</td><td><span class="tag on">On</span></td></tr>
+      <tr><td><code>captive.apple.com</code></td><td>Every 10 minutes</td><td>Nothing about the Mac (finds Wi-Fi sign-in pages)</td><td><span class="tag on">On</span></td></tr>
+      <tr><td>A work name the person typed into the Network tab, through the Mac's DNS</td><td>Every 10 minutes, if one was typed</td><td>A lookup of that name</td><td><span class="tag on">On</span></td></tr>
+      <tr><td>github.com, registry.npmjs.org, pypi.org (TLS handshake, certificate read)</td><td>Every 30 minutes</td><td>Nothing about the Mac (shows HTTPS inspection)</td><td><span class="tag on">On</span></td></tr>
+      <tr><td>1.1.1.1 and Cloudflare's IPv6 resolver (ping), time.apple.com (read only), www.apple.com and reverse lookups through the Mac's DNS</td><td>Checkup: 10 s after launch, every 6 hours, and when run again</td><td>Nothing about the Mac</td><td><span class="tag on">On</span></td></tr>
+      <tr><td><code>ip.zscaler.com</code>, else <code>https://1.1.1.1/cdn-cgi/trace</code>; then Team Cymru through the Mac's DNS</td><td>Only while fleet metrics send with <code>MetricsCollectNetwork</code> on: on network change, at most every 30 minutes</td><td>The request itself; the Cymru lookup carries the line's public address</td><td><span class="tag on">On</span> (allow-rules in A6)</td></tr>
+      <tr><td><code>rolesanywhere.af-south-1.amazonaws.com</code>, <code>BUCKET.s3.af-south-1.amazonaws.com</code></td><td>Each report (every 2 minutes in use, or <code>MetricsUploadMinutes</code>); finished network checks; sign-in about hourly</td><td>The fleet report, signed with the Mac's certificate, to your bucket</td><td><span class="tag on">On</span></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h3>Only when a person asks</h3>
+  <table>
+    <thead><tr><th style="width:30%">Destination</th><th style="width:22%">When</th><th style="width:30%">What is sent</th><th style="width:18%">With your profile</th></tr></thead>
+    <tbody>
+      <tr><td>Apple's speed test servers (macOS <code>networkQuality</code>)</td><td>Speed test, after a confirmation</td><td>Test data, several hundred megabytes</td><td><span class="tag on">Available</span></td></tr>
+      <tr><td>The address the person picks, and every router on the way</td><td>Route test</td><td>Pings and traceroute probes</td><td><span class="tag on">Available</span></td></tr>
+      <tr><td>The name typed into the DNS map: the Mac's DNS servers and, for public names, 1.1.1.1, 8.8.8.8, DNS over HTTPS, root and the domain's name servers; then ping, TCP 80/443, reverse lookup, traceroute and an HTTPS HEAD</td><td>DNS map</td><td>That name</td><td><span class="tag info">Mac's own DNS servers only</span> <code>DisablePublicDNSLookups</code></td></tr>
+      <tr><td><code>ip.zscaler.com</code></td><td>DNS map, only with a Zscaler tunnel</td><td>Nothing about the Mac</td><td><span class="tag on">Available</span></td></tr>
+      <tr><td>Team Cymru (DNS TXT through the Mac's DNS)</td><td>DNS map, route test, Diagnose my network</td><td>The public addresses involved</td><td><span class="tag on">Available</span>; the assistant's check skips it</td></tr>
+      <tr><td>The worst addresses a network check finds (traceroute and 10 pings per hop), the router</td><td>Diagnose my network; the assistant's network tools; Wi-Fi test</td><td>Pings and traceroute probes</td><td><span class="tag on">Available</span></td></tr>
+      <tr><td>chatgpt.com in the browser</td><td>Explain with ChatGPT (copies a prompt; sends nothing itself)</td><td>Nothing, until the person pastes</td><td><span class="tag off">Off</span> <code>DisableExplain</code></td></tr>
+      <tr><td>github.com, cloudscale.consulting and other links in About and Help</td><td>When clicked</td><td>Nothing</td><td>Links only; "Share with a friend" off</td></tr>
+    </tbody>
+  </table>
+  <p>The packet capture helper makes no connections. It only listens, for the length the person picks (and is removed with <code>PacketCapture</code> = <code>false</code>).</p>
+
+  <h2>7.3 What the fleet report holds, and what is never sent</h2>
+  <table>
+    <thead><tr><th style="width:24%">Sent (one report per 2 minutes in use, about 0.9 KB gzipped)</th><th>Fields</th></tr></thead>
+    <tbody>
+      <tr><td>Device</td><td>Serial number, model, chip, memory, disk size, macOS, app version, hours since restart</td></tr>
+      <tr><td>Performance</td><td>CPU and graphics load; memory pressure, swap; power, battery health and cycles, temperature</td></tr>
+      <tr><td>Network, per minute</td><td>Link type, VPN or zero-trust client, Wi-Fi signal and band, speeds, router and internet delay and loss, DNS time; internet provider name, AS number and public IP</td></tr>
+      <tr><td>Storage</td><td>Total, free, growth; after each 6-hourly scan, sizes of known folders and what could be cleaned</td></tr>
+      <tr><td>Apps</td><td>The top few by CPU, memory, graphics, page-ins and data moved: name, version, figures</td></tr>
+      <tr><td>Crashes, process starts</td><td>Crash and out-of-memory counts by program and version; how many processes started and the 5 programs starting the most</td></tr>
+      <tr><td>Network checks</td><td>Only when a person runs one: summary, report and, for a Full check, packet headers (never contents)</td></tr>
+    </tbody>
+  </table>
+  <div class="box">
+    <h4>Never sent</h4>
+    <p>Web addresses, window titles, file names and paths, command lines, the Wi-Fi network's name, the Mac's own (local) IP addresses, who is signed in. Programs in a person's home folder are sent as "Program in home folder". Known gap: a person's own tool kept in a hidden folder such as <code>~/.local/bin</code> keeps its name.</p>
+  </div>
+  <p>Network use: about 100 KB an hour per Mac in normal use, under 1 MB a working day. A person can open <b>Settings → Fleet metrics → See what is sent</b> and see exactly what goes.</p>
+</section>
+
+<section>
+  <h2>7.4 The public IP address and internet provider, stated plainly</h2>
+  <ul>
+    <li>With <code>MetricsCollectNetwork</code> on, each network minute carries the provider's name, its AS number and the line's <b>public IP address</b>. The console shows each Mac's public address to every console user.</li>
+    <li>On a home line, that address is usually the home router's. It can point to a household and place a home connection roughly.</li>
+    <li>To find it, the Mac asks <code>ip.zscaler.com</code> (or Cloudflare's 1.1.1.1) for its public address, and Team Cymru's DNS service for the provider. Those services see only the public address, as any web site would. They receive no report data.</li>
+    <li>Every other IP address stays on the Mac.</li>
+    <li>To turn off only the provider and public IP: <code>DisableISPLookup</code> = <code>true</code> (app 1.0.28+). The Network page keeps working; the ISP performance page goes empty.</li>
+    <li>To turn off all network rows: <code>MetricsCollectNetwork</code> = <code>false</code>. The Network and ISP performance pages both go empty.</li>
+  </ul>
+  <div class="box">
+    <p><b>Check with privacy first.</b> The people directory puts names next to device performance, and the ISP page shows home addresses' public IPs. Check with your privacy, HR or works council contacts whether employees must be told, and who should be invited (in South Africa, your information officer under POPIA; in the EU, your DPO under GDPR). We recommend a short staff notice before the pilot.</p>
+  </div>
+
+  <h2>7.5 Data residency</h2>
+  <ul>
+    <li>Everything is in <b>your own AWS account, in af-south-1 (Cape Town)</b>: the data bucket, merge job, Athena, console API, sign-in table, secrets, SES and logs.</li>
+    <li>Two exceptions, both AWS rules: the console's TLS certificate is in <b>us-east-1</b> (CloudFront requires it), and <b>CloudFront</b> itself is global. Console pages and answers pass through CloudFront to the browser.</li>
+    <li>Nothing is sent to CloudScale Consulting or any other party.</li>
+    <li>The bucket blocks public access, refuses plain HTTP and is encrypted (SSE-S3). The data bucket and the sign-in table are kept if the stack is deleted.</li>
+  </ul>
+
+  <h2>7.6 Access control</h2>
+  <table>
+    <thead><tr><th style="width:22%">Who</th><th>What they can do</th></tr></thead>
+    <tbody>
+      <tr><td>A Mac</td><td>Proves itself with its MDM certificate (CN = serial). Gets one-hour credentials allowing only <code>s3:PutObject</code> to its own report file and its own <code>netdiag/SERIAL/</code> folder. Cannot read, list or delete, and cannot write as another Mac. No AWS key is kept on the Mac.</td></tr>
+      <tr><td>Console users</td><td>Invited people only, by an admin on the People page. Passkey, one-time invite link or emailed 6-digit code. No passwords. Everyone sees every Mac; only admins manage people. Session cookie HttpOnly, Secure, SameSite=Strict, signed with a key in Secrets Manager; 12-hour sessions; sign-in changes only from the console's own address.</td></tr>
+      <tr><td>Console API</td><td>Fixed queries only; no SQL from the browser; rate-limited. Strict Content-Security-Policy, no framing, HSTS. Network capture downloads use links valid 5 minutes and are logged with who asked.</td></tr>
+      <tr><td>Deployers</td><td>Whoever can run <code>setup-aws.sh</code> can change the stack, read the bucket and invite users. Treat as System Sentinel administrators.</td></tr>
+      <tr><td>Day-to-day admins</td><td>Inviting people and uploading the directory need only: DynamoDB on the auth table, S3 on the data and site buckets, <code>cloudfront:CreateInvalidation</code>, <code>cloudformation:DescribeStacks</code>, <code>secretsmanager:GetSecretValue</code> on the session secret, CloudFront KeyValueStore <code>DescribeKeyValueStore</code>/<code>GetKey</code>/<code>PutKey</code>, and for emailed invites <code>ses:SendEmail</code> and <code>ses:GetEmailIdentity</code>.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>7.7 Fleet MCP permissions (read-only)</h2>
+  <p>The fleet MCP signs in with the IT person's own AWS identity. That identity needs, on the console's stack:</p>
+  <ul>
+    <li><code>cloudformation:DescribeStackResource</code></li>
+    <li><code>secretsmanager:GetSecretValue</code> on the stack's <code>SessionSecret</code></li>
+    <li><code>lambda:InvokeFunction</code> on the stack's <code>ApiFunction</code></li>
+  </ul>
+  <p>Anyone with these can already read everything the console shows. Give them only to console admins. The MCP opens no endpoint and cannot change anything.</p>
+</section>
+
+<section>
+  <h2>7.8 Signing and built-in protections</h2>
+  <ul>
+    <li>Signed with Developer ID (Andrew Baker, Team ID <code>6FFVAKTKNB</code>) and notarised by Apple from 1.0.14; hardened runtime, so no code can be injected to borrow its privacy permissions.</li>
+    <li>Updates install only when signed by the same signer as the running copy, and never older. From a bucket, the zip must also match the SHA-256 in <code>latest.json</code>.</li>
+    <li>Security, VPN and device management software is never killed, auto-killed, slowed or removed as a startup item, even with the admin password. This matches names and paths: it prevents mistakes; it is not a tamper control.</li>
+    <li>Admin actions are a fixed list of commands; nothing read from the Mac is put into them unchecked. Root never writes into a folder the user can change. Every fix that changes a security setting turns protection on, never off.</li>
+    <li>The privacy profile never approves Terminal.</li>
+  </ul>
+
+  <h2>7.9 Known limits (from the product documentation)</h2>
+  <table>
+    <thead><tr><th style="width:40%">Limit</th><th>What it means for you</th></tr></thead>
+    <tbody>
+      <tr><td>Any program on the Mac can use a certificate shared with all apps</td><td>It could only write false figures for that same Mac. "Allow all apps access" is required for the app to sign in.</td></tr>
+      <tr><td>IAM cannot limit the size of an upload</td><td>The merge job skips files over 2 MB. Extra files under a Mac's own <code>netdiag/</code> are removed after <code>--netdiag-days</code>.</td></tr>
+      <tr><td>The certificate authority must stop a Mac getting a certificate in another Mac's name</td><td>A PKI configuration point for your SCEP setup.</td></tr>
+      <tr><td>Not yet run with an MDM-issued certificate</td><td>Your pilot may be among the first. Allow time in the pilot to confirm sign-in (section 8).</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ============================ 8. PILOT & TROUBLESHOOTING ============================ -->
+<section class="part">
+  <p class="kicker">Section 8</p>
+  <h1>Pilot acceptance checks and troubleshooting</h1>
+  <h2>Pilot acceptance checks</h2>
+  <table>
+    <thead><tr><th style="width:4%"></th><th style="width:46%">Check (on each pilot Mac unless stated)</th><th style="width:50%">Pass looks like</th></tr></thead>
+    <tbody>
+      <tr><td><span class="cb"></span></td><td>Profiles arrived before the app</td><td>Checkup lists "Managed by your organisation (MDM)"; a purple "Managed by Example Corp" tag under the app's name; About lists what IT turned off</td></tr>
+      <tr><td><span class="cb"></span></td><td>Turned-off features</td><td>They say "Turned off by your organisation."</td></tr>
+      <tr><td><span class="cb"></span></td><td>Starts at login</td><td>The red chip in the menu bar after install and after a restart</td></tr>
+      <tr><td><span class="cb"></span></td><td>No privacy prompts</td><td>No prompt for Finder or Chrome</td></tr>
+      <tr><td><span class="cb"></span></td><td>Endpoint security quiet</td><td>No EDR or Zscaler alerts; if any, allow-list by bundle id and Team ID (A6)</td></tr>
+      <tr><td><span class="cb"></span></td><td>Certificate present</td><td><code>security find-certificate -a -c SERIAL</code> lists it, issued by your CA</td></tr>
+      <tr><td><span class="cb"></span></td><td>Fleet metrics sending</td><td>Settings → Fleet metrics shows the destination, each value "Set by your organisation", a recent send and no error; About says "On, sending to …"</td></tr>
+      <tr><td><span class="cb"></span></td><td>Uploads in AWS (Cloud team)</td><td>Files under <code>raw/DATE/</code> in the bucket within minutes of use; the Mac in the console after the next merge (5 minutes), under its person</td></tr>
+      <tr><td><span class="cb"></span></td><td>Internet provider found, behind Zscaler</td><td>"See what is sent" → "Network, minute by minute" names the provider; after a day, the ISP performance page lists the pilot's providers (not Zscaler)</td></tr>
+      <tr><td><span class="cb"></span></td><td>Network check reaches support</td><td>Run "Diagnose my network" (Light); it appears on the console's Network checks page</td></tr>
+      <tr><td><span class="cb"></span></td><td>MCP (optional)</td><td><code>sentinel-mcp</code> answers "why is my Mac slow?"; the fleet MCP answers "how is the pilot doing this week?"</td></tr>
+      <tr><td><span class="cb"></span></td><td>People's view after one week</td><td>Battery life the same; the app useful; no service desk complaints</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Troubleshooting</h2>
+  <table>
+    <thead><tr><th style="width:27%">Symptom</th><th style="width:35%">Likely cause</th><th style="width:38%">Fix</th></tr></thead>
+    <tbody>
+      <tr><td>Settings → Fleet metrics shows a certificate error</td><td>Certificate missing; its CN is not exactly the serial; <code>MetricsCertificateIssuer</code> does not match the CA's CN exactly; the trust anchor holds another CA</td><td>Check the certificate profile and the <code>--issuer</code> used in <code>make-setup.sh</code>; re-run with the exact CN</td></tr>
+      <tr><td>Error mentions -25308 ("could not be used without asking")</td><td>The private key needs a prompt</td><td>Turn on "Allow all apps access to private key" in the certificate profile</td></tr>
+      <tr><td>Console empty</td><td>No reports yet; Macs send only while in use</td><td>Check <code>raw/</code> in the bucket and the merge job log</td></tr>
+      <tr><td>Macs show by serial under "Unassigned"</td><td>No <code>directory/people.csv</code>, or serials differ (case, spaces, Windows line endings)</td><td>Fix and re-upload the CSV (B9)</td></tr>
+      <tr><td>ISP performance page empty</td><td>App older than 1.0.26; <code>MetricsCollectNetwork</code> false; <code>ip.zscaler.com</code>, 1.1.1.1 or Team Cymru's DNS blocked</td><td>Deploy 1.0.29 or later; check the key; allow the three destinations (A6). The ISP page's "Why a Mac may have no provider" card lists the Macs and the likely reason</td></tr>
+      <tr><td>No provider for some Macs behind Zscaler</td><td>Zscaler's page named only Zscaler's own address</td><td>By design, no provider is sent then. Check with the Zscaler team</td></tr>
+      <tr><td>No 6-digit code arrives</td><td>DKIM not verified yet, or SES sandbox and the address is on another domain</td><td>Check the 3 DKIM records; request SES production access in af-south-1</td></tr>
+      <tr><td>"passkey is for another site"</td><td>Passkey made on another address (custom domain vs <code>cloudfront.net</code>)</td><td>Sign in with a code or invite link and add a passkey again</td></tr>
+      <tr><td>Console shows a CloudFront or TLS error</td><td>CNAME missing or proxied, or an update ran without <code>--domain</code></td><td>Fix DNS; re-run with the same <code>--domain</code></td></tr>
+      <tr><td>"This invite link has been used or has run out"</td><td>Links work once, within 7 days</td><td>Admin: People → <b>Resend invite</b></td></tr>
+      <tr><td>Region error ("could not connect to the endpoint")</td><td>af-south-1 not enabled, or a service blocked by an SCP</td><td>Enable the region; run <code>aws-prereqs.sh</code></td></tr>
+      <tr><td>Stack fails: <code>system_sentinel already exists</code></td><td>Another stack in this account and region has the Athena database</td><td>Use another account, or delete the old stack</td></tr>
+      <tr><td>A query fails with a scan limit error</td><td>The 10 GB per-query cap</td><td>Choose a shorter period</td></tr>
+      <tr><td>Privacy prompts still appear</td><td>Privacy profile made from an older signer, or not scoped</td><td>Make it again from 1.0.29 (A4) and scope it</td></tr>
+      <tr><td>A Mac will not take an update</td><td>Copy is 1.0.13 or older (old signer)</td><td>Install the 1.0.29 .pkg over it once through MDM</td></tr>
+      <tr><td>Removed person can still use the console</td><td>An open session lasts up to 12 hours</td><td>Wait, or expect it; access ends at session expiry</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ============================ 9. APPENDIX ============================ -->
+<section class="part">
+  <p class="kicker">Section 9</p>
+  <h1>Appendix</h1>
+  <h2>A. Every managed key</h2>
+  <p>Preference domain <code>consulting.cloudscale.systemsentinel</code>. "Profile" says where to set it: <b>S</b> = settings profile (A3), <b>F</b> = fleet metrics profile from <code>make-setup.sh</code> (B10).</p>
+  <table class="small">
+    <thead><tr><th style="width:26%">Key</th><th style="width:12%">Type</th><th style="width:15%">Default</th><th style="width:22%">Your value</th><th style="width:7%">Profile</th><th style="width:18%">Decision?</th></tr></thead>
+    <tbody>
+      <tr><td><code>OrganizationName</code></td><td>string</td><td>not set</td><td><code>Example Corp</code></td><td>S</td><td></td></tr>
+      <tr><td><code>SupportContact</code></td><td>string</td><td>not set</td><td>Service desk address</td><td>S</td><td><span class="tag dec">Yours</span></td></tr>
+      <tr><td><code>DisableSelfUpdate</code></td><td>boolean</td><td>false</td><td>true (MDM updates) or false (Macs update)</td><td>S</td><td><span class="tag dec">Yours</span></td></tr>
+      <tr><td><code>autoUpdateCheck</code></td><td>boolean</td><td>true</td><td>leave out</td><td>S</td><td></td></tr>
+      <tr><td><code>UpdateURL</code></td><td>string (https)</td><td>not set</td><td>Your bucket, only if the Macs update</td><td>S</td><td>Model 2</td></tr>
+      <tr><td><code>DisableExplain</code></td><td>boolean</td><td>false</td><td>true</td><td>S</td><td></td></tr>
+      <tr><td><code>DisablePublicDNSLookups</code></td><td>boolean</td><td>false</td><td>true</td><td>S</td><td></td></tr>
+      <tr><td><code>DisableISPLookup</code></td><td>boolean</td><td>false</td><td>false</td><td>S</td><td>1.0.28+</td></tr>
+      <tr><td><code>InternalDomains</code></td><td>array of strings</td><td>not set</td><td>Internal DNS suffixes</td><td>S</td><td><span class="tag dec">Yours</span></td></tr>
+      <tr><td><code>DisableProcessControl</code></td><td>boolean</td><td>false</td><td>false</td><td>S</td><td><span class="tag dec">Yours</span></td></tr>
+      <tr><td><code>DisableAdminActions</code></td><td>boolean</td><td>false</td><td>true</td><td>S</td><td></td></tr>
+      <tr><td><code>PacketCapture</code></td><td>boolean</td><td>not set</td><td>false</td><td>S</td><td><span class="tag dec">Yours</span></td></tr>
+      <tr><td><code>MetricsBucket</code>, <code>MetricsRegion</code></td><td>strings</td><td>not set</td><td>From <code>make-setup.sh</code>; region <code>af-south-1</code></td><td>F</td><td></td></tr>
+      <tr><td><code>MetricsRoleARN</code>, <code>MetricsProfileARN</code>, <code>MetricsTrustAnchorARN</code></td><td>strings</td><td>not set</td><td>From <code>make-setup.sh</code></td><td>F</td><td></td></tr>
+      <tr><td><code>MetricsCertificateIssuer</code></td><td>string</td><td>not set</td><td>Exact CN of the issuing CA</td><td>F</td><td></td></tr>
+      <tr><td><code>MetricsPaused</code></td><td>boolean</td><td>false</td><td>false</td><td>F</td><td></td></tr>
+      <tr><td><code>MetricsCollectApps</code></td><td>boolean</td><td>true</td><td>true</td><td>F</td><td></td></tr>
+      <tr><td><code>MetricsCollectCrashes</code></td><td>boolean</td><td>true</td><td>true</td><td>F</td><td></td></tr>
+      <tr><td><code>MetricsCollectNetwork</code></td><td>boolean</td><td>true</td><td>true</td><td>F</td><td>Recommended</td></tr>
+      <tr><td><code>MetricsSendNetworkReports</code></td><td>boolean</td><td>true</td><td>true</td><td>F</td><td><span class="tag dec">Yours</span></td></tr>
+      <tr><td><code>MetricsCollectStorageScan</code></td><td>boolean</td><td>true</td><td>true</td><td>F</td><td></td></tr>
+      <tr><td><code>MetricsAnonymous</code></td><td>boolean</td><td>false</td><td>false</td><td>F</td><td>Recommended</td></tr>
+      <tr><td><code>MetricsAnonymousSalt</code></td><td>string</td><td>built-in (public)</td><td>leave out</td><td>F</td><td></td></tr>
+      <tr><td><code>MetricsUploadMinutes</code></td><td>integer 2–60</td><td>2</td><td>2</td><td>F</td><td></td></tr>
+      <tr><td><code>MetricsQueueDays</code></td><td>integer 1–14</td><td>7</td><td>7</td><td>F</td><td></td></tr>
+    </tbody>
+  </table>
+  <p class="small">Server-side retention is set by <code>setup-aws.sh</code>, not a profile: <code>--keep-days</code> (760), <code>--raw-days</code> (7), <code>--netdiag-days</code> (90).</p>
+</section>
+
+<section>
+  <h2>B. Commands cheat sheet</h2>
+  <h4>Verify a release</h4>
+<pre>shasum -a 256 System-Sentinel-1.0.29.pkg
+pkgutil --check-signature System-Sentinel-1.0.29.pkg
+spctl -a -vvv -t install System-Sentinel-1.0.29.pkg
+codesign -dvv "/Applications/System Sentinel.app"          # TeamIdentifier=6FFVAKTKNB</pre>
+  <h4>Profiles</h4>
+<pre>bash scripts/make-pppc.sh "/Applications/System Sentinel.app"
+bash metrics/make-setup.sh --stack system-sentinel --aws-profile PROFILE --region af-south-1 \
+    --mdm MDM --issuer "EXACT CA CN" --org "Example Corp"</pre>
+  <h4>Console: check, deploy, update, people</h4>
+<pre>bash metrics/scripts/aws-prereqs.sh --aws-profile PROFILE --region af-south-1 --ca-cert issuing-ca.pem \
+    --mail-from sentinel@corp.example --domain sentinel.corp.example
+bash metrics/setup-aws.sh --aws-profile PROFILE --region af-south-1 --stack system-sentinel \
+    --ca-cert issuing-ca.pem --mail-from sentinel@corp.example --domain sentinel.corp.example \
+    --time-zone Africa/Johannesburg --admin-email IT-LEAD@corp.example
+bash metrics/setup-aws.sh ... --site-only --invite PERSON@corp.example
+bash metrics/setup-aws.sh ... --site-only --remove PERSON@corp.example
+aws s3 cp people.csv s3://BUCKET/directory/people.csv --sse AES256 --profile PROFILE --region af-south-1</pre>
+  <h4>On a pilot Mac</h4>
+<pre>sudo profiles show -type configuration | grep -A2 Metrics
+security find-certificate -a -c "$(system_profiler SPHardwareDataType | awk '/Serial/ {print $4}')" | grep -E 'labl|issu'</pre>
+  <h4>In AWS</h4>
+<pre>aws s3 ls "s3://BUCKET/raw/$(date -u +%F)/" --recursive --profile PROFILE --region af-south-1 | tail -5
+aws logs tail "/aws/lambda/MERGE-FUNCTION" --since 30m --profile PROFILE --region af-south-1</pre>
+  <h4>Remove the app (MDM script)</h4>
+<pre>pkill -x SystemSentinel; rm -rf "/Applications/System Sentinel.app"</pre>
+
+  <h2>C. Versions that matter</h2>
+  <table>
+    <thead><tr><th style="width:18%">Version</th><th>What it means</th></tr></thead>
+    <tbody>
+      <tr><td>1.0.13 and older</td><td>Old self-signed certificate; cannot update themselves. Install over once.</td></tr>
+      <tr><td>1.0.14</td><td>First Developer ID release; fleet metrics. The rollback floor.</td></tr>
+      <tr><td>1.0.15</td><td>Process starts (the console's Processes page).</td></tr>
+      <tr><td>1.0.26</td><td>Internet provider per network minute (ISP performance page).</td></tr>
+      <tr><td><b>1.0.27</b></td><td>Fleet card wording on what is sent; documentation reviewed.</td></tr>
+      <tr><td><b>1.0.28</b></td><td>New key <code>DisableISPLookup</code>; Download the DMG uses the bank's own update folder.</td></tr>
+      <tr><td><b>1.0.29</b></td><td>Current release; the version this guide is written for. When the internet provider lookup fails, Settings → Fleet metrics says which step failed and what the network must allow.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>D. Source documents</h2>
+  <p>In the System Sentinel repository: <code>README.md</code>, <code>docs/ROLLOUT.md</code>, <code>docs/ENTERPRISE.md</code>, <code>docs/SIGNING.md</code>, <code>docs/SELF-HOSTING.md</code>, <code>docs/SystemSentinel-Managed.mobileconfig</code>. On the <code>metrics</code> branch: <code>metrics/README.md</code>, <code>metrics/INSTALL-AWS.md</code>, <code>metrics/CONSOLE.md</code>, <code>metrics/COLLECTOR.md</code>, <code>metrics/mcp/README.md</code>. Online user guide: <code>cloudscale.consulting/system-sentinel/</code>.</p>
+  <p class="muted">Prepared by CloudScale Consulting, 17 December 2026, for System Sentinel 1.0.29.</p>
+</section>
+
+</body>
+</html>

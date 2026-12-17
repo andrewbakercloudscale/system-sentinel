@@ -1,0 +1,121 @@
+@page {
+  size: A4;
+  margin: 16mm 16mm 18mm 16mm;
+  @bottom-left {
+    content: "System Sentinel enterprise rollout guide · v1.0.29";
+    font: 9pt -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
+    color: #374151;
+  }
+  @bottom-right {
+    content: "Page " counter(page) " of " counter(pages);
+    font: 9pt -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
+    color: #374151;
+  }
+}
+@page cover {
+  margin: 0;
+  @bottom-left { content: none; }
+  @bottom-right { content: none; }
+}
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body {
+  font-family: -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  font-size: 10.5pt;
+  line-height: 1.45;
+  color: #111827;
+  margin: 0;
+}
+@media screen {
+  body { max-width: 190mm; margin: 0 auto; padding: 12mm 0; background: #fff; }
+}
+h1, h2, h3, h4 { color: #0b2545; line-height: 1.2; break-after: avoid; page-break-after: avoid; }
+h1 { font-size: 22pt; margin: 0 0 4mm; }
+h2 { font-size: 15pt; margin: 7mm 0 2.5mm; padding-bottom: 1.5mm; border-bottom: 2px solid #0f766e; }
+h3 { font-size: 12pt; margin: 5mm 0 2mm; color: #0f4c5c; }
+h4 { font-size: 10.5pt; margin: 4mm 0 1.5mm; }
+p { margin: 0 0 2.5mm; }
+ul, ol { margin: 0 0 3mm; padding-left: 6mm; }
+li { margin: 0 0 1mm; }
+a { color: #0f4c81; text-decoration: none; }
+code, .mono { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 9pt; background: #f1f5f9; padding: 0 1mm; border-radius: 2px; color: #0f172a; }
+pre {
+  font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 8.6pt; line-height: 1.4;
+  background: #0f172a; color: #e2e8f0; padding: 3mm 4mm; border-radius: 3px;
+  white-space: pre-wrap; word-break: break-word; margin: 0 0 3.5mm; break-inside: avoid;
+}
+pre code { background: none; color: inherit; padding: 0; font-size: inherit; }
+.part { break-before: page; page-break-before: always; }
+.avoid { break-inside: avoid; page-break-inside: avoid; }
+.kicker { font-size: 10pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #0f766e; margin: 0 0 1mm; }
+
+table { width: 100%; border-collapse: collapse; margin: 0 0 4mm; font-size: 9.5pt; }
+thead { display: table-header-group; }
+tr { break-inside: avoid; page-break-inside: avoid; }
+th { background: #0b2545; color: #fff; text-align: left; font-weight: 600; padding: 1.6mm 2mm; vertical-align: bottom; }
+td { padding: 1.6mm 2mm; border-bottom: 1px solid #d6dde6; vertical-align: top; color: #111827; }
+tbody tr:nth-child(even) td { background: #f6f8fb; }
+td.rec { font-weight: 600; color: #064e3b; }
+.tag { display: inline-block; font-size: 8.5pt; font-weight: 700; padding: .2mm 1.6mm; border-radius: 6px; white-space: nowrap; }
+.tag.dec { background: #fef3c7; color: #78350f; border: 1px solid #f59e0b; }
+.tag.on { background: #dcfce7; color: #14532d; border: 1px solid #22c55e; }
+.tag.off { background: #fee2e2; color: #7f1d1d; border: 1px solid #ef4444; }
+.tag.info { background: #e0f2fe; color: #0c4a6e; border: 1px solid #38bdf8; }
+
+.box { border: 1px solid #cbd5e1; border-left: 4px solid #0f766e; background: #f0fdfa; padding: 3mm 4mm; margin: 0 0 4mm; break-inside: avoid; }
+.box.warn { border-left-color: #b45309; background: #fffbeb; }
+.box.note { border-left-color: #1d4ed8; background: #eff6ff; }
+.box p:last-child, .box ul:last-child { margin-bottom: 0; }
+.box h4 { margin-top: 0; }
+
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; margin-bottom: 4mm; }
+.grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3mm; margin-bottom: 4mm; }
+.card { border: 1px solid #cbd5e1; border-top: 4px solid #0f766e; padding: 3mm; background: #fff; break-inside: avoid; }
+.card h4 { margin: 0 0 1.5mm; color: #0b2545; }
+.card p { font-size: 9.8pt; margin: 0; }
+
+figure { margin: 0 0 4mm; break-inside: avoid; }
+figure img { display: block; width: 100%; border: 1px solid #cbd5e1; }
+figure .crop { overflow: hidden; border: 1px solid #cbd5e1; }
+figure .crop img { border: 0; }
+figcaption { font-size: 11pt; color: #1f2937; margin-top: 1.5mm; line-height: 1.35; }
+figcaption b { color: #0b2545; }
+
+.phase { display: grid; grid-template-columns: 11mm 1fr; gap: 3mm; align-items: start; }
+.num { display: inline-flex; align-items: center; justify-content: center; width: 8mm; height: 8mm; border-radius: 50%; background: #0f766e; color: #fff; font-weight: 700; font-size: 10.5pt; }
+
+/* Cover */
+.cover { page: cover; height: 297mm; width: 210mm; position: relative; background: #0b2545; color: #fff; padding: 30mm 22mm 22mm; break-after: page; }
+@media screen { .cover { width: auto; height: auto; min-height: 260mm; } }
+.cover .band { position: absolute; left: 0; right: 0; bottom: 0; height: 70mm; background: #0f766e; }
+.cover .client { font-size: 12pt; letter-spacing: .14em; text-transform: uppercase; color: #99f6e4; font-weight: 700; }
+.cover h1 { color: #fff; font-size: 34pt; margin: 8mm 0 4mm; line-height: 1.1; }
+.cover .sub { font-size: 15pt; color: #e2e8f0; max-width: 150mm; }
+.cover table { width: auto; margin-top: 18mm; font-size: 11.5pt; }
+.cover td { color: #fff; border: 0; padding: 1.2mm 8mm 1.2mm 0; background: none !important; }
+.cover td:first-child { color: #99f6e4; font-weight: 600; }
+.cover .foot { position: absolute; left: 22mm; right: 22mm; bottom: 20mm; z-index: 2; font-size: 11pt; color: #fff; }
+.cover .foot b { font-size: 14pt; }
+
+.toc { columns: 2; column-gap: 10mm; font-size: 10.5pt; }
+.toc div { break-inside: avoid; margin-bottom: 1.4mm; }
+.toc b { color: #0b2545; }
+
+.check { font-family: -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+.cb { display: inline-block; width: 3.6mm; height: 3.6mm; border: 1.4px solid #0b2545; border-radius: 1px; vertical-align: -0.6mm; margin-right: 1.6mm; background: #fff; }
+.small { font-size: 9.5pt; }
+.muted { color: #374151; }
+.summary { font-size: 10pt; }
+.summary h1 { margin-bottom: 2mm; }
+.summary h3 { margin: 3.5mm 0 1.5mm; }
+.summary table { font-size: 9.2pt; margin-bottom: 2mm; }
+.summary td, .summary th { padding: 1.1mm 1.8mm; }
+.summary .card p { font-size: 9.2pt; }
+.summary .card h4 { font-size: 10pt; }
+.summary .grid4 { margin-bottom: 2mm; }
+
+/* Web page download buttons (hidden in print) */
+.dl { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.dlbtn { display: inline-block; padding: 9px 16px; border-radius: 8px; background: #f59e0b; color: #0b2545 !important; font-weight: 700; text-decoration: none; }
+.dlbtn.alt { background: #ffffff; }
+@media print { .web-only { display: none !important; } }
