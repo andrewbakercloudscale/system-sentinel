@@ -498,6 +498,9 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
             slowed.formIntersection(live)
             applySlowRules()
             startTimes = startTimes.filter { live.contains($0.key) }
+            // Per-pid caches: without this they kept every pid seen since launch, and a reused pid got a stale answer.
+            jobKeys = jobKeys.filter { live.contains($0.key) }
+            launchLabels = launchLabels.filter { live.contains($0.key) }
             // A flagged process that has cooled down is no longer flagged.
             flagged = flagged.filter { sentinel.detector.hotDuration(of: $0, at: Date()) != nil }
             lastError = nil

@@ -107,6 +107,9 @@ final class NetworkStore: ObservableObject {
                 SelfGuard.when("network test") { self.test() }
             } },
         ]
+        // Slack lets macOS fire these with other wakeups. Kept under each timer's margin above
+        // (14.5 s of 15, 19.5 of 20, 115 of 120), so no reading is skipped for being early.
+        for (t, slack) in zip(timers, [0.3, 0.4, 3, 3]) { t.tolerance = slack }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.readTraffic() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.test() }
     }
@@ -175,8 +178,9 @@ final class NetworkStore: ObservableObject {
     /// Every 30 s: which interface, router, address, DNS, VPN and Wi-Fi radio.
     private func readLink() {
         let known = processes().map(\.name)
-        let wifi = Self.readWiFi()
         Task.detached(priority: .utility) {
+            // CoreWLAN asks airportd over XPC: off the main thread, as the Wi-Fi test reads it.
+            let wifi = Self.readWiFi()
             // At launch the first process sample is not in yet; without this the card said
             // "VPN or proxy: none seen" for the first 30 seconds with Zscaler running.
             let names = known.isEmpty ? ((try? ProcessSampler.sample()) ?? []).map(\.name) : known
@@ -401,7 +405,9 @@ final class NetworkStore: ObservableObject {
         }
         let now = Date()
         var hour: [Int32: (rx: UInt64, tx: UInt64)] = [:]
-        for f in tracker.flows(since: now.addingTimeInterval(-3600)) {
+        // Folded once here and kept for `flows` below.
+        let hourFlows = tracker.flows(since: now.addingTimeInterval(-3600))
+        for f in hourFlows {
             hour[f.pid, default: (0, 0)].rx += f.rx
             hour[f.pid, default: (0, 0)].tx += f.tx
         }
@@ -417,7 +423,7 @@ final class NetworkStore: ObservableObject {
                                     host: label(e.host), port: e.port, seconds: e.seconds, rx: e.rx, tx: e.tx)
         }
         problems = ConnectionProblem.group(events, since: now.addingTimeInterval(-3600))
-        flows = tracker.flows(since: now.addingTimeInterval(-3600))
+        flows = hourFlows
         insights = NetworkAnalysis.insights(link: link, health: health, problems: problems, apps: apps, closeWait: closeWait, at: now)
             + doctorInsights(paths: paths, at: now)
         if link.interface != nil {
@@ -484,6 +490,11 @@ final class NetworkStore: ObservableObject {
 
     /// Reverse DNS, a few at a time, each once.
     private func lookUp(_ hosts: [String]) {
+        // One entry per address ever seen grew all day; past the cap keep only the last hour's.
+        if names.count > Self.namesKept {
+            let keep = Set(hosts + tracker.events.map(\.host) + flows.map(\.host))
+            names = names.filter { keep.contains($0.key) }
+        }
         let todo = hosts.filter { names[$0] == nil && !looking.contains($0) }.prefix(12)
         guard !todo.isEmpty else { return }
         looking.formUnion(todo)
@@ -497,6 +508,8 @@ final class NetworkStore: ObservableObject {
             }
         }
     }
+
+    static let namesKept = 2000
 
     nonisolated static func reverse(_ host: String) -> String? {
         var hints = addrinfo(ai_flags: AI_NUMERICHOST, ai_family: AF_UNSPEC, ai_socktype: 0, ai_protocol: 0,

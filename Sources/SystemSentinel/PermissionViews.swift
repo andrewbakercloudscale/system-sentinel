@@ -59,10 +59,36 @@ final class Permissions: ObservableObject {
 
     init() {
         refresh()
+        // Only a window shows these, so with none open the check (two folder listings, Launch
+        // Services lookups and an Apple Event permission query to Finder, Terminal and Chrome)
+        // runs every 10 minutes instead of every 20 s, and again as soon as a window shows.
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+            Task { @MainActor in
+                guard let self, Self.windowShowing || Date().timeIntervalSince(self.lastRefresh) >= 600 else { return }
+                self.refresh()
+            }
+        }
+        timer?.tolerance = 2
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didChangeOcclusionStateNotification] {
+            windowObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] n in
+                MainActor.assumeIsolated {
+                    guard let self, let w = n.object as? NSWindow, Self.shows(w),
+                          Date().timeIntervalSince(self.lastRefresh) >= 5 else { return }
+                    self.refresh()
+                }
+            })
         }
     }
+
+    private var lastRefresh = Date.distantPast
+    private var windowObservers: [NSObjectProtocol] = []
+
+    /// A window of ours on screen: the menu's panel or a window, not the menu bar icon itself.
+    private static func shows(_ w: NSWindow) -> Bool {
+        w.isVisible && w.occlusionState.contains(.visible) && !String(describing: type(of: w)).contains("StatusBar")
+    }
+
+    private static var windowShowing: Bool { NSApp.windows.contains(where: shows) }
 
     /// Not granted yet. Unknown (an app that is not running) and optional ones do not nag.
     var missing: [Item] { items.filter { !$0.optional && ($0.state == .notAsked || $0.state == .denied) } }
@@ -71,12 +97,13 @@ final class Permissions: ObservableObject {
     func showWindow() { PermissionsWindow.show(self) }
 
     func refresh() {
+        lastRefresh = Date()
+        let fda = Self.hasFullDiskAccess()
         var list: [Item] = [
             Item(id: "fda", title: "Full Disk Access",
                  why: "Measures the Trash, Mail, Messages and other apps' data, and stops macOS asking about Desktop, Documents and Downloads one folder at a time. Without it, Storage leaves those folders out.",
-                 symbol: "lock.open.fill", state: Self.hasFullDiskAccess() ? .granted : .notAsked),
+                 symbol: "lock.open.fill", state: fda ? .granted : .notAsked),
         ]
-        let fda = Self.hasFullDiskAccess()
         for f in Self.folders {
             // Reading a folder is what makes macOS ask, so only after Allow was pressed once.
             let s: State = fda ? .granted : Self.asked(f.id) ? (Self.canList(f.dir) ? .granted : .denied) : .notAsked

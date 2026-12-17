@@ -58,6 +58,7 @@ final class StorageStore: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.periodic() }
         }
+        timer?.tolerance = 6
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
             guard self?.foundAt.map({ Date().timeIntervalSince($0) >= 6 * 3600 }) ?? true else { return }
             SelfGuard.when("storage scan") { self?.scan() }
@@ -319,6 +320,8 @@ final class StorageStore: ObservableObject {
             case .command(let path, let args):
                 let tool = FileManager.default.isExecutableFile(atPath: path) ? path : (path.hasSuffix("/brew") ? "/usr/local/bin/brew" : path)
                 if !FileManager.default.isExecutableFile(atPath: tool) { problem = "\(URL(fileURLWithPath: path).lastPathComponent) is not installed." }
+                // Only a tool owned by root or by you: not one another account could have left there.
+                else if !path.hasPrefix("/usr/bin/"), !ProcessTracer.isTrustedExecutable(tool) { problem = "\(URL(fileURLWithPath: path).lastPathComponent) belongs to another account, so it was not run." }
                 else { _ = StorageStore.run(tool, args) }
             case .emptyTrash: break
             }

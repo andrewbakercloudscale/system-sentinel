@@ -94,7 +94,7 @@ public final class HeavyLog {
         let cutoff = now.addingTimeInterval(-keep)
         if records.first.map({ $0.lastSeen < cutoff }) ?? false { records.removeAll { $0.lastSeen < cutoff }; dirty = true }
         if records.count > 500 { records.removeFirst(records.count - 500) }
-        if dirty, now.timeIntervalSince(lastSave) >= 60 { save(at: now) }
+        if dirty, now.timeIntervalSince(lastSave) >= 60 { save(at: now, wait: false) }
     }
 
     /// Newest first: still running, then by when last seen.
@@ -102,10 +102,11 @@ public final class HeavyLog {
         records.sorted { ($0.ended == nil ? 1 : 0, $0.lastSeen) > ($1.ended == nil ? 1 : 0, $1.lastSeen) }
     }
 
-    public func save(at now: Date = Date()) {
+    /// `wait: false` (the periodic save) encodes and writes on `Diagnostics.saveQueue`, off the main thread.
+    public func save(at now: Date = Date(), wait: Bool = true) {
         lastSave = now
         dirty = false
-        guard !readOnly, let url = fileURL, let data = try? JSONEncoder().encode(records) else { return }
-        Diagnostics.write(data, to: url, what: url.lastPathComponent)
+        guard !readOnly, let url = fileURL else { return }
+        Diagnostics.save(records, to: url, what: url.lastPathComponent, wait: wait)
     }
 }

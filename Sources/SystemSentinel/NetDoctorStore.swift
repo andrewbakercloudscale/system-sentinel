@@ -35,6 +35,8 @@ extension NetworkStore {
             Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in Task { @MainActor in SelfGuard.when("DNS checks") { self?.runDNSDoctor() } } },
             Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { [weak self] _ in Task { @MainActor in SelfGuard.when("HTTPS check") { self?.checkInspection() } } },
         ]
+        // Slack lets macOS fire these with other wakeups.
+        for t in timers.suffix(2) { t.tolerance = t.timeInterval / 10 }
         DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in SelfGuard.when("DNS checks") { self?.runDNSDoctor() } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 16) { [weak self] in SelfGuard.when("HTTPS check") { self?.checkInspection() } }
     }

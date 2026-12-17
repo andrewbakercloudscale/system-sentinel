@@ -26,40 +26,80 @@ enum HangWatch {
     static let ownMinimum: TimeInterval = 0.5
 
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var pong = CFAbsoluteTimeGetCurrent()
+    /// When the main run loop's current stretch of work began; nil while it sleeps waiting for work.
+    nonisolated(unsafe) private static var passStart: CFAbsoluteTime?
+    /// What the main thread was labelled as doing, noted by the watcher once a stretch ran past the minimum.
+    nonisolated(unsafe) private static var noted: (since: CFAbsoluteTime, doing: String?)?
+    /// The watcher sleeps on `wake` while the main thread is idle, so an idle app wakes no thread for it.
+    nonisolated(unsafe) private static var parked = false
+    /// Another app was not responding at the last look.
+    nonisolated(unsafe) private static var othersHung = false
+    private static let wake = DispatchSemaphore(value: 0)
 
     static func start() {
+        observeMainRunLoop()
         let t = Thread { ownLoop() }
         t.name = "HangWatch"
         t.qualityOfService = .utility
         t.start()
-        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
+        let timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
             DispatchQueue.global(qos: .utility).async {
                 let hung = unresponsiveApps()
+                // Nothing hung now or at the last look: nothing to open or close, so no trip to the main thread.
+                let quiet = lock.withLock {
+                    defer { othersHung = !hung.isEmpty }
+                    return hung.isEmpty && !othersHung
+                }
+                guard !quiet else { return }
                 DispatchQueue.main.async { MainActor.assumeIsolated { Model.current?.updateHangs(hung) } }
             }
         }
+        timer.tolerance = 0.5
     }
 
-    /// Pings the main thread every 0.1 s. When a ping goes unanswered past the minimum, it
-    /// notes what the main thread was labelled as doing, and records the freeze once it ends.
-    private static func ownLoop() {
-        var stuck: (since: CFAbsoluteTime, doing: String?)?
-        while true {
-            Thread.sleep(forTimeInterval: 0.1)
-            DispatchQueue.main.async { lock.withLock { pong = CFAbsoluteTimeGetCurrent() } }
+    /// Times each stretch of main-thread work from the run loop's own callbacks, instead of
+    /// pinging the main thread 10 times a second: that woke the main thread (and with it
+    /// SwiftUI's and Core Animation's run loop observers) all day while nothing was on screen.
+    /// Last in order, so the drawing and layout done just before the run loop sleeps count too.
+    private static func observeMainRunLoop() {
+        let activities: CFRunLoopActivity = [.entry, .beforeTimers, .beforeSources, .beforeWaiting, .afterWaiting, .exit]
+        let observer = CFRunLoopObserverCreateWithHandler(nil, activities.rawValue, true, CFIndex.max) { _, activity in
             let now = CFAbsoluteTimeGetCurrent()
-            let last = lock.withLock { pong }
-            if now - last > ownMinimum + 0.1 {
-                if stuck == nil { stuck = (last, Activity.current) }
-            } else if let s = stuck {
-                stuck = nil
-                let seconds = last - s.since
-                guard seconds >= ownMinimum else { continue }
-                let start = Date(timeIntervalSinceReferenceDate: s.since)
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated { Model.current?.recordOwnHang(start: start, seconds: seconds, doing: s.doing) }
+            let ended: (since: CFAbsoluteTime, doing: String?)? = lock.withLock {
+                var ended: (since: CFAbsoluteTime, doing: String?)?
+                if let s = passStart, now - s >= ownMinimum {
+                    ended = (s, noted?.since == s ? noted?.doing : Activity.current)
                 }
+                passStart = activity == .beforeWaiting ? nil : now
+                noted = nil
+                if passStart != nil, parked { parked = false; wake.signal() }
+                return ended
+            }
+            guard let e = ended else { return }
+            let start = Date(timeIntervalSinceReferenceDate: e.since)
+            let seconds = now - e.since
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { Model.current?.recordOwnHang(start: start, seconds: seconds, doing: e.doing) }
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
+
+    /// While the main thread works, looks every 0.1 s; once a stretch passes the minimum, notes
+    /// what the main thread was labelled as doing, for the record made when the stretch ends.
+    private static func ownLoop() {
+        while true {
+            let idle = lock.withLock {
+                if passStart == nil { parked = true }
+                return parked
+            }
+            if idle { wake.wait() }
+            Thread.sleep(forTimeInterval: 0.1)
+            let now = CFAbsoluteTimeGetCurrent()
+            let doing = Activity.current
+            lock.withLock {
+                guard let s = passStart, now - s >= ownMinimum, noted?.since != s else { return }
+                noted = (s, doing)
             }
         }
     }

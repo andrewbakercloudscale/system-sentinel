@@ -28,6 +28,7 @@ final class CheckupStore: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
             Task { @MainActor in SelfGuard.when("checkup") { self?.run() } }
         }
+        timer?.tolerance = 600
     }
 
     var problems: [Check] { checks.filter { $0.status >= .warning && !isIgnored($0) } }

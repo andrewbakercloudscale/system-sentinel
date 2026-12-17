@@ -100,14 +100,14 @@ public final class StorageHistory {
         } else {
             points.append(p)
             trim(t)
-            save()
+            save(wait: false)
         }
     }
 
     public func record(scan sizes: [String: UInt64], children: [String: [String: UInt64]]? = nil, at now: Date) {
         scans.append(Scan(t: Int(now.timeIntervalSince1970), sizes: sizes, children: children))
         trim(Int(now.timeIntervalSince1970))
-        save()
+        save(wait: false)
     }
 
     private func trim(_ t: Int) {
@@ -122,9 +122,11 @@ public final class StorageHistory {
         return points.filter { $0.t >= t }
     }
 
-    public func save() {
-        guard !readOnly, let url = fileURL, let data = try? JSONEncoder().encode(File(points: points, scans: scans)) else { return }
-        Diagnostics.write(data, to: url, what: url.lastPathComponent)
+    /// `wait: false` (the saves as readings come in) encodes and writes on `Diagnostics.saveQueue`:
+    /// 90 days of points and scans is about 2 MB, and was encoded on the main thread every 10 minutes.
+    public func save(wait: Bool = true) {
+        guard !readOnly, let url = fileURL else { return }
+        Diagnostics.save(File(points: points, scans: scans), to: url, what: url.lastPathComponent, wait: wait)
     }
 }
 
