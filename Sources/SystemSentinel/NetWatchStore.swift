@@ -523,10 +523,13 @@ struct NetWatchCard: View {
     private var options: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) { choices; Spacer(minLength: 8); startButton }
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) { choices; Spacer(minLength: 0) }
-                HStack { Spacer(minLength: 0); startButton }
+            // Two lines: the button sits under the last duration chip, its right edge on the chips'.
+            VStack(alignment: .trailing, spacing: 8) {
+                HStack(spacing: 8) { choices }
+                startButton
             }
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
