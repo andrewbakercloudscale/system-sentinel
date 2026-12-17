@@ -63,7 +63,7 @@ final class NetWatchStore: ObservableObject {
                 do { try Self.service.register(); Log.capture.notice("helper registered by policy") }
                 catch { Log.capture.error("helper registration by policy failed: \(error.localizedDescription, privacy: .public)") }
             }
-        case false?:
+        case false?, nil where Managed.isManaged:   // a managed Mac captures only when IT says true
             if Self.service.status != .notRegistered {
                 do { try Self.service.unregister(); Log.capture.notice("helper removed by policy") }
                 catch { Log.capture.error("helper removal by policy failed: \(error.localizedDescription, privacy: .public)") }
@@ -73,8 +73,9 @@ final class NetWatchStore: ObservableObject {
         refreshHelper()
     }
 
-    /// Whether this Mac may offer to set the helper up: not when IT said no, or bans admin prompts.
-    var maySetUp: Bool { Managed.packetCapture != false && !Managed.noAdminActions }
+    /// Whether this Mac may offer to set the helper up: not when IT said no (or, on a managed Mac,
+    /// has not said yes), or bans admin prompts.
+    var maySetUp: Bool { Managed.captureAllowed && !Managed.noAdminActions }
 
     /// Asks macOS to add the helper; an admin then allows it in Login Items (MDM can pre-approve).
     func installHelper() {
@@ -568,7 +569,10 @@ struct NetWatchCard: View {
                 Text("Packet capture is not part of this build.").font(.callout).foregroundStyle(.secondary)
                 Spacer()
             case _ where !store.maySetUp:
-                Text("Packet capture is turned off by your organisation.").font(.callout).foregroundStyle(.secondary)
+                Text(Managed.packetCapture == nil && Managed.isManaged
+                     ? "Packet capture is off until your IT turns it on (PacketCapture in their profile). The Light check works without it."
+                     : "Packet capture is turned off by your organisation. The Light check works without it.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
             default:
                 Text("The Full check needs a capture helper an admin approves once (or your IT installs it). The Light check needs nothing.")
