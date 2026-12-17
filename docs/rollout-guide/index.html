@@ -188,12 +188,18 @@
 
   <h2>A1. Download and check the signature</h2>
   <ol>
-    <li>Open the latest release, <a href="https://github.com/andrewbakercloudscale/system-sentinel/releases/latest"><code>https://github.com/andrewbakercloudscale/system-sentinel/releases/latest</code></a> (this link always goes to the newest one), and download <code>System-Sentinel-VERSION.pkg</code> and <code>SHA256SUMS-VERSION.txt</code>. <code>VERSION</code> here and below is the number shown on that page, for example <code>1.2.3</code>.</li>
-    <li>Check the hash matches the line in <code>SHA256SUMS-VERSION.txt</code>:
-<pre>shasum -a 256 System-Sentinel-VERSION.pkg</pre></li>
+    <li>Download the newest package and its checksums. These links always give the latest release, so they never change:
+      <ul>
+        <li>Package: <a href="https://github.com/andrewbakercloudscale/system-sentinel/releases/latest/download/System-Sentinel.pkg"><code>https://github.com/andrewbakercloudscale/system-sentinel/releases/latest/download/System-Sentinel.pkg</code></a></li>
+        <li>Checksums: <a href="https://github.com/andrewbakercloudscale/system-sentinel/releases/latest/download/SHA256SUMS.txt"><code>https://github.com/andrewbakercloudscale/system-sentinel/releases/latest/download/SHA256SUMS.txt</code></a></li>
+      </ul>
+<pre>curl -LO https://github.com/andrewbakercloudscale/system-sentinel/releases/latest/download/System-Sentinel.pkg
+curl -LO https://github.com/andrewbakercloudscale/system-sentinel/releases/latest/download/SHA256SUMS.txt</pre></li>
+    <li>Check the hash matches the <code>System-Sentinel.pkg</code> line in <code>SHA256SUMS.txt</code>. The same file also lists the numbered copy of the package, with the same hash, which tells you which release you have:
+<pre>shasum -a 256 System-Sentinel.pkg</pre></li>
     <li>Check the package signature. It must name <b>Developer ID Installer: Andrew Baker (6FFVAKTKNB)</b>:
-<pre>pkgutil --check-signature System-Sentinel-VERSION.pkg
-spctl -a -vvv -t install System-Sentinel-VERSION.pkg      # expect "accepted", "Notarized Developer ID"</pre></li>
+<pre>pkgutil --check-signature System-Sentinel.pkg
+spctl -a -vvv -t install System-Sentinel.pkg      # expect "accepted", "Notarized Developer ID"</pre></li>
     <li>After installing on a test Mac, check the app. It must show <code>TeamIdentifier=6FFVAKTKNB</code>:
 <pre>codesign -dvv "/Applications/System Sentinel.app"
 spctl -a -vvv "/Applications/System Sentinel.app"        # expect "accepted", "Notarized Developer ID"</pre></li>
@@ -214,7 +220,7 @@ spctl -a -vvv "/Applications/System Sentinel.app"        # expect "accepted", "N
     <thead><tr><th style="width:22%">Option</th><th style="width:44%">How</th><th style="width:34%">For you</th></tr></thead>
     <tbody>
       <tr><td><b>Prebuilt release .pkg</b></td><td>The signed .pkg from GitHub, uploaded to MDM (Intune: as a macOS LOB app).</td><td class="rec">Recommended</td></tr>
-      <tr><td>Your own bucket</td><td>Mirror the release to your own S3 bucket with <code>scripts/publish-s3.sh --from-github vVERSION</code>; take the .pkg from there, optionally let Macs update from it (<code>UpdateURL</code>).</td><td>Option, if Macs must never reach GitHub for downloads</td></tr>
+      <tr><td>Your own bucket</td><td>Mirror the release to your own S3 bucket with <code>scripts/publish-s3.sh --from-github TAG</code> (TAG is the release you are mirroring, for example <code>v1.2.3</code>); take the .pkg from there, optionally let Macs update from it (<code>UpdateURL</code>).</td><td>Option, if Macs must never reach GitHub for downloads</td></tr>
       <tr><td>Built and signed by your organisation</td><td>Build from reviewed source with your own Developer ID (<code>TEAM_ID=… bash scripts/release.sh</code>).</td><td>Option, if Security requires source review and its own signature</td></tr>
     </tbody>
   </table>
@@ -577,7 +583,7 @@ FVFXYZ789ABC,Sam Example,Engineering,Branch 001</pre>
       <tr><td>2</td><td>Privacy (PPPC) profile</td><td><code>scripts/make-pppc.sh</code> (A4)</td><td>Same group</td></tr>
       <tr><td>3</td><td>Certificate profile: CN = serial</td><td>Your MDM's SCEP or PKI (B10)</td><td>Same group</td></tr>
       <tr><td>4</td><td>Fleet metrics profile</td><td><code>metrics/make-setup.sh</code> (B10)</td><td>Same group</td></tr>
-      <tr><td>5</td><td><code>System-Sentinel-VERSION.pkg</code></td><td><a href="https://github.com/andrewbakercloudscale/system-sentinel/releases/latest">Latest GitHub release</a>, checked (A1)</td><td>Same group, last</td></tr>
+      <tr><td>5</td><td><code>System-Sentinel.pkg</code></td><td><a href="https://github.com/andrewbakercloudscale/system-sentinel/releases/latest/download/System-Sentinel.pkg">Latest release download</a>, checked (A1)</td><td>Same group, last</td></tr>
     </tbody>
   </table>
   <p>Each stage only widens the MDM scope of the same items. Nothing changes in AWS between stages.</p>
@@ -981,9 +987,9 @@ python3 fleet_mcp.py --profile PROFILE --region af-south-1 --call isp_performanc
 <section>
   <h2>B. Commands cheat sheet</h2>
   <h4>Verify a release</h4>
-<pre>shasum -a 256 System-Sentinel-VERSION.pkg
-pkgutil --check-signature System-Sentinel-VERSION.pkg
-spctl -a -vvv -t install System-Sentinel-VERSION.pkg
+<pre>shasum -a 256 System-Sentinel.pkg
+pkgutil --check-signature System-Sentinel.pkg
+spctl -a -vvv -t install System-Sentinel.pkg
 codesign -dvv "/Applications/System Sentinel.app"          # TeamIdentifier=6FFVAKTKNB</pre>
   <h4>Profiles</h4>
 <pre>bash scripts/make-pppc.sh "/Applications/System Sentinel.app"

@@ -6,7 +6,8 @@
 # Bump CFBundleShortVersionString and CFBundleVersion in Resources/Info.plist and commit first.
 # Uploads the zip (install.sh), the .pkg for MDM, the versioned .dmg and System-Sentinel.dmg, which the
 # releases/latest/download link on cloudscale.consulting and andrewbaker.ninja serves, then
-# fetches that link to prove it now gives this version's .dmg.
+# fetches that link to prove it now gives this version's .dmg. Also System-Sentinel.pkg and
+# SHA256SUMS.txt, so the rollout guide's latest/download links always give the newest .pkg.
 # Then puts both .dmg files on S3 (andrewninjawordpress, public) and checks what is served.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -30,6 +31,7 @@ ZIP="dist/System-Sentinel-$VERSION.zip"
 DMG="dist/System-Sentinel-$VERSION.dmg"
 LATEST="dist/System-Sentinel.dmg"
 PKG="dist/System-Sentinel-$VERSION.pkg"
+LATEST_PKG="dist/System-Sentinel.pkg"
 for f in "$ZIP" "$DMG" "$LATEST" "$PKG"; do [[ -s "$f" ]] || { echo "missing $f" >&2; exit 1; }; done
 
 # The real window, live, for a minute: unit tests and snapshots draw each screen once and
@@ -46,9 +48,12 @@ cat "$LIVE_DIR/live.txt"
 git tag "$TAG"
 git push -q origin main "$TAG"
 # Checksums, so a download can be checked against what was published.
+cp "$PKG" "$LATEST_PKG"
 SUMS="dist/SHA256SUMS-$VERSION.txt"
-(cd dist && shasum -a 256 "$(basename "$ZIP")" "$(basename "$DMG")" "$(basename "$LATEST")" "$(basename "$PKG")") > "$SUMS"
-gh release create "$TAG" "$ZIP" "$DMG" "$LATEST" "$PKG" "$SUMS" --title "$TAG" --notes-file "$NOTES"
+LATEST_SUMS="dist/SHA256SUMS.txt"
+(cd dist && shasum -a 256 "$(basename "$ZIP")" "$(basename "$DMG")" "$(basename "$LATEST")" "$(basename "$PKG")" "$(basename "$LATEST_PKG")") > "$SUMS"
+cp "$SUMS" "$LATEST_SUMS"
+gh release create "$TAG" "$ZIP" "$DMG" "$LATEST" "$PKG" "$LATEST_PKG" "$SUMS" "$LATEST_SUMS" --title "$TAG" --notes-file "$NOTES"
 
 # The latest/download link is what people click; check it serves this build.
 URL="https://github.com/andrewbakercloudscale/system-sentinel/releases/latest/download/System-Sentinel.dmg"
@@ -61,6 +66,16 @@ for _ in $(seq 1 18); do
 done
 [[ "$served" == "$want" ]] || { echo "!! $URL serves $served bytes, expected $want" >&2; exit 1; }
 echo "== $TAG published; $URL serves it"
+# The rollout guide links the .pkg the same way, for MDM admins.
+PKG_URL="https://github.com/andrewbakercloudscale/system-sentinel/releases/latest/download/System-Sentinel.pkg"
+want=$(stat -f%z "$LATEST_PKG")
+for _ in $(seq 1 18); do
+  served=$(curl -fsIL "$PKG_URL" | awk 'tolower($1)=="content-length:" {n=$2} END {print n+0}')
+  [[ "$served" == "$want" ]] && break
+  sleep 10
+done
+[[ "$served" == "$want" ]] || { echo "!! $PKG_URL serves $served bytes, expected $want" >&2; exit 1; }
+echo "== $PKG_URL serves it"
 
 # The same .dmg files on S3, public, beside the plugin zips. Each one is downloaded again
 # and compared, because "upload: ..." proves a transfer, not what is served.
