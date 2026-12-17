@@ -141,7 +141,8 @@ In short:
    (plus `--domain`, `--mail-from`, `--time-zone`, `--admin-email`; `--pilot-ca` for a few Macs
    without MDM). It creates everything and prints the DNS records to add.
 2. **Sign in** with the one-time invite link it prints, then a passkey (or a 6-digit code by
-   email). Invite and remove people with `--site-only --invite E` / `--remove E`. No passwords.
+   email). `--admin-email` makes that first person an admin, who then invites, promotes and
+   removes the rest of the team on the console's **People** page. No passwords.
 3. **Upload the people directory**, a CSV of `serial,person,department,office`, to
    `directory/people.csv` in the bucket. Every page can then group by office or department.
 4. **Configure the Macs:** `metrics/make-setup.sh --mdm jamf|intune|kandji|mosyle|workspaceone|other
