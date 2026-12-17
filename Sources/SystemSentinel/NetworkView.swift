@@ -101,9 +101,8 @@ private struct NetworkReportBar: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             if run.pending && testing {
-                Label("Testing the network and the Wi-Fi: the PDF is made when both finish. The progress shows in Diagnose my network and the Wi-Fi test below.",
-                      systemImage: "hourglass").font(.callout.weight(.semibold)).foregroundStyle(netTint)
-                    .fixedSize(horizontal: false, vertical: true)
+                WorkingNote(text: "Testing the network and the Wi-Fi: the PDF is made when both finish. The progress shows in Diagnose my network and the Wi-Fi test below.",
+                            tint: netTint)
             }
             if let made = run.made, !testing {
                 HStack(spacing: 8) {
@@ -989,5 +988,43 @@ private struct InspectionCard: View {
                 Text("Checking who signs github.com, npm and PyPI…").font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+
+/// A note that something is under way: a turning hourglass and a bar sweeping under the words,
+/// so it is plain the work has not stalled. Animated by Core Animation, not redrawn per frame.
+struct WorkingNote: View {
+    let text: String
+    let tint: Color
+    @State private var turn = false
+    @State private var sweep = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "hourglass")
+                    .font(.callout.weight(.bold))
+                    .rotationEffect(.degrees(turn ? 180 : 0))
+                    .animation(.easeInOut(duration: 0.9).delay(0.6).repeatForever(autoreverses: false), value: turn)
+                Text(text).font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(tint)
+            GeometryReader { g in
+                let w = max(60, g.size.width * 0.3)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(tint.opacity(0.15))
+                    Capsule()
+                        .fill(LinearGradient(colors: [tint.opacity(0), tint, tint.opacity(0)], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: w)
+                        .offset(x: sweep ? g.size.width : -w)
+                        .animation(.easeInOut(duration: 1.6).repeatForever(autoreverses: false), value: sweep)
+                }
+                .clipShape(Capsule())
+            }
+            .frame(height: 4)
+        }
+        .onAppear { turn = true; sweep = true }
+        .accessibilityElement(children: .combine)
     }
 }
