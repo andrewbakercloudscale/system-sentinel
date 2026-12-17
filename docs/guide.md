@@ -457,12 +457,14 @@ Is the connection healthy, and which app is using it.
   **Connection problem**, with Wi-Fi signal and band, any VPN or zero trust client (Zscaler,
   Netskope, GlobalProtect and others) and the speed now. **Network issues** below it lists
   each problem found, with what to do.
-- **Network health report:** under the header, **Run Tests and Export to PDF** asks how long
-  (1, 2, 5, 10, 15 or 30 minutes; 1 by default), then **Start tests** runs a network check
+- **Network health report:** under the header, **Run All Tests** asks how long
+  (1, 2, 5, 10, 15 or 30 minutes; 2 by default), then **Start tests** runs a network check
   (Diagnose my network) and, on Wi-Fi, a Wi-Fi test together. **Stop** (red, with the time
-  run) ends both early. When both finish it asks where to save the PDF; **Share…** and **Show
-  in Finder** then appear beside **Report ready**. Clicked while a check or Wi-Fi test is
-  already running, it says to wait for it. What the PDF holds is under
+  run) ends both early. Running the tests saves nothing: when both finish, look through the
+  results, then **Export to PDF** (green, beside it) asks where to save the PDF; **Share…** and
+  **Show in Finder** then appear beside **Saved**. Export to PDF also works after a Diagnose my
+  network check run on its own. Clicked while a check or Wi-Fi test is already running, Run
+  All Tests says to wait for it. What the PDF holds is under
   [The network PDF](#the-network-pdf).
 - **Speed, last hour**, **Connection** (interface, router, address, DNS, VPN or proxy) and
   **Quality:** delay, loss and jitter to the router and the internet, tested every 3 minutes,
@@ -537,6 +539,22 @@ problem happen.
   to IT support automatically. It does not when your organisation sends reports anonymously,
   or has turned this off.
 
+### Traffic map
+
+**Traffic map, last hour** (and **Who this Mac talked to** in a finished check) shows every
+public address this Mac's apps connected to, on a world map: a filled circle per country,
+bigger for more data, and a dashed ring where connection attempts got no answer. The colours:
+**green** normal traffic, **gold** a watched country, **purple** a Tor relay, **red** an
+address on a public threat list. **Worth a look** lists each flagged address with why.
+
+Below it, **Countries** and **Networks (AS numbers)**: the share of data as a bar, the data
+moved and the number of addresses. Click a row to see its addresses: name, address, data,
+which apps, ports and connections. Everything is checked on this Mac against lists it
+downloads (abuse.ch Feodo Tracker, Spamhaus DROP, Emerging Threats, the Tor relay list); no
+address is sent anywhere. A match is a lead, not proof.
+
+![Traffic map with countries and networks](images/traffic-map-light.png)
+
 ### DNS map
 
 **Map a name…** (on the DNS doctor card) opens a window: type a name and it shows how this
@@ -551,7 +569,7 @@ public DNS servers. It runs only when you ask.
 
 ### The network PDF
 
-**Run Tests and Export to PDF** makes a **Network health report**; **Share…** or **Export
+**Export to PDF** in the report bar makes a **Network health report**; **Share…** or **Export
 PDF…** after Diagnose my network makes a **Network fault report**. Both are A4, with page
 numbers, and hold the same parts:
 

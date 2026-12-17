@@ -657,11 +657,31 @@ bash metrics/setup-aws.sh --aws-profile PROFILE --region af-south-1 --stack syst
       <tr><td>Trends</td><td>CPU by hour, stacked by app; the heaviest users over 24 hours or 7 days.</td></tr>
       <tr><td>Events</td><td>Everything flagged, killed or auto-killed over 7 days; a weekly report.</td></tr>
       <tr><td>Network → Diagnose my network</td><td>Watches 1 to 30 minutes while the person reproduces the problem; writes a report for IT. With fleet metrics, sent to the console's Network checks page.</td></tr>
-      <tr><td>Network health report</td><td>Runs the network and Wi-Fi tests together and saves one PDF to share with the desk.</td></tr>
+      <tr><td>Network health report</td><td><b>Run All Tests</b> runs the network and Wi-Fi tests together (2 minutes by default). When they finish, <b>Export to PDF</b> saves one report to share with the desk; nothing is saved until the person clicks it.</td></tr>
       <tr><td>Settings → Fleet metrics</td><td>Where reports go, each value marked "Set by your organisation", last send, any error, and <b>See what is sent</b> (the exact report).</td></tr>
       <tr><td>About</td><td>"Managed by Example Corp", what IT turned off, the serial, <b>Copy for support</b>, Contact IT support.</td></tr>
     </tbody>
   </table>
+</section>
+
+<section style="break-before:page">
+  <h2>Report examples</h2>
+  <p>What the person and IT support see. The map and tables are from a test Mac (the purple dot is a made-up Tor connection, added for the picture); the network check is from the made-up test fleet.</p>
+  <div class="grid2">
+    <figure><div class="crop" style="height:120mm"><img src="images/app-traffic-map.png" alt="Traffic map in the app"></div><figcaption><b>Who this Mac talked to.</b> Green normal, gold watched country, purple Tor relay, red on a threat list. Click a country or network for its addresses.</figcaption></figure>
+    <figure><div class="crop" style="height:120mm"><img src="images/example-network-check.png" alt="A network check in the console"></div><figcaption><b>A network check in the console.</b> What failed, for which app and server, who the Mac talked to, and the whole report.</figcaption></figure>
+  </div>
+  <div class="grid2">
+    <figure><div class="crop" style="height:95mm"><img src="images/example-health-report.png" alt="Weekly health report"></div><figcaption><b>Health report</b> (Events → Share a report): the week, heaviest apps, today, battery and memory on one page.</figcaption></figure>
+    <div><table>
+      <thead><tr><th>Report</th><th>Made by</th></tr></thead>
+      <tbody>
+        <tr><td><b>Network health report</b> (PDF)</td><td>Network → <b>Run All Tests</b> (2 minutes by default), then <b>Export to PDF</b>. Cover, summary of findings, Wi-Fi, DNS, speed, route test and who the Mac talked to.</td></tr>
+        <tr><td><b>Network fault report</b> (PDF, text, capture)</td><td>Network → <b>Diagnose my network</b>. With fleet metrics, sent to the console's Network checks page.</td></tr>
+        <tr><td><b>Health report</b> (PDF or Markdown)</td><td>Events → <b>Share a report</b>.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
 </section>
 
 <section>
@@ -678,7 +698,7 @@ bash metrics/setup-aws.sh --aws-profile PROFILE --region af-south-1 --stack syst
 <section>
   <div class="grid2">
     <figure><div class="crop" style="height:88mm"><img src="images/console-network.png" alt="Network"></div><figcaption><b>Network.</b> Wi-Fi, office network, internet path and DNS by office, with the DNS doctor.</figcaption></figure>
-    <figure><div class="crop" style="height:88mm"><img src="images/console-netdiag.png" alt="Network checks"></div><figcaption><b>Network checks.</b> The "Diagnose my network" checks people ran, each in full.</figcaption></figure>
+    <figure><div class="crop" style="height:88mm"><img src="images/console-netdiag.png" alt="Network checks"></div><figcaption><b>Network checks.</b> The "Diagnose my network" checks people ran, and how many talked to a flagged address.</figcaption></figure>
     <figure><div class="crop" style="height:88mm"><img src="images/console-refresh.png" alt="Inventory and ordering"></div><figcaption><b>Inventory &amp; ordering.</b> What to replace, upgrade or hand on, and when.</figcaption></figure>
     <figure><div class="crop" style="height:88mm"><img src="images/console-security.png" alt="Security"></div><figcaption><b>Security.</b> What each security tool (EDR, DLP, Zscaler) costs the Macs running it.</figcaption></figure>
   </div>
