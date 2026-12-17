@@ -13,7 +13,7 @@
   <h1>System Sentinel<br>rollout and configuration guide</h1>
   <div class="sub">How to deploy System Sentinel to your Macs through MDM, and run the fleet console (Fleet Manager) in your own AWS account. Examples use the Cape Town region (af-south-1); any AWS region works.</div>
   <table>
-    <tr><td>App version</td><td>1.0.29</td></tr>
+    <tr><td>App version</td><td>The latest release (the guide is kept in step with it)</td></tr>
     <tr><td>Updated</td><td>17 December 2026</td></tr>
     <tr><td>For</td><td>Any organisation rolling out System Sentinel and Fleet Manager</td></tr>
     <tr><td>Audience</td><td>Mac/MDM team, Cloud (AWS) team, Security and privacy, Service desk</td></tr>
@@ -40,7 +40,7 @@
     <div><b>Part C. Using it</b><br>C1 The Mac app · C2 The console · C3 ISP performance in detail · C4 Setting up the AI assistants (MCP)</div>
     <div><b>7. Security and privacy</b> (for your security team)</div>
     <div><b>8. Pilot acceptance checks and troubleshooting</b></div>
-    <div><b>9. Appendix</b>: every managed key; commands cheat sheet; versions</div>
+    <div><b>9. Appendix</b>: every managed key; commands cheat sheet</div>
   </div>
 
   <h3>How to read this guide</h3>
@@ -48,13 +48,13 @@
     <li><span class="tag dec">Your decision</span> marks a choice you make as you install. Each one has our recommendation and the reason. Section 1 lists them all.</li>
     <li>Values in <code>CAPITALS</code> and names under <code>corp.example</code> are placeholders. Replace them with your own. This guide does not contain your real domains, accounts or addresses.</li>
     <li>"The Mac app" is System Sentinel on each Mac. "The console" is System Sentinel Fleet, the web console in your AWS account. "MCP" is the standard way an AI assistant (Claude, Cursor and others) asks a tool for information.</li>
-    <li>Every statement comes from the product documentation and code at version 1.0.29. Where something has not been tested yet, the guide says so.</li>
+    <li>Every statement comes from the product documentation and code of the current release. Where something has not been tested yet, the guide says so.</li>
   </ul>
 
   <div class="box note">
     <h4>Status of the parts</h4>
     <ul>
-      <li><b>The Mac app</b> is released on GitHub (version 1.0.29). It is signed with a Developer ID and notarised by Apple.</li>
+      <li><b>The Mac app</b> is released on GitHub. It is signed with a Developer ID and notarised by Apple.</li>
       <li><b>The fleet console</b>, the ISP performance page and the fleet MCP are on the <code>metrics</code> branch of the same repository until they are merged. You deploy the console from that branch.</li>
       <li>The Mac's certificate sign-in to AWS has been tested in af-south-1 (12 December 2026) with test and pilot certificate authorities. It has <b>not yet been run with a certificate issued by an MDM</b>. Your pilot may be among the first. Plan for that in the pilot (section 8).</li>
     </ul>
@@ -120,7 +120,7 @@
   <h1>Highlights</h1>
 
   <h2>ISP performance: which internet providers serve your people well</h2>
-  <p>With fleet metrics on, every Mac (app 1.0.26 or later) reports the internet provider of the line it is on: the provider's name, its network (AS number) and the line's public IP address. Nobody runs anything; there is no extra agent and no speed test. The console's <b>ISP performance</b> page compares the providers, hour by hour for the last 24 hours, or day by day.</p>
+  <p>With fleet metrics on, every Mac reports the internet provider of the line it is on: the provider's name, its network (AS number) and the line's public IP address. Nobody runs anything; there is no extra agent and no speed test. The console's <b>ISP performance</b> page compares the providers, hour by hour for the last 24 hours, or day by day.</p>
 
   <table>
     <thead><tr><th style="width:28%">Measure on the page</th><th style="width:52%">What it counts</th><th style="width:20%">Better is</th></tr></thead>
@@ -188,12 +188,12 @@
 
   <h2>A1. Download and check the signature</h2>
   <ol>
-    <li>Download <code>System-Sentinel-1.0.29.pkg</code> and <code>SHA256SUMS-1.0.29.txt</code> from <code>https://github.com/andrewbakercloudscale/system-sentinel/releases</code>.</li>
-    <li>Check the hash matches the line in <code>SHA256SUMS-1.0.29.txt</code>:
-<pre>shasum -a 256 System-Sentinel-1.0.29.pkg</pre></li>
+    <li>Download the latest release's <code>System-Sentinel-VERSION.pkg</code> and <code>SHA256SUMS-VERSION.txt</code> from <code>https://github.com/andrewbakercloudscale/system-sentinel/releases</code>. <code>VERSION</code> here and below is its number, for example <code>1.2.3</code>.</li>
+    <li>Check the hash matches the line in <code>SHA256SUMS-VERSION.txt</code>:
+<pre>shasum -a 256 System-Sentinel-VERSION.pkg</pre></li>
     <li>Check the package signature. It must name <b>Developer ID Installer: Andrew Baker (6FFVAKTKNB)</b>:
-<pre>pkgutil --check-signature System-Sentinel-1.0.29.pkg
-spctl -a -vvv -t install System-Sentinel-1.0.29.pkg      # expect "accepted", "Notarized Developer ID"</pre></li>
+<pre>pkgutil --check-signature System-Sentinel-VERSION.pkg
+spctl -a -vvv -t install System-Sentinel-VERSION.pkg      # expect "accepted", "Notarized Developer ID"</pre></li>
     <li>After installing on a test Mac, check the app. It must show <code>TeamIdentifier=6FFVAKTKNB</code>:
 <pre>codesign -dvv "/Applications/System Sentinel.app"
 spctl -a -vvv "/Applications/System Sentinel.app"        # expect "accepted", "Notarized Developer ID"</pre></li>
@@ -207,14 +207,14 @@ spctl -a -vvv "/Applications/System Sentinel.app"        # expect "accepted", "N
       <tr><td>Certificates expire</td><td>11 January 2028. New ones are made for the same team; installed copies keep updating because they check the Team ID, not the certificate</td></tr>
     </tbody>
   </table>
-  <p>Releases from 1.0.14 on are signed this way. Use 1.0.14 or later only; this guide assumes 1.0.29.</p>
+  <p>Every current release is signed this way. Always deploy the latest release.</p>
 
   <h2>A2. Package: where the app comes from</h2>
   <table>
     <thead><tr><th style="width:22%">Option</th><th style="width:44%">How</th><th style="width:34%">For you</th></tr></thead>
     <tbody>
       <tr><td><b>Prebuilt release .pkg</b></td><td>The signed .pkg from GitHub, uploaded to MDM (Intune: as a macOS LOB app).</td><td class="rec">Recommended</td></tr>
-      <tr><td>Your own bucket</td><td>Mirror the release to your own S3 bucket with <code>scripts/publish-s3.sh --from-github v1.0.29</code>; take the .pkg from there, optionally let Macs update from it (<code>UpdateURL</code>).</td><td>Option, if Macs must never reach GitHub for downloads</td></tr>
+      <tr><td>Your own bucket</td><td>Mirror the release to your own S3 bucket with <code>scripts/publish-s3.sh --from-github vVERSION</code>; take the .pkg from there, optionally let Macs update from it (<code>UpdateURL</code>).</td><td>Option, if Macs must never reach GitHub for downloads</td></tr>
       <tr><td>Built and signed by your organisation</td><td>Build from reviewed source with your own Developer ID (<code>TEAM_ID=… bash scripts/release.sh</code>).</td><td>Option, if Security requires source review and its own signature</td></tr>
     </tbody>
   </table>
@@ -241,10 +241,10 @@ spctl -a -vvv "/Applications/System Sentinel.app"        # expect "accepted", "N
       <tr><td><code>UpdateURL</code></td><td>An HTTPS folder the app updates from instead of GitHub</td><td class="rec">Leave out with MDM updates; your bucket if the Macs update themselves</td><td>Then Macs update from your bucket, never GitHub (A8)</td></tr>
       <tr><td><code>DisableExplain</code></td><td>Removes "Explain with ChatGPT"</td><td class="rec"><code>true</code></td><td>No process details go to an outside AI service</td></tr>
       <tr><td><code>DisablePublicDNSLookups</code></td><td>The DNS map asks only the Mac's own DNS servers: no 1.1.1.1, 8.8.8.8, DNS over HTTPS or root walk</td><td class="rec"><code>true</code></td><td>Internal names never go to public resolvers</td></tr>
-      <tr><td><code>DisableISPLookup</code> (app 1.0.28+)</td><td><code>true</code> stops the internet provider lookup (ip.zscaler.com, 1.1.1.1, Team Cymru): no provider, AS number or public IP is sent. Other network rows still go</td><td class="rec"><code>false</code> (recommended)</td><td>Keeps the ISP performance page</td></tr>
-      <tr><td><code>DisableThreatListDownload</code> (app 1.0.30+)</td><td><code>true</code>: no daily threat list download (Tor relays, abuse.ch, Emerging Threats, Spamhaus DROP). The traffic map uses the lists built into the app</td><td class="rec"><code>false</code> (recommended)</td><td>Fresh lists daily. Only lists come in; no address the Mac talks to is ever sent out</td></tr>
-      <tr><td><code>ThreatListURL</code> (app 1.0.30+)</td><td>An <code>https://</code> plain text list of your own IPs or CIDR ranges, one per line. A match shows as "On your organisation's list"</td><td class="rec">Leave out <span class="tag dec">Your decision</span></td><td>Point it at your threat intel team's block list if they publish one</td></tr>
-      <tr><td><code>WatchCountries</code> (app 1.0.30+)</td><td>Two-letter country codes the traffic map marks as "Watched country". Default: BY, CU, IR, KP, RU, SY</td><td class="rec">Leave out <span class="tag dec">Your decision</span></td><td>Set your own list to match your security policy</td></tr>
+      <tr><td><code>DisableISPLookup</code></td><td><code>true</code> stops the internet provider lookup (ip.zscaler.com, 1.1.1.1, Team Cymru): no provider, AS number or public IP is sent. Other network rows still go</td><td class="rec"><code>false</code> (recommended)</td><td>Keeps the ISP performance page</td></tr>
+      <tr><td><code>DisableThreatListDownload</code></td><td><code>true</code>: no daily threat list download (Tor relays, abuse.ch, Emerging Threats, Spamhaus DROP). The traffic map uses the lists built into the app</td><td class="rec"><code>false</code> (recommended)</td><td>Fresh lists daily. Only lists come in; no address the Mac talks to is ever sent out</td></tr>
+      <tr><td><code>ThreatListURL</code></td><td>An <code>https://</code> plain text list of your own IPs or CIDR ranges, one per line. A match shows as "On your organisation's list"</td><td class="rec">Leave out <span class="tag dec">Your decision</span></td><td>Point it at your threat intel team's block list if they publish one</td></tr>
+      <tr><td><code>WatchCountries</code></td><td>Two-letter country codes the traffic map marks as "Watched country". Default: BY, CU, IR, KP, RU, SY</td><td class="rec">Leave out <span class="tag dec">Your decision</span></td><td>Set your own list to match your security policy</td></tr>
       <tr><td><code>InternalDomains</code></td><td>Names under these domains are never sent to public DNS, on or off the VPN</td><td class="rec">Your internal DNS suffixes <span class="tag dec">Your decision</span></td><td>Belt and braces with the key above. Placeholders: <code>corp.example</code>, <code>example.internal</code></td></tr>
       <tr><td><code>DisableProcessControl</code></td><td>No Kill, Kill many, Force kill, Auto-kill, memory quit rules or lowering priority. Monitoring and alerts stay</td><td class="rec"><code>false</code> <span class="tag dec">Your decision</span></td><td>People can quit their own runaway apps. Set <code>true</code> for a read-only app</td></tr>
       <tr><td><code>DisableAdminActions</code></td><td>Nothing asks for the admin password: no root kills, purge, Low Power Mode, Checkup admin fixes, removing system startup items or sudo kill</td><td class="rec"><code>true</code></td><td>No privileged actions from the app</td></tr>
@@ -261,7 +261,7 @@ spctl -a -vvv "/Applications/System Sentinel.app"        # expect "accepted", "N
 &lt;key&gt;DisableExplain&lt;/key&gt;&lt;true/&gt;
 &lt;key&gt;DisablePublicDNSLookups&lt;/key&gt;&lt;true/&gt;
 &lt;key&gt;DisableISPLookup&lt;/key&gt;&lt;false/&gt;          &lt;!-- true: no provider or public IP sent --&gt;
-&lt;key&gt;DisableThreatListDownload&lt;/key&gt;&lt;false/&gt; &lt;!-- true: built-in threat lists only (1.0.30+) --&gt;
+&lt;key&gt;DisableThreatListDownload&lt;/key&gt;&lt;false/&gt; &lt;!-- true: built-in threat lists only --&gt;
 &lt;key&gt;DisableAdminActions&lt;/key&gt;&lt;true/&gt;
 &lt;key&gt;DisableProcessControl&lt;/key&gt;&lt;false/&gt;
 &lt;key&gt;PacketCapture&lt;/key&gt;&lt;false/&gt;
@@ -284,7 +284,7 @@ spctl -a -vvv "/Applications/System Sentinel.app"        # expect "accepted", "N
       <tr><td>Terminal</td><td>Never approved. Approving it would let the app run any shell command without a prompt</td><td>Never</td></tr>
     </tbody>
   </table>
-  <p>The profile names the app's signature (Team ID <code>6FFVAKTKNB</code>). Make it from 1.0.14 or later. After any change of signer (for example, if you later sign its own builds), make a new one.</p>
+  <p>The profile names the app's signature (Team ID <code>6FFVAKTKNB</code>). Make it from the release you deploy. After any change of signer (for example, if you later sign its own builds), make a new one.</p>
 
   <h2>A5. Login item and packet capture helper</h2>
   <ul>
@@ -312,10 +312,10 @@ spctl -a -vvv "/Applications/System Sentinel.app"        # expect "accepted", "N
     </tbody>
   </table>
   <ul>
-    <li><b>Where it shows when blocked.</b> The console's ISP performance page has a card "Why a Mac may have no provider": the rules above, how many Macs sent network readings but no provider, the likely reason for each (app too old, or the lookup blocked) and a list of those Macs. The fleet MCP's <code>isp_performance</code> answer carries the same list. On the Mac, Settings → Fleet metrics and "See what is sent" say which step failed and which rule to add (app 1.0.29+).</li>
+    <li><b>Where it shows when blocked.</b> The console's ISP performance page has a card "Why a Mac may have no provider": the rules above, how many Macs sent network readings but no provider, the likely reason for each (app too old, or the lookup blocked) and a list of those Macs. The fleet MCP's <code>isp_performance</code> answer carries the same list. On the Mac, Settings → Fleet metrics and "See what is sent" say which step failed and which rule to add.</li>
     <li>Behind Zscaler, a Mac whose ip.zscaler.com page names only Zscaler's own address sends no provider for that network. That is by design.</li>
   </ul>
-  <h3>Network rules for the threat lists (app 1.0.30+)</h3>
+  <h3>Network rules for the threat lists</h3>
   <table>
     <thead><tr><th style="width:38%">Allow (HTTPS, once a day)</th><th style="width:32%">Why</th><th style="width:30%">If blocked</th></tr></thead>
     <tbody>
@@ -355,15 +355,15 @@ spctl -a -vvv "/Applications/System Sentinel.app"        # expect "accepted", "N
 <pre># Model 2: test a bucket exactly as an installed copy would (exit code 0 = all checks pass)
 "/Applications/System Sentinel.app/Contents/MacOS/SystemSentinel" --check-update-url https://BUCKET.s3.af-south-1.amazonaws.com/system-sentinel/</pre>
   <ul>
-    <li><b>Download the DMG button.</b> If an update cannot install itself, the app shows <b>Download the DMG</b> (in the message, the update banner, Settings → Updates and About). It opens GitHub's latest DMG or, when <code>UpdateURL</code> is set, <code>System-Sentinel.dmg</code> in that folder (app 1.0.28+; <code>publish-s3.sh</code> uploads it). With <code>DisableSelfUpdate</code> on, this does not come up.</li>
-    <li><b>Versions 1.0.13 and older cannot update themselves</b> to any later version: they were signed with a different, self-signed certificate. If any of your Macs already has such a copy, install the .pkg over it once through MDM, together with a privacy profile made from 1.0.14 or later. Settings and history are kept.</li>
+    <li><b>Download the DMG button.</b> If an update cannot install itself, the app shows <b>Download the DMG</b> (in the message, the update banner, Settings → Updates and About). It opens GitHub's latest DMG or, when <code>UpdateURL</code> is set, <code>System-Sentinel.dmg</code> in that folder (<code>publish-s3.sh</code> uploads it). With <code>DisableSelfUpdate</code> on, this does not come up.</li>
+    <li><b>Very early copies cannot update themselves</b>: they were signed with a self-signed certificate, not Team ID <code>6FFVAKTKNB</code> (<code>codesign -dv</code> shows which). If any of your Macs already has such a copy, install the current .pkg over it once through MDM, together with a privacy profile made from it. Settings and history are kept.</li>
   </ul>
 
   <h2>A9. Rollback and removal</h2>
   <table>
     <thead><tr><th style="width:28%">Situation</th><th>What to do</th></tr></thead>
     <tbody>
-      <tr><td>Go back a version</td><td>Deploy the earlier release's .pkg; it replaces a newer copy. <b>Do not go below 1.0.14</b>: older releases have a different signer, so the privacy profile no longer matches and later updates are refused.</td></tr>
+      <tr><td>Go back a version</td><td>Deploy the earlier release's .pkg; it replaces a newer copy. <b>Only go back to a release signed by Team ID <code>6FFVAKTKNB</code></b>: very early releases have a different signer, so the privacy profile no longer matches and later updates are refused.</td></tr>
       <tr><td>Stop fleet reporting at once</td><td>Remove the fleet metrics profile from the group, or set <code>MetricsPaused</code> = <code>true</code>. Reports already waiting stay on the Mac up to <code>MetricsQueueDays</code>.</td></tr>
       <tr><td>Remove the app</td><td>Scope an MDM script: <code>pkill -x SystemSentinel; rm -rf "/Applications/System Sentinel.app"</code>, then remove the profiles. History stays in each person's <code>~/Library/Application Support/SystemSentinel</code> until deleted.</td></tr>
     </tbody>
@@ -577,7 +577,7 @@ FVFXYZ789ABC,Sam Example,Engineering,Branch 001</pre>
       <tr><td>2</td><td>Privacy (PPPC) profile</td><td><code>scripts/make-pppc.sh</code> (A4)</td><td>Same group</td></tr>
       <tr><td>3</td><td>Certificate profile: CN = serial</td><td>Your MDM's SCEP or PKI (B10)</td><td>Same group</td></tr>
       <tr><td>4</td><td>Fleet metrics profile</td><td><code>metrics/make-setup.sh</code> (B10)</td><td>Same group</td></tr>
-      <tr><td>5</td><td><code>System-Sentinel-1.0.29.pkg</code></td><td>GitHub release, checked (A1)</td><td>Same group, last</td></tr>
+      <tr><td>5</td><td><code>System-Sentinel-VERSION.pkg</code></td><td>GitHub release, checked (A1)</td><td>Same group, last</td></tr>
     </tbody>
   </table>
   <p>Each stage only widens the MDM scope of the same items. Nothing changes in AWS between stages.</p>
@@ -721,7 +721,7 @@ bash metrics/setup-aws.sh --aws-profile PROFILE --region af-south-1 --stack syst
     <ul>
       <li>Busiest download and upload are <b>not a speed test</b>. They show what people actually moved in their busiest minutes. A provider whose users only read email looks slow here.</li>
       <li>Latency, loss, dropouts and DNS come from the automatic network test each Mac runs while sending metrics: every 2 minutes on mains power, every 3 minutes on battery or in Low Power Mode (from the code).</li>
-      <li>Needs app 1.0.26 or later, fleet metrics on and <code>MetricsCollectNetwork</code> not turned off. Until then the page says no Mac has reported its provider.</li>
+      <li>Needs fleet metrics on and <code>MetricsCollectNetwork</code> not turned off. Until then the page says no Mac has reported its provider.</li>
     </ul>
   </div>
 
@@ -752,7 +752,7 @@ python3 fleet_mcp.py --profile PROFILE --region af-south-1 --call isp_performanc
 <section class="part">
   <p class="kicker">Section 7</p>
   <h1>Security and privacy</h1>
-  <p>For your security team. Every destination below comes from the app's code, as documented at 1.0.29.</p>
+  <p>For your security team. Every destination below comes from the app's code, as documented for the current release.</p>
 
   <h2>7.1 In short</h2>
   <ul>
@@ -768,7 +768,7 @@ python3 fleet_mcp.py --profile PROFILE --region af-south-1 --call isp_performanc
     <thead><tr><th style="width:30%">Destination</th><th style="width:28%">When</th><th style="width:24%">What is sent</th><th style="width:18%">With your profile</th></tr></thead>
     <tbody>
       <tr><td><code>api.github.com</code> (update check); github.com downloads</td><td>30 s after launch, then every 6 hours; downloads only when installing</td><td>An ordinary HTTPS request; nothing about the Mac</td><td><span class="tag off">Off</span> with MDM updates (<code>DisableSelfUpdate</code>); your bucket instead if the Macs update themselves</td></tr>
-      <tr><td><code>onionoo.torproject.org</code>, <code>feodotracker.abuse.ch</code>, <code>rules.emergingthreats.net</code>, <code>www.spamhaus.org</code>, and your <code>ThreatListURL</code></td><td>Once a day while the app runs (1.0.30+)</td><td>Ordinary HTTPS downloads of the threat lists; nothing about the Mac, and none of its traffic</td><td><span class="tag on">On</span>; <span class="tag off">Off</span> with <code>DisableThreatListDownload</code></td></tr>
+      <tr><td><code>onionoo.torproject.org</code>, <code>feodotracker.abuse.ch</code>, <code>rules.emergingthreats.net</code>, <code>www.spamhaus.org</code>, and your <code>ThreatListURL</code></td><td>Once a day while the app runs</td><td>Ordinary HTTPS downloads of the threat lists; nothing about the Mac, and none of its traffic</td><td><span class="tag on">On</span>; <span class="tag off">Off</span> with <code>DisableThreatListDownload</code></td></tr>
       <tr><td>1.1.1.1 (8 pings) and the router</td><td>Every 3 minutes; every 2 minutes while fleet metrics send, on mains power; once at launch</td><td>Nothing about the Mac</td><td><span class="tag on">On</span></td></tr>
       <tr><td>1.1.1.1, then 8.8.8.8, then 17.253.144.10 (Apple): TCP 443 handshakes</td><td>With that test, only when pings get no answer (Zscaler drops them)</td><td>A connection opened and closed, no data</td><td><span class="tag on">On</span></td></tr>
       <tr><td>1.1.1.1, 8.8.8.8, 9.9.9.9 (growing pings); www.apple.com, 1.1.1.1, www.netflix.com (TCP 443 handshake); the Zscaler tunnel's own server</td><td>Packet size checks: at most every 30 minutes, and when the tunnel changes</td><td>Nothing about the Mac</td><td><span class="tag on">On</span></td></tr>
@@ -828,7 +828,7 @@ python3 fleet_mcp.py --profile PROFILE --region af-south-1 --call isp_performanc
     <li>On a home line, that address is usually the home router's. It can point to a household and place a home connection roughly.</li>
     <li>To find it, the Mac asks <code>ip.zscaler.com</code> (or Cloudflare's 1.1.1.1) for its public address, and Team Cymru's DNS service for the provider. Those services see only the public address, as any web site would. They receive no report data.</li>
     <li>Every other IP address stays on the Mac.</li>
-    <li>To turn off only the provider and public IP: <code>DisableISPLookup</code> = <code>true</code> (app 1.0.28+). The Network page keeps working; the ISP performance page goes empty.</li>
+    <li>To turn off only the provider and public IP: <code>DisableISPLookup</code> = <code>true</code>. The Network page keeps working; the ISP performance page goes empty.</li>
     <li>To turn off all network rows: <code>MetricsCollectNetwork</code> = <code>false</code>. The Network and ISP performance pages both go empty.</li>
   </ul>
   <div class="box">
@@ -868,7 +868,7 @@ python3 fleet_mcp.py --profile PROFILE --region af-south-1 --call isp_performanc
 <section>
   <h2>7.8 Signing and built-in protections</h2>
   <ul>
-    <li>Signed with Developer ID (Andrew Baker, Team ID <code>6FFVAKTKNB</code>) and notarised by Apple from 1.0.14; hardened runtime, so no code can be injected to borrow its privacy permissions.</li>
+    <li>Signed with Developer ID (Andrew Baker, Team ID <code>6FFVAKTKNB</code>) and notarised by Apple; hardened runtime, so no code can be injected to borrow its privacy permissions.</li>
     <li>Updates install only when signed by the same signer as the running copy, and never older. From a bucket, the zip must also match the SHA-256 in <code>latest.json</code>.</li>
     <li>Security, VPN and device management software is never killed, auto-killed, slowed or removed as a startup item, even with the admin password. This matches names and paths: it prevents mistakes; it is not a tamper control.</li>
     <li>Admin actions are a fixed list of commands; nothing read from the Mac is put into them unchecked. Root never writes into a folder the user can change. Every fix that changes a security setting turns protection on, never off.</li>
@@ -920,7 +920,7 @@ python3 fleet_mcp.py --profile PROFILE --region af-south-1 --call isp_performanc
       <tr><td>Error mentions -25308 ("could not be used without asking")</td><td>The private key needs a prompt</td><td>Turn on "Allow all apps access to private key" in the certificate profile</td></tr>
       <tr><td>Console empty</td><td>No reports yet; Macs send only while in use</td><td>Check <code>raw/</code> in the bucket and the merge job log</td></tr>
       <tr><td>Macs show by serial under "Unassigned"</td><td>No <code>directory/people.csv</code>, or serials differ (case, spaces, Windows line endings)</td><td>Fix and re-upload the CSV (B9)</td></tr>
-      <tr><td>ISP performance page empty</td><td>App older than 1.0.26; <code>MetricsCollectNetwork</code> false; <code>ip.zscaler.com</code>, 1.1.1.1 or Team Cymru's DNS blocked</td><td>Deploy 1.0.29 or later; check the key; allow the three destinations (A6). The ISP page's "Why a Mac may have no provider" card lists the Macs and the likely reason</td></tr>
+      <tr><td>ISP performance page empty</td><td>App out of date; <code>MetricsCollectNetwork</code> false; <code>ip.zscaler.com</code>, 1.1.1.1 or Team Cymru's DNS blocked</td><td>Deploy the latest release; check the key; allow the three destinations (A6). The ISP page's "Why a Mac may have no provider" card lists the Macs and the likely reason</td></tr>
       <tr><td>No provider for some Macs behind Zscaler</td><td>Zscaler's page named only Zscaler's own address</td><td>By design, no provider is sent then. Check with the Zscaler team</td></tr>
       <tr><td>No 6-digit code arrives</td><td>DKIM not verified yet, or SES sandbox and the address is on another domain</td><td>Check the 3 DKIM records; request SES production access in af-south-1</td></tr>
       <tr><td>"passkey is for another site"</td><td>Passkey made on another address (custom domain vs <code>cloudfront.net</code>)</td><td>Sign in with a code or invite link and add a passkey again</td></tr>
@@ -929,8 +929,8 @@ python3 fleet_mcp.py --profile PROFILE --region af-south-1 --call isp_performanc
       <tr><td>Region error ("could not connect to the endpoint")</td><td>af-south-1 not enabled, or a service blocked by an SCP</td><td>Enable the region; run <code>aws-prereqs.sh</code></td></tr>
       <tr><td>Stack fails: <code>system_sentinel already exists</code></td><td>Another stack in this account and region has the Athena database</td><td>Use another account, or delete the old stack</td></tr>
       <tr><td>A query fails with a scan limit error</td><td>The 10 GB per-query cap</td><td>Choose a shorter period</td></tr>
-      <tr><td>Privacy prompts still appear</td><td>Privacy profile made from an older signer, or not scoped</td><td>Make it again from 1.0.29 (A4) and scope it</td></tr>
-      <tr><td>A Mac will not take an update</td><td>Copy is 1.0.13 or older (old signer)</td><td>Install the 1.0.29 .pkg over it once through MDM</td></tr>
+      <tr><td>Privacy prompts still appear</td><td>Privacy profile made from an older signer, or not scoped</td><td>Make it again from the current release (A4) and scope it</td></tr>
+      <tr><td>A Mac will not take an update</td><td>A very early copy (old self-signed signer)</td><td>Install the current .pkg over it once through MDM</td></tr>
       <tr><td>Removed person can still use the console</td><td>An open session lasts up to 12 hours</td><td>Wait, or expect it; access ends at session expiry</td></tr>
     </tbody>
   </table>
@@ -952,10 +952,10 @@ python3 fleet_mcp.py --profile PROFILE --region af-south-1 --call isp_performanc
       <tr><td><code>UpdateURL</code></td><td>string (https)</td><td>not set</td><td>Your bucket, only if the Macs update</td><td>S</td><td>Model 2</td></tr>
       <tr><td><code>DisableExplain</code></td><td>boolean</td><td>false</td><td>true</td><td>S</td><td></td></tr>
       <tr><td><code>DisablePublicDNSLookups</code></td><td>boolean</td><td>false</td><td>true</td><td>S</td><td></td></tr>
-      <tr><td><code>DisableISPLookup</code></td><td>boolean</td><td>false</td><td>false</td><td>S</td><td>1.0.28+</td></tr>
-      <tr><td><code>DisableThreatListDownload</code></td><td>boolean</td><td>false</td><td>false</td><td>S</td><td>1.0.30+</td></tr>
-      <tr><td><code>ThreatListURL</code></td><td>string (https)</td><td>not set</td><td>Your own list, if any</td><td>S</td><td><span class="tag dec">Yours</span> 1.0.30+</td></tr>
-      <tr><td><code>WatchCountries</code></td><td>array of strings</td><td>BY, CU, IR, KP, RU, SY</td><td>leave out, or your list</td><td>S</td><td><span class="tag dec">Yours</span> 1.0.30+</td></tr>
+      <tr><td><code>DisableISPLookup</code></td><td>boolean</td><td>false</td><td>false</td><td>S</td><td></td></tr>
+      <tr><td><code>DisableThreatListDownload</code></td><td>boolean</td><td>false</td><td>false</td><td>S</td><td></td></tr>
+      <tr><td><code>ThreatListURL</code></td><td>string (https)</td><td>not set</td><td>Your own list, if any</td><td>S</td><td><span class="tag dec">Yours</span></td></tr>
+      <tr><td><code>WatchCountries</code></td><td>array of strings</td><td>BY, CU, IR, KP, RU, SY</td><td>leave out, or your list</td><td>S</td><td><span class="tag dec">Yours</span></td></tr>
       <tr><td><code>InternalDomains</code></td><td>array of strings</td><td>not set</td><td>Internal DNS suffixes</td><td>S</td><td><span class="tag dec">Yours</span></td></tr>
       <tr><td><code>DisableProcessControl</code></td><td>boolean</td><td>false</td><td>false</td><td>S</td><td><span class="tag dec">Yours</span></td></tr>
       <tr><td><code>DisableAdminActions</code></td><td>boolean</td><td>false</td><td>true</td><td>S</td><td></td></tr>
@@ -981,9 +981,9 @@ python3 fleet_mcp.py --profile PROFILE --region af-south-1 --call isp_performanc
 <section>
   <h2>B. Commands cheat sheet</h2>
   <h4>Verify a release</h4>
-<pre>shasum -a 256 System-Sentinel-1.0.29.pkg
-pkgutil --check-signature System-Sentinel-1.0.29.pkg
-spctl -a -vvv -t install System-Sentinel-1.0.29.pkg
+<pre>shasum -a 256 System-Sentinel-VERSION.pkg
+pkgutil --check-signature System-Sentinel-VERSION.pkg
+spctl -a -vvv -t install System-Sentinel-VERSION.pkg
 codesign -dvv "/Applications/System Sentinel.app"          # TeamIdentifier=6FFVAKTKNB</pre>
   <h4>Profiles</h4>
 <pre>bash scripts/make-pppc.sh "/Applications/System Sentinel.app"
@@ -1007,24 +1007,9 @@ aws logs tail "/aws/lambda/MERGE-FUNCTION" --since 30m --profile PROFILE --regio
   <h4>Remove the app (MDM script)</h4>
 <pre>pkill -x SystemSentinel; rm -rf "/Applications/System Sentinel.app"</pre>
 
-  <h2>C. Versions that matter</h2>
-  <table>
-    <thead><tr><th style="width:18%">Version</th><th>What it means</th></tr></thead>
-    <tbody>
-      <tr><td>1.0.13 and older</td><td>Old self-signed certificate; cannot update themselves. Install over once.</td></tr>
-      <tr><td>1.0.14</td><td>First Developer ID release; fleet metrics. The rollback floor.</td></tr>
-      <tr><td>1.0.15</td><td>Process starts (the console's Processes page).</td></tr>
-      <tr><td>1.0.26</td><td>Internet provider per network minute (ISP performance page).</td></tr>
-      <tr><td><b>1.0.27</b></td><td>Fleet card wording on what is sent; documentation reviewed.</td></tr>
-      <tr><td><b>1.0.28</b></td><td>New key <code>DisableISPLookup</code>; Download the DMG uses the bank's own update folder.</td></tr>
-      <tr><td><b>1.0.29</b></td><td>Current release; the version this guide is written for. When the internet provider lookup fails, Settings → Fleet metrics says which step failed and what the network must allow.</td></tr>
-      <tr><td><b>1.0.30</b></td><td>Being released now; use it once it is on the releases page. Traffic map: the countries and networks (AS numbers) each Mac talks to, flagging Tor relays, addresses on public threat lists and watched countries, on the Network tab, in network checks and in the console. New keys <code>DisableThreatListDownload</code>, <code>ThreatListURL</code>, <code>WatchCountries</code>; four daily download sites (A6).</td></tr>
-    </tbody>
-  </table>
-
   <h2>D. Source documents</h2>
   <p>In the System Sentinel repository: <code>README.md</code>, <code>docs/ROLLOUT.md</code>, <code>docs/ENTERPRISE.md</code>, <code>docs/SIGNING.md</code>, <code>docs/SELF-HOSTING.md</code>, <code>docs/SystemSentinel-Managed.mobileconfig</code>. On the <code>metrics</code> branch: <code>metrics/README.md</code>, <code>metrics/INSTALL-AWS.md</code>, <code>metrics/CONSOLE.md</code>, <code>metrics/COLLECTOR.md</code>, <code>metrics/mcp/README.md</code>. Online user guide: <code>cloudscale.consulting/system-sentinel/</code>.</p>
-  <p class="muted">Prepared by CloudScale Consulting, 17 December 2026, for System Sentinel 1.0.29.</p>
+  <p class="muted">Prepared by CloudScale Consulting, 17 December 2026.</p>
 </section>
 
 </body>

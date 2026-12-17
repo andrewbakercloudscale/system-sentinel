@@ -25,7 +25,7 @@ footer { margin-top: 1mm; font-size: 9pt; color: #1f2937; border-top: 1px solid 
 </head>
 <body>
 <header>
-  <div><h1>System Sentinel: MDM checklist</h1><div style="font-size:10pt;color:#99f6e4">For any MDM · app 1.0.29 · Fleet Manager in your AWS account</div></div>
+  <div><h1>System Sentinel: MDM checklist</h1><div style="font-size:10pt;color:#99f6e4">For any MDM · latest app release · Fleet Manager in your AWS account</div></div>
   <div class="meta">Prepared by CloudScale Consulting<br>17 December 2026</div>
 </header>
 
@@ -50,7 +50,7 @@ footer { margin-top: 1mm; font-size: 9pt; color: #1f2937; border-top: 1px solid 
 </div>
 
 <div class="blk"><h2>3. Privacy (PPPC) profile</h2>
-<div class="item"><span class="cb"></span><span>On a Mac with 1.0.29 installed: <code>bash scripts/make-pppc.sh "/Applications/System Sentinel.app"</code>.</span></div>
+<div class="item"><span class="cb"></span><span>On a Mac with the release you deploy installed: <code>bash scripts/make-pppc.sh "/Applications/System Sentinel.app"</code>.</span></div>
 <div class="item"><span class="cb"></span><span>No <code>--full-disk-access</code> unless decided. Never approve Terminal.</span></div>
 </div>
 
@@ -67,9 +67,9 @@ footer { margin-top: 1mm; font-size: 9pt; color: #1f2937; border-top: 1px solid 
 </div>
 
 <div class="blk"><h2>6. Package</h2>
-<div class="item"><span class="cb"></span><span>Download <code>System-Sentinel-1.0.29.pkg</code> and <code>SHA256SUMS-1.0.29.txt</code> from the GitHub releases page.</span></div>
+<div class="item"><span class="cb"></span><span>Download the latest <code>System-Sentinel-VERSION.pkg</code> and <code>SHA256SUMS-VERSION.txt</code> from the GitHub releases page.</span></div>
 <div class="item"><span class="cb"></span><span><code>shasum -a 256</code> matches. <code>pkgutil --check-signature</code> names <b>Developer ID Installer: Andrew Baker (6FFVAKTKNB)</b>. <code>spctl -a -vvv -t install</code> says accepted, Notarized Developer ID.</span></div>
-<div class="item"><span class="cb"></span><span>Upload to MDM (Intune: macOS LOB app). Never deploy below 1.0.14.</span></div>
+<div class="item"><span class="cb"></span><span>Upload to MDM (Intune: macOS LOB app). Always the latest release.</span></div>
 </div>
 
 <div class="blk"><h2>7. Scope and order</h2>
@@ -83,7 +83,7 @@ footer { margin-top: 1mm; font-size: 9pt; color: #1f2937; border-top: 1px solid 
 <div class="item"><span class="cb"></span><span>No EDR or Zscaler alerts (else allow-list bundle id <code>consulting.cloudscale.systemsentinel</code>, Team ID <code>6FFVAKTKNB</code>).</span></div>
 <div class="item"><span class="cb"></span><span>Settings → Fleet metrics: no error, recent send. Mac appears in the console under its person.</span></div>
 <div class="item"><span class="cb"></span><span>Network allows <code>ip.zscaler.com</code>, <code>1.1.1.1/cdn-cgi/trace</code>, DNS TXT <code>*.asn.cymru.com</code>. After a day: ISP page lists real providers; its "no provider" card is empty.</span></div>
-<div class="item"><span class="cb"></span><span>Network allows HTTPS to <code>onionoo.torproject.org</code>, <code>feodotracker.abuse.ch</code>, <code>rules.emergingthreats.net</code>, <code>www.spamhaus.org</code> (daily threat lists, 1.0.30+). Optional keys: <code>ThreatListURL</code>, <code>WatchCountries</code>.</span></div>
+<div class="item"><span class="cb"></span><span>Network allows HTTPS to <code>onionoo.torproject.org</code>, <code>feodotracker.abuse.ch</code>, <code>rules.emergingthreats.net</code>, <code>www.spamhaus.org</code> (daily threat lists). Optional keys: <code>ThreatListURL</code>, <code>WatchCountries</code>.</span></div>
 <div class="item"><span class="cb"></span><span>Battery life unchanged; no service desk complaints.</span></div>
 </div>
 

@@ -2,7 +2,7 @@
   size: A4;
   margin: 16mm 16mm 18mm 16mm;
   @bottom-left {
-    content: "System Sentinel enterprise rollout guide · v1.0.29";
+    content: "System Sentinel enterprise rollout guide";
     font: 9pt -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
     color: #374151;
   }
