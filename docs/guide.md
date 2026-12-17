@@ -486,7 +486,7 @@ Is the connection healthy, and which app is using it.
   provider or network rewriting failed lookups); a sign-in page in the way (hotel and airport
   Wi-Fi); and the **Work name to check** from Settings, which only resolves on the office
   network or VPN. **Map a name…** opens the [DNS map](#dns-map).
-- **Wi-Fi test: strength and consistency:** pick 1, 5 or 15 minutes and **Start test** on the
+- **Wi-Fi test: strength and consistency:** pick 1, 2, 5 or 15 minutes (2 by default) and **Start test** on the
   right. Once a second it reads the signal, noise and link speed and pings the router (the
   Wi-Fi alone, not the internet line); then it scans the networks around. You get **No
   problem** or **Problem**, graphs of the signal and the router delay on green, amber and red
@@ -496,7 +496,7 @@ Is the connection healthy, and which app is using it.
   copies it as text.
 - **Route test (mtr):** to 1.1.1.1, 8.8.8.8, google.com, cloudflare.com, apple.com or a name
   you type,
-  for 1, 5 or 15 minutes or an hour: loss, delay and jitter at every hop, who owns each hop's
+  for 1, 2, 5 or 15 minutes or an hour (2 by default): loss, delay and jitter at every hop, who owns each hop's
   network, a chart of when it happened and a report to send your provider.
 - **Speed test:** macOS's own `networkQuality`, about 20 seconds, against Apple's servers.
   Runs only when you click **Run**. It warns first on a phone hotspot or metered connection.

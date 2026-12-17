@@ -36,7 +36,8 @@ final class NetWatchStore: ObservableObject {
     @AppStorage("netWatch.flavour") var flavourRaw = Flavour.light.rawValue
     var flavour: Flavour { Flavour(rawValue: flavourRaw) ?? .light }
     /// Seconds; a short check by default, up to half an hour for trouble that comes and goes.
-    @AppStorage("netWatch.duration") var duration = 120
+    // A new key: every Mac starts at 2 minutes, whatever an older version kept.
+    @AppStorage("netWatch.duration.v2") var duration = 120
     private var finishEarly = false
 
     private var generation = 0
@@ -571,7 +572,7 @@ struct NetWatchCard: View {
                     .tip("Light: anyone, no admin, the system's per-connection counters. Full: adds a headers-only packet capture of resets, connection attempts, zero windows, ICMP errors and DNS, each tagged with its app")
                 Text("for").font(.callout).foregroundStyle(.secondary)
                 ChipPicker(options: Self.durationLabels,
-                           selection: Binding(get: { Self.durationLabels[NetCapture.durations.firstIndex(of: NetCapture.allowed(store.duration)) ?? 1] },
+                           selection: Binding(get: { Self.durationLabels[NetCapture.durations.firstIndex(of: NetCapture.allowed(store.running ? store.planned : store.duration)) ?? 1] },
                                               set: { if let i = Self.durationLabels.firstIndex(of: $0) { store.duration = NetCapture.durations[i] } }),
                            color: tint)
                     .disabled(store.running)

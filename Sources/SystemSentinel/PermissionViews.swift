@@ -182,9 +182,23 @@ final class Permissions: ObservableObject {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!)
             } else {
                 let id = item.id
+                let name = Self.automated.first { $0.id == id }?.name ?? id
+                tested[id] = (true, "Asking macOS… answer its \"System Sentinel wants to control \(name)\" question.")
                 Task.detached {
                     await Permissions.askAutomation(id)
-                    await MainActor.run { self.refresh() }
+                    let status = Permissions.remembered(id)
+                    await MainActor.run {
+                        switch status {
+                        case noErr: self.tested[id] = (true, "Allowed: System Sentinel can control \(name).")
+                        case OSStatus(errAEEventNotPermitted):
+                            self.tested[id] = (false, "Turned off. Turn on \(name) under System Sentinel in Privacy & Security, Automation (opening it now).")
+                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!)
+                        default:
+                            self.tested[id] = (false, "macOS did not ask. Open Privacy & Security, Automation in System Settings; if \(name) is not listed, your organisation may manage this.")
+                        }
+                        self.automationStates[id] = status.map { $0 == noErr ? .granted : $0 == OSStatus(errAEEventNotPermitted) ? .denied : .notAsked } ?? .unknown
+                        self.refresh()
+                    }
                 }
             }
         }
@@ -236,13 +250,15 @@ final class Permissions: ObservableObject {
             let id = item.id
             let name = Permissions.automated.first { $0.id == id }?.name ?? id
             Task.detached {
-                let status = Permissions.automation(id, ask: false)
+                // Asking an app that is not running would open it; macOS cannot say then anyway.
+                let running = !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
+                let status = running ? Permissions.byScript(id, timeout: 15) ?? 1 : 1
                 let result: (Bool, String)
                 switch status {
                 case noErr: result = (true, "\(name) answered: control works.")
                 case OSStatus(errAEEventNotPermitted): result = (false, "Refused. Turn it on in Privacy & Security, Automation.")
                 case OSStatus(errAEEventWouldRequireUserConsent): result = (false, "Not asked yet: click Allow.")
-                default: result = (false, "\(name) is not running, so macOS cannot say. Open it and test again.")
+                default: result = (false, running ? "No answer from \(name) within 15 s. Click Allow, or check Privacy & Security, Automation." : "\(name) is not running, so macOS cannot say. Open it and test again.")
                 }
                 await MainActor.run { self.tested[id] = result }
             }
@@ -291,7 +307,27 @@ final class Permissions: ObservableObject {
             _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: cfg)
             try? await Task.sleep(nanoseconds: 1_500_000_000)
         }
-        _ = automation(id, ask: true)
+        await MainActor.run { NSApp.activate(ignoringOtherApps: true) }
+        _ = byScript(id, timeout: 120)
+    }
+
+    /// Asks the app for its name with a real Apple Event, which is what makes macOS show its
+    /// "wants to control" question. AEDeterminePermissionToAutomateTarget waits for good on some
+    /// Macs (seen with Terminal), so this is the one that is trusted. nil: no answer in time.
+    nonisolated static func byScript(_ id: String, timeout: TimeInterval) -> OSStatus? {
+        let out = sh("/usr/bin/osascript", ["-e", "tell application id \"\(id)\" to get name"], timeout: timeout)
+        let status: OSStatus?
+        if out.contains("-1743") { status = OSStatus(errAEEventNotPermitted) }
+        else if out.contains("-1744") { status = OSStatus(errAEEventWouldRequireUserConsent) }
+        else if out.isEmpty || out.contains("execution error") { status = nil }
+        else { status = noErr }
+        if let status { UserDefaults.standard.set(Int(status), forKey: "perm.ae.\(id)") }
+        return status
+    }
+
+    /// The last answer a real Apple Event got, for when the quick check does not come back.
+    nonisolated static func remembered(_ id: String) -> OSStatus? {
+        (UserDefaults.standard.object(forKey: "perm.ae.\(id)") as? Int).map { OSStatus($0) }
     }
 
     /// Reading a folder only Full Disk Access opens, without triggering a prompt.
@@ -323,7 +359,13 @@ final class Permissions: ObservableObject {
                 case noErr: out[id] = .granted
                 case OSStatus(errAEEventNotPermitted): out[id] = .denied
                 case OSStatus(errAEEventWouldRequireUserConsent): out[id] = .notAsked
-                default: out[id] = .unknown // not running, or not answering, so macOS cannot say
+                default:
+                    // Not running, or the check did not come back: the last real answer, if any.
+                    switch Self.remembered(id) {
+                    case noErr: out[id] = .granted
+                    case OSStatus(errAEEventNotPermitted): out[id] = .denied
+                    default: out[id] = .unknown
+                    }
                 }
             }
             let found = out

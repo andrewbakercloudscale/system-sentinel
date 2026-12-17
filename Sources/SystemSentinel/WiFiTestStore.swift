@@ -15,13 +15,15 @@ final class WiFiTestStore: ObservableObject {
     @Published private(set) var running = false
     @Published private(set) var scanning = false
     @Published private(set) var started: Date?
-    @Published private(set) var planned = 60
+    @Published private(set) var planned = 120
     @Published private(set) var failed: String?
-    @AppStorage("wifiTestDuration") var duration = "1 min"
+    @AppStorage("wifiTestDuration.v2") var duration = "2 min"
     private var generation = 0
 
-    static let durations = ["1 min", "5 min", "15 min"]
-    static func seconds(_ d: String) -> Int { d == "5 min" ? 300 : d == "15 min" ? 900 : 60 }
+    static let durations = ["1 min", "2 min", "5 min", "15 min"]
+    static func seconds(_ d: String) -> Int { d == "1 min" ? 60 : d == "5 min" ? 300 : d == "15 min" ? 900 : 120 }
+    /// The length shown while a test runs: the one it was started with.
+    static func label(_ s: Int) -> String { durations.first { seconds($0) == s } ?? "\(s / 60) min" }
 
     var elapsed: Int { test?.samples.count ?? 0 }
 
@@ -122,7 +124,9 @@ struct WiFiTestCard: View {
         Card(title: "Wi-Fi test: strength and consistency", symbol: "wifi", tint: tint, trailing: AnyView(trailing)) {
             HStack(spacing: 8) {
                 Text("Run for").font(.callout).foregroundStyle(.secondary)
-                ChipPicker(options: WiFiTestStore.durations, selection: $store.duration, color: tint)
+                ChipPicker(options: WiFiTestStore.durations,
+                           selection: Binding(get: { store.running ? WiFiTestStore.label(store.planned) : store.duration }, set: { store.duration = $0 }),
+                           color: tint)
                     .disabled(store.running)
                     .tip("Longer tests catch drops and swings that come and go. Stay where you normally work.")
                 Spacer()
