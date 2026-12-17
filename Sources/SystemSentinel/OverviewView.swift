@@ -255,7 +255,9 @@ struct PowerFlow: View {
         let b = battery
         // No stack of its own: the caller lays the chips out, so they can wrap.
         Group {
-            if let i = b.powerIn {
+            if b.settling {
+                chip("Charger: reading…", "powerplug.fill", nil).tip("Just plugged in: macOS reports the charger's power after a few seconds")
+            } else if let i = b.powerIn {
                 chip(String(format: "Charging: %.1f W", i), "powerplug.fill", Color(hex: "#16a34a"))
                     .tip(b.adapterWatts.map { "A \($0) W charger. What reaches the Mac after losses in the charger and cable." } ?? "What reaches the Mac from the charger")
             }

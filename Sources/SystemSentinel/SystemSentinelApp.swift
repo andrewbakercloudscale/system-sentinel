@@ -287,7 +287,12 @@ struct MenuView: View {
         Group {
             if headerTwoRows {
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 10) { titleBlock; Spacer(minLength: 8); status }
+                    // A long health chip ("Battery 12%, charger cannot keep up") beside the title can
+                    // be wider than the window, which pushed the page off both edges: it goes under.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) { titleBlock; Spacer(minLength: 8); status }
+                        VStack(alignment: .leading, spacing: 8) { titleBlock; HStack(spacing: 10) { status; Spacer(minLength: 0) } }
+                    }
                     HStack(spacing: 8) { Spacer(minLength: 0); figures }
                 }
             } else {

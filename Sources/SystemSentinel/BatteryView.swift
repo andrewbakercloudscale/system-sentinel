@@ -94,6 +94,7 @@ private struct BatteryHero: View {
         if b.onBattery {
             return eta.map { "Empty in \(Insights.duration(Double($0.minutes) * 60))" } ?? "On battery"
         }
+        if b.settling { return "Plugged in" }
         if let m = minutesLeft { return "Losing charge: empty in \(Insights.duration(Double(m) * 60))" }
         if b.netDraw != nil { return "Plugged in, using battery" }
         if b.charging { return b.minutesToFull.map { "Full in \(Insights.duration(Double($0) * 60))" } ?? "Charging" }
@@ -104,6 +105,7 @@ private struct BatteryHero: View {
         let b = battery
         if b.onBattery, let e = eta { return "Around \(BatteryETABanner.clock(e.minutes)), \(BatteryETABanner.basis(e))" }
         if b.onBattery { return "Running on battery" }
+        if b.settling { return "Reading the charger: the figures settle in a few seconds" }
         if minutesLeft != nil { return "Losing charge on power: the charger is too small for what the Mac is doing" }
         if let d = b.netDraw {
             return (b.adapterWatts.map { "The \($0) W charger" } ?? "The charger")

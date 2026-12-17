@@ -34,6 +34,10 @@ public struct BatteryStatus: Equatable, Sendable {
     /// Negative while plugged in means the charger cannot keep up.
     public var batteryWatts: Double?
     public var lowPowerMode: Bool
+    /// Just plugged in: the power telemetry still shows no charger input and the battery's
+    /// last on-battery reading. For a few seconds it would look as if the battery covered
+    /// everything, so the battery figure is held back until the charger shows up.
+    public var settling = false
     /// Plugged in, yet the battery is giving out power now: the watts it covers. nil otherwise.
     public var netDraw: Double? {
         guard !onBattery, let w = batteryWatts, w <= -0.5 else { return nil }
@@ -219,7 +223,11 @@ public enum PowerReader {
         let telemetry = r["PowerTelemetryData"] as? [String: Any]
         let powerIn = onBattery ? nil : (telemetry.flatMap { int($0, "SystemPowerIn") }).flatMap { $0 > 0 ? Double($0) / 1000 : nil }
         var batteryWatts: Double?
-        if let n = telemetry?["BatteryPower"] as? NSNumber, n.int64Value != 0 {
+        // Plugged in but the telemetry still says no input: it has not caught up yet.
+        let settling = !onBattery && telemetry.flatMap { int($0, "SystemPowerIn") } == 0
+        if settling {
+            batteryWatts = nil
+        } else if let n = telemetry?["BatteryPower"] as? NSNumber, n.int64Value != 0 {
             batteryWatts = Double(Int(truncatingIfNeeded: n.int64Value)) / 1000
         } else if let mv = int(r, "Voltage"), let ma = signed("InstantAmperage") ?? signed("Amperage") {
             batteryWatts = Double(ma) * Double(mv) / 1_000_000
@@ -236,7 +244,7 @@ public enum PowerReader {
         // is not used; the condition comes from system_profiler in `read()`, else this flag.
         let condition = int(r, "PermanentFailureStatus").map { $0 == 0 ? "Normal" : "Service Recommended" }
 
-        return BatteryStatus(
+        var status = BatteryStatus(
             present: bool(r, "BatteryInstalled") ?? (s[kIOPSIsPresentKey] as? Bool) ?? true,
             onBattery: onBattery, charging: charging,
             fullyCharged: bool(r, "FullyCharged") ?? false,
@@ -248,6 +256,8 @@ public enum PowerReader {
             condition: condition, temperature: temp, adapterWatts: adapter,
             powerIn: powerIn, batteryWatts: batteryWatts, lowPowerMode: lowPowerMode,
             voltage: int(r, "Voltage").map { Double($0) / 1000 })
+        status.settling = settling
+        return status
     }
 
     static func powerSource() -> [String: Any]? {
