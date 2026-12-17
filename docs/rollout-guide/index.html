@@ -188,7 +188,7 @@
 
   <h2>A1. Download and check the signature</h2>
   <ol>
-    <li>Download the latest release's <code>System-Sentinel-VERSION.pkg</code> and <code>SHA256SUMS-VERSION.txt</code> from <code>https://github.com/andrewbakercloudscale/system-sentinel/releases</code>. <code>VERSION</code> here and below is its number, for example <code>1.2.3</code>.</li>
+    <li>Open the latest release, <a href="https://github.com/andrewbakercloudscale/system-sentinel/releases/latest"><code>https://github.com/andrewbakercloudscale/system-sentinel/releases/latest</code></a> (this link always goes to the newest one), and download <code>System-Sentinel-VERSION.pkg</code> and <code>SHA256SUMS-VERSION.txt</code>. <code>VERSION</code> here and below is the number shown on that page, for example <code>1.2.3</code>.</li>
     <li>Check the hash matches the line in <code>SHA256SUMS-VERSION.txt</code>:
 <pre>shasum -a 256 System-Sentinel-VERSION.pkg</pre></li>
     <li>Check the package signature. It must name <b>Developer ID Installer: Andrew Baker (6FFVAKTKNB)</b>:
@@ -577,7 +577,7 @@ FVFXYZ789ABC,Sam Example,Engineering,Branch 001</pre>
       <tr><td>2</td><td>Privacy (PPPC) profile</td><td><code>scripts/make-pppc.sh</code> (A4)</td><td>Same group</td></tr>
       <tr><td>3</td><td>Certificate profile: CN = serial</td><td>Your MDM's SCEP or PKI (B10)</td><td>Same group</td></tr>
       <tr><td>4</td><td>Fleet metrics profile</td><td><code>metrics/make-setup.sh</code> (B10)</td><td>Same group</td></tr>
-      <tr><td>5</td><td><code>System-Sentinel-VERSION.pkg</code></td><td>GitHub release, checked (A1)</td><td>Same group, last</td></tr>
+      <tr><td>5</td><td><code>System-Sentinel-VERSION.pkg</code></td><td><a href="https://github.com/andrewbakercloudscale/system-sentinel/releases/latest">Latest GitHub release</a>, checked (A1)</td><td>Same group, last</td></tr>
     </tbody>
   </table>
   <p>Each stage only widens the MDM scope of the same items. Nothing changes in AWS between stages.</p>
