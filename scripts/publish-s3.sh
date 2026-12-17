@@ -15,14 +15,14 @@
 #   --profile NAME       AWS CLI profile
 #   --zip FILE           the release zip, default dist/System-Sentinel-VERSION.zip
 #   --notes FILE         release notes (Markdown) shown in the app, default none
-#   --from-github TAG    download TAG's zip, .pkg and checksums from GitHub instead of dist/
+#   --from-github TAG    download TAG's zip, .pkg, .dmg and checksums from GitHub instead of dist/
 #   --team TEAMID        refuse a zip not signed by this Apple Team ID's Developer ID
 #   --public             upload with the public-read ACL (else the bucket policy decides)
 #   --base-url URL       the HTTPS folder Macs read, when not the bucket's own address
 #                        (CloudFront, or a VPC endpoint name)
 #   --dry-run            build latest.json and check everything, upload nothing
 #
-# Uploads the zip (and the .pkg, .dmg and SHA256SUMS beside it, when there), then latest.json
+# Uploads the zip (and the .pkg, .dmg (also as System-Sentinel.dmg) and SHA256SUMS beside it, when there), then latest.json
 # last, so a Mac never sees a manifest whose zip is not there yet. Each file is downloaded
 # again from --base-url and compared, because "upload: ..." proves a transfer, not what is served.
 set -euo pipefail
@@ -71,7 +71,8 @@ if [[ -n "$TAG" ]]; then
         curl -fsSL --proto '=https' -o "$WORK/$f" "$REL/$f"
     done
     curl -fsSL --proto '=https' -o "$WORK/System-Sentinel-$V.pkg" "$REL/System-Sentinel-$V.pkg" && EXTRA+=("$WORK/System-Sentinel-$V.pkg") || true
-    (cd "$WORK" && grep -E " System-Sentinel-$V\.(zip|pkg)$" "SHA256SUMS-$V.txt" | grep -F -f <(ls) | shasum -a 256 -c -) \
+    curl -fsSL --proto '=https' -o "$WORK/System-Sentinel-$V.dmg" "$REL/System-Sentinel-$V.dmg" && EXTRA+=("$WORK/System-Sentinel-$V.dmg") || true
+    (cd "$WORK" && grep -E " System-Sentinel-$V\.(zip|pkg|dmg)$" "SHA256SUMS-$V.txt" | grep -F -f <(ls) | shasum -a 256 -c -) \
         || { echo "!! the download does not match the release's SHA256SUMS" >&2; exit 1; }
     ZIP="$WORK/System-Sentinel-$V.zip"
     EXTRA+=("$WORK/SHA256SUMS-$V.txt")
@@ -155,7 +156,9 @@ put "$ZIP" "$NAME" application/zip
 for f in ${EXTRA[@]+"${EXTRA[@]}"}; do
     case "$f" in
         *.pkg) put "$f" "$(basename "$f")" application/octet-stream ;;
-        *.dmg) put "$f" "$(basename "$f")" application/x-apple-diskimage ;;
+        # Also as System-Sentinel.dmg: the app's Download the DMG button opens that name.
+        *.dmg) put "$f" "$(basename "$f")" application/x-apple-diskimage
+               put "$f" System-Sentinel.dmg application/x-apple-diskimage ;;
         *.tar.gz) put "$f" "$(basename "$f")" application/gzip ;;
         *.sh) put "$f" "$(basename "$f")" text/x-shellscript ;;
         *) put "$f" "$(basename "$f")" text/plain ;;

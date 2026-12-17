@@ -26,6 +26,7 @@ keys are in "Data collection controls" below.
 | `DisableSelfUpdate` | No update checks, no Install or Reinstall, no "Share with a friend". IT deploys each version. |
 | `DisableExplain` | No "Explain with ChatGPT". |
 | `DisablePublicDNSLookups` | The DNS map asks only the Mac's own DNS servers: no 1.1.1.1, 8.8.8.8, DNS over HTTPS or root walk. Recommended: without it, a name counts as internal only if it has no dot, a private suffix (.local, .internal, .corp…) or falls under a VPN or search domain, so internal names under your public domain (jira.corp.example.com) can reach public resolvers. It covers names a person types into the DNS map. It does not stop the network-owner lookups (Team Cymru, see "Network traffic"), which go through the Mac's own DNS servers and carry public addresses only; the assistant's `diagnose_network` skips those too when this is on. |
+| `DisableISPLookup` | No internet provider lookup for fleet metrics: no request to ip.zscaler.com, 1.1.1.1/cdn-cgi/trace or Team Cymru for it, so no provider name, AS number or public address is sent. The console's ISP performance page then has no data for these Macs. The rest of the network rows still go (`MetricsCollectNetwork` turns all of them off). |
 | `InternalDomains` | An array of your domains (`corp.example.com`, `example.internal`). Names under them are never sent to public DNS, on or off the VPN. Use it if you leave `DisablePublicDNSLookups` off. |
 | `DisableProcessControl` | No Kill, Kill many at once, Force kill, Auto-kill, memory quit rules or lowering priority. Monitoring and alerts stay. |
 | `DisableAdminActions` | Nothing asks for the admin password: no root kills, Free up memory (purge), Low Power Mode, Checkup admin fixes, removing system startup items, or sudo kill commands for Terminal. |
@@ -33,7 +34,7 @@ keys are in "Data collection controls" below.
 | `OrganizationName` | A string: whose installation this is, e.g. `Example Corp`. The app shows "Managed by Example Corp" as a purple tag under its name, at the top of About (with the fleet metrics status, what IT turned off and the serial number, and a Copy for support button), in copied details and diagnostics, and the assistant's `mac_status` returns it. Without it, any key here still shows "Managed by your organisation". |
 | `SupportContact` | A string: how to reach IT support: an email address, a web address or words such as `Call 0800 123 456`. Shown in About; an email or web address gets a Contact IT support button. |
 | `autoUpdateCheck` | Default `true`. `false` stops the automatic update check (30 seconds after launch, then every 6 hours); a person can still click Check for updates. `DisableSelfUpdate` stops all of it. Unlike the other keys this is also the Settings switch "Check automatically", so only a profile that forces it stops a person turning it back on. |
-| `UpdateURL` | A string, not a boolean: an HTTPS folder (your S3 bucket) the app updates from instead of GitHub. See [`SELF-HOSTING.md`](SELF-HOSTING.md). A value that is not an `https://` address counts as not set: no update is checked and Settings, Updates says why. When an update cannot install itself, the **Download the DMG** button opens this folder's address in the browser instead of GitHub's latest DMG. |
+| `UpdateURL` | A string, not a boolean: an HTTPS folder (your S3 bucket) the app updates from instead of GitHub. See [`SELF-HOSTING.md`](SELF-HOSTING.md). A value that is not an `https://` address counts as not set: no update is checked and Settings, Updates says why. When an update cannot install itself, the **Download the DMG** button downloads `System-Sentinel.dmg` from this folder (1.0.28 or later) instead of GitHub's latest DMG; `publish-s3.sh` puts it there. |
 
 A ready-to-upload profile with these recommended values and a managed login item (replace the `corp.example.com` placeholder under `InternalDomains` with your own domains) is in
 [`SystemSentinel-Managed.mobileconfig`](SystemSentinel-Managed.mobileconfig).
@@ -51,6 +52,7 @@ Example payload:
     <key>DisableSelfUpdate</key><true/>
     <key>DisableExplain</key><true/>
     <key>DisablePublicDNSLookups</key><true/>
+    <key>DisableISPLookup</key><false/>
     <key>DisableProcessControl</key><false/>
     <key>DisableAdminActions</key><true/>
 </dict>
@@ -112,7 +114,8 @@ network changes and at most every 30 minutes:
    Mac's own DNS servers.
 
 The public address goes even with `MetricsAnonymous`. On a home line it can point to a
-household, so turn `MetricsCollectNetwork` off if that matters to you. Every other IP address
+household, so set `DisableISPLookup` (1.0.28 or later: no lookup, no provider, no public
+address, the other network rows still go) or turn `MetricsCollectNetwork` off if that matters to you. Every other IP address
 stays on the Mac.
 
 In the console, the **ISP performance** page compares the providers over the period you pick,
@@ -300,7 +303,7 @@ in this table carries a user name, file, window title or web address.
 | The work name a person typed into the Network tab, if any, through the Mac's DNS | Every 10 minutes | A DNS lookup of that name |
 | github.com, registry.npmjs.org, pypi.org (TLS handshake, certificate read) | Every 30 minutes | Nothing about the Mac (it shows HTTPS inspection) |
 | 1.1.1.1 (ping), Cloudflare's IPv6 resolver 2606:4700:4700::1111 (ping), time.apple.com (`sntp`, read only, the clock is not set), www.apple.com through the Mac's DNS, reverse lookups of addresses through the Mac's DNS | Checkup: 10 seconds after launch, every 6 hours, and when a person runs it again | Nothing about the Mac |
-| ip.zscaler.com, else 1.1.1.1 (`https://1.1.1.1/cdn-cgi/trace`); then Team Cymru through the Mac's DNS | Only while fleet metrics are sending with `MetricsCollectNetwork` on: when the network changes, at most every 30 minutes | Nothing beyond the request itself; the Cymru lookup carries the Mac's public address. See "Internet provider" above |
+| ip.zscaler.com, else 1.1.1.1 (`https://1.1.1.1/cdn-cgi/trace`); then Team Cymru through the Mac's DNS | Only while fleet metrics are sending with `MetricsCollectNetwork` on and `DisableISPLookup` off: when the network changes, at most every 30 minutes | Nothing beyond the request itself; the Cymru lookup carries the Mac's public address. See "Internet provider" above |
 | rolesanywhere.`<region>`.amazonaws.com, `<MetricsBucket>`.s3.`<region>`.amazonaws.com | Only when your profile sets fleet metrics up: each report as it is made (every 2 minutes of use) or every `MetricsUploadMinutes`; finished network checks | The fleet report, signed with the Mac's certificate, to your own bucket. See "Data collection controls" |
 
 **Only when a person asks**

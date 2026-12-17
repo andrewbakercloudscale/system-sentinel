@@ -45,6 +45,9 @@
             -->
             <key>DisableExplain</key><true/>
             <key>DisablePublicDNSLookups</key><true/>
+            <!-- false keeps the internet provider lookup for the console's ISP performance page
+                 (provider, AS number, public address). true: none of it is looked up or sent. -->
+            <key>DisableISPLookup</key><false/>
             <key>DisableAdminActions</key><true/>
             <key>DisableProcessControl</key><false/>
             <key>InternalDomains</key>

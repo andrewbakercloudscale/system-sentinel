@@ -153,6 +153,9 @@ struct FleetView: View {
                     Text("Internet provider: \(name)" + (m.asn.map { " (AS\($0))" } ?? "") + (m.ip.map { ", public address \($0)" } ?? "")
                          + ". Sent so IT can compare providers.")
                         .font(.callout)
+                } else if Managed.noISPLookup {
+                    Text("Internet provider: not looked up or sent (turned off by your organisation).")
+                        .font(.callout)
                 }
                 Text("Office name will come from your organisation's list of offices; home Wi-Fi names are never sent.")
                     .font(.callout).foregroundStyle(.secondary)

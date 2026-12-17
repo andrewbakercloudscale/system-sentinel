@@ -147,6 +147,8 @@ final class FleetStore: ObservableObject {
     private func lookUpISP(_ link: NetworkLink) {
         let network = link.interface.map { "\($0) \(link.gateway ?? "-") \(link.wifi?.ssid ?? "") \(link.vpn ?? "")" }
         if network != ispNetwork { isp = nil; ispNetwork = network; ispAt = .distantPast }
+        // IT turned the lookup off (DisableISPLookup): no provider, AS number or public address.
+        if Managed.noISPLookup { isp = nil; return }
         guard network != nil, sending, Managed.fleetPolicy.network, !ispLooking, Date().timeIntervalSince(ispAt) >= 1800 else { return }
         ispLooking = true
         ispAt = Date()

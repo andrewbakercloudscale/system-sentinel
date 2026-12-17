@@ -25,6 +25,8 @@ public enum Updates {
 
     /// The manifest's name in the server's folder.
     public static let manifestName = "latest.json"
+    /// The latest DMG's fixed name, on GitHub and in a server's folder.
+    public static let dmgName = "System-Sentinel.dmg"
 
     /// An `UpdateURL` as a folder URL: https only, no user, password, query or fragment, and
     /// ending in "/" so the manifest and zips resolve inside it. nil when it is not one.
@@ -75,7 +77,7 @@ public enum Updates {
     public static let latestFiles = URL(string: "https://github.com/\(repo)/tree/main")!
     public static let releasesPage = URL(string: "https://github.com/\(repo)/releases")!
     /// The latest release's disk image: what to install by hand when an update cannot install itself.
-    public static let latestDMG = URL(string: "https://github.com/\(repo)/releases/latest/download/System-Sentinel.dmg")!
+    public static let latestDMG = URL(string: "https://github.com/\(repo)/releases/latest/download/\(dmgName)")!
 
     /// Parses `GET /repos/{repo}/compare/{base}...{head}`.
     public static func parseChanges(_ data: Data) -> Changes? {

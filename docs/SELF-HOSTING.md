@@ -64,8 +64,9 @@ bash scripts/publish-s3.sh --bucket acme-software --prefix system-sentinel \
 
 It uploads:
 
-- the zip, and beside it the .pkg, the .dmg and `SHA256SUMS` when they are in `dist/`. With
-  `--from-github` it mirrors the zip, the .pkg and `SHA256SUMS`, not the .dmg;
+- the zip, and beside it the .pkg, the .dmg and `SHA256SUMS` when they are in `dist/`
+  (`--from-github` mirrors the same files from the release). The .dmg goes up twice: as
+  `System-Sentinel-VERSION.dmg` and as `System-Sentinel.dmg`, the fixed name the app opens;
 - the source archive (`System-Sentinel-VERSION-source.tar.gz`);
 - `install.sh`;
 - `latest.json`, last of all, so a Mac never sees a manifest whose zip is not there yet.
@@ -118,10 +119,11 @@ deploys each version instead; `UpdateURL` is then not used. With `UpdateURL` set
 - Settings, Updates says the updates come from your server;
 - "Share with a friend" is turned off, because its message points at GitHub;
 - the list of commits on GitHub since this version is not fetched;
-- when an update cannot install itself, the **Download the DMG** button opens your folder's
-  address (the `UpdateURL` itself) instead of GitHub's latest DMG. A plain S3 bucket answers a
-  folder address with an error page, not a file list, so tell people the full address of the
-  .dmg in that folder (`System-Sentinel-VERSION.dmg`), or serve a page there.
+- when an update cannot install itself, the **Download the DMG** button downloads
+  `System-Sentinel.dmg` from your folder (`UpdateURL` + `System-Sentinel.dmg`) instead of
+  GitHub's latest DMG (app 1.0.28 or later; earlier versions open the folder address, which a
+  plain S3 bucket answers with an error page). `publish-s3.sh` uploads it; a folder published
+  before 1.0.28 lacks it until you publish again.
 
 A value that is not an `https://` address counts as not set: no update is checked, and
 Settings, Updates says the URL is not an https address.

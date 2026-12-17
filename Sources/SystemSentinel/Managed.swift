@@ -34,7 +34,7 @@ enum Managed {
     }
 
     /// Every key a configuration profile can set for System Sentinel.
-    static let allKeys = ["OrganizationName", "SupportContact", "DisableSelfUpdate", "DisableExplain", "DisablePublicDNSLookups",
+    static let allKeys = ["OrganizationName", "SupportContact", "DisableSelfUpdate", "DisableExplain", "DisablePublicDNSLookups", "DisableISPLookup",
                           "InternalDomains", "DisableProcessControl", "DisableAdminActions", "PacketCapture", "autoUpdateCheck",
                           "UpdateURL", "MetricsBucket", "MetricsRegion", "MetricsTrustAnchorARN", "MetricsProfileARN", "MetricsRoleARN",
                           "MetricsCertificateIssuer", "MetricsPaused"] + fleetPolicyKeys
@@ -49,6 +49,7 @@ enum Managed {
         if noSelfUpdate { r.append("Self-update (IT deploys versions)") }
         if noExplain { r.append("Explain with ChatGPT") }
         if noPublicDNS { r.append("Public DNS lookups") }
+        if noISPLookup { r.append("Internet provider lookup") }
         if noProcessControl { r.append("Killing or slowing apps") }
         if noAdminActions { r.append("Admin password actions") }
         if packetCapture == false { r.append("Packet capture") }
@@ -79,6 +80,9 @@ enum Managed {
     /// The DNS map asks only this Mac's own DNS servers: no 1.1.1.1, 8.8.8.8, DNS over HTTPS
     /// or walk from the root servers, so no name typed in reaches anyone outside.
     static var noPublicDNS: Bool { on("DisablePublicDNSLookups") }
+    /// No internet provider lookup for fleet metrics: no ip.zscaler.com, 1.1.1.1/cdn-cgi/trace or
+    /// Team Cymru request, so no provider, AS number or public address is sent.
+    static var noISPLookup: Bool { on("DisableISPLookup") }
     /// The organisation's internal domains (InternalDomains, an array of strings, e.g.
     /// "corp.example.com"). Names under them are never sent to public DNS, on or off the VPN.
     static var internalDomains: [String] {
@@ -114,8 +118,8 @@ enum Managed {
     /// Where updates come from.
     static var updateSource: Updates.Source { updateURL.map { .server($0) } ?? .gitHub }
     /// Where to get the app by hand when an update cannot install itself: the latest DMG on
-    /// GitHub, or the organisation's update folder when IT set one.
-    static var manualDownload: URL { updateURL ?? Updates.latestDMG }
+    /// GitHub, or System-Sentinel.dmg in the organisation's update folder (publish-s3.sh puts it there).
+    static var manualDownload: URL { updateURL.map { $0.appendingPathComponent(Updates.dmgName) } ?? Updates.latestDMG }
 
     /// Fleet metrics: the S3 bucket this Mac's reports go to (MetricsBucket). Uploads also need
     /// MetricsRegion, MetricsTrustAnchorARN, MetricsProfileARN, MetricsRoleARN and

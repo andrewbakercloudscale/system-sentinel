@@ -23,6 +23,8 @@ similar). Settings are explained in `docs/ENTERPRISE.md`, signing in `docs/SIGNI
     - `DisableAdminActions`: the app never asks for an administrator password;
     - `DisablePublicDNSLookups`: internal names never go to Cloudflare or Google;
     - `DisableExplain`: no process details go to ChatGPT.
+  - `DisableISPLookup`: leave it false to get the ISP performance page. True stops the
+    internet provider lookup, so no provider or public address is sent.
   - `DisableProcessControl`: off lets people quit their own runaway apps. Set it to true to make
     the app read-only.
   - The profile also approves the login item, so people cannot switch it off by mistake, and
