@@ -9,7 +9,28 @@ public struct ISPInfo: Codable, Equatable, Sendable {
     public init(name: String, asn: Int, ip: String) { self.name = name; self.asn = asn; self.ip = ip }
 }
 
+/// Why the last provider lookup found nothing, shown in the app so IT can fix the network rule.
+public enum ISPLookupProblem: String, Codable, Equatable, Sendable {
+    /// Neither ip.zscaler.com nor 1.1.1.1/cdn-cgi/trace answered.
+    case noAddress
+    /// ip.zscaler.com answered through Zscaler but named only Zscaler's own address.
+    case zscalerOnly
+    /// The Team Cymru DNS TXT lookup failed or gave no answer.
+    case cymruDNS
+
+    public var text: String {
+        switch self {
+        case .noAddress: return "This Mac could not reach https://ip.zscaler.com or https://1.1.1.1/cdn-cgi/trace to learn the public address of its line. The network (Zscaler, firewall or proxy) is blocking both."
+        case .zscalerOnly: return "Zscaler's page (ip.zscaler.com) named only Zscaler's own address, not this line's, so no provider can be found on this network."
+        case .cymruDNS: return "The DNS TXT lookup to Team Cymru (*.asn.cymru.com) failed, so the address could not be turned into a provider. The Mac's DNS servers are blocking it."
+        }
+    }
+}
+
 public enum ISP {
+    /// What the network must allow for the provider lookup, in plain words.
+    public static let allowList = "To fix: allow https://ip.zscaler.com and https://1.1.1.1/cdn-cgi/trace, and DNS TXT lookups of *.origin.asn.cymru.com, *.origin6.asn.cymru.com and *.asn.cymru.com through this Mac's DNS servers."
+
     /// "AFRIHOST SP (PTY) LTD" → "Afrihost"; "Telkom SA Ltd." → "Telkom SA"; "Cool Ideas Service Provider (Pty) Ltd" → "Cool Ideas".
     public static func tidy(_ raw: String) -> String {
         var s = raw.trimmingCharacters(in: .whitespaces)

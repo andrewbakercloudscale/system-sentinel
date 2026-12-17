@@ -140,42 +140,44 @@ final class FleetStore: ObservableObject {
     /// The provider of the line in use, for the fleet's ISP comparison. Looked up only while
     /// reports are being sent with network readings, again when the network changes and every 30 minutes.
     private var isp: ISPInfo?
+    /// Why the last lookup on this network found nothing; nil once one works.
+    @Published private(set) var ispProblem: ISPLookupProblem?
     private var ispNetwork: String?
     private var ispAt = Date.distantPast
     private var ispLooking = false
 
     private func lookUpISP(_ link: NetworkLink) {
         let network = link.interface.map { "\($0) \(link.gateway ?? "-") \(link.wifi?.ssid ?? "") \(link.vpn ?? "")" }
-        if network != ispNetwork { isp = nil; ispNetwork = network; ispAt = .distantPast }
+        if network != ispNetwork { isp = nil; ispProblem = nil; ispNetwork = network; ispAt = .distantPast }
         // IT turned the lookup off (DisableISPLookup): no provider, AS number or public address.
-        if Managed.noISPLookup { isp = nil; return }
+        if Managed.noISPLookup { isp = nil; ispProblem = nil; return }
         guard network != nil, sending, Managed.fleetPolicy.network, !ispLooking, Date().timeIntervalSince(ispAt) >= 1800 else { return }
         ispLooking = true
         ispAt = Date()
         Task.detached(priority: .utility) {
-            let found = await Self.findISP()
+            let (found, problem) = await Self.findISP()
             await MainActor.run {
                 self.ispLooking = false
                 // Still the same network: the answer belongs to it.
-                if self.ispNetwork == network { self.isp = found; if found == nil { self.ispAt = Date().addingTimeInterval(-1500) } }
+                if self.ispNetwork == network { self.isp = found; self.ispProblem = found == nil ? problem : nil; if found == nil { self.ispAt = Date().addingTimeInterval(-1500) } }
             }
         }
     }
 
     /// The public address from ip.zscaler.com (which, through Zscaler, names the line's own gateway),
     /// else Cloudflare's trace; then its network and name from Team Cymru over DNS.
-    private nonisolated static func findISP() async -> ISPInfo? {
+    private nonisolated static func findISP() async -> (ISPInfo?, ISPLookupProblem?) {
         var ip: String?
         if let page = await get("https://ip.zscaler.com/"), let z = NetParse.zscalerPage(page) {
             ip = ISP.publicIP(z)
-            if z.throughProxy && ip == nil { return nil }   // only Zscaler's own address: not the line's
+            if z.throughProxy && ip == nil { return (nil, .zscalerOnly) }   // only Zscaler's own address: not the line's
         } else if let trace = await get("https://1.1.1.1/cdn-cgi/trace") {
             ip = ISP.traceIP(trace)
         }
-        guard let ip, let q = DNSMap.cymruQuery(ip),
-              let o = NetParse.cymruOrigin(sh("/usr/bin/dig", [q, "TXT", "+short", "+time=2", "+tries=1"], timeout: 5)) else { return nil }
+        guard let ip, let q = DNSMap.cymruQuery(ip) else { return (nil, .noAddress) }
+        guard let o = NetParse.cymruOrigin(sh("/usr/bin/dig", [q, "TXT", "+short", "+time=2", "+tries=1"], timeout: 5)) else { return (nil, .cymruDNS) }
         let name = await DNSMapStore.asName(o.asn).map(ISP.tidy) ?? "AS\(o.asn)"
-        return ISPInfo(name: name, asn: o.asn, ip: ip)
+        return (ISPInfo(name: name, asn: o.asn, ip: ip), nil)
     }
 
     private nonisolated static func get(_ url: String) async -> String? {

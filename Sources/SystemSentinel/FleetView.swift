@@ -56,6 +56,7 @@ struct FleetView: View {
                 if uploader.sentBytes > 0 { Text("Sent since the app started \(Self.kb(uploader.sentBytes))").font(.callout.weight(.semibold)) }
             }
             SupportCodeView()
+            if Managed.metricsConfigured, !Managed.noISPLookup, let p = model.fleet.ispProblem { ISPProblemView(problem: p) }
             FleetCollectionSettings()
             if let e = uploader.lastError, Managed.metricsConfigured {
                 Label(e, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
@@ -156,6 +157,8 @@ struct FleetView: View {
                 } else if Managed.noISPLookup {
                     Text("Internet provider: not looked up or sent (turned off by your organisation).")
                         .font(.callout)
+                } else if let p = store.ispProblem {
+                    ISPProblemView(problem: p)
                 }
                 Text("Office name will come from your organisation's list of offices; home Wi-Fi names are never sent.")
                     .font(.callout).foregroundStyle(.secondary)
@@ -299,6 +302,7 @@ struct FleetCollectionSettings: View {
             row("Apps", p.apps ? "Sent" : "Not sent", "MetricsCollectApps")
             row("Crashes", p.crashes ? "Sent" : "Not sent", "MetricsCollectCrashes")
             row("Network", p.network ? "Sent every minute" : "Not sent", "MetricsCollectNetwork")
+            row("Internet provider", Managed.noISPLookup ? "Not looked up or sent" : p.network ? "Looked up and sent with network readings" : "Not sent", "DisableISPLookup")
             row("Folder scan", p.storageScan ? "Sent after each scan" : "Not sent (free space still is)", "MetricsCollectStorageScan")
             row("Which Mac", p.anonymous ? "An anonymous ID, not the serial number" : "Serial number", "MetricsAnonymous")
             row("Sent to", Managed.metricsSetup.setup.map { "\($0.bucket) (\($0.region))" } ?? "Nowhere", "MetricsBucket")
@@ -350,6 +354,20 @@ struct SupportCodeView: View {
                      : "IT support can find this Mac in the fleet console by this code, which is its serial number.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+}
+
+/// The provider lookup failed: why, and the network rule that fixes it, for the person and IT.
+struct ISPProblemView: View {
+    let problem: ISPLookupProblem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label("Internet provider: not found on this network.", systemImage: "exclamationmark.triangle.fill")
+                .font(.callout.weight(.semibold)).foregroundStyle(.orange)
+            Text(problem.text).font(.callout).fixedSize(horizontal: false, vertical: true)
+            Text(ISP.allowList).font(.callout).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         }
     }
 }
