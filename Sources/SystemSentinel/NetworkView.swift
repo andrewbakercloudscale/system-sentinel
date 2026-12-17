@@ -86,15 +86,16 @@ private struct NetworkReportBar: View {
                 }
             }
             if asking {
+                Text("How long should the tests run?").font(.callout.weight(.semibold))
                 HStack(spacing: 8) {
-                    Text("How long should the tests run?").font(.callout.weight(.semibold))
                     ChipPicker(options: Self.lengths.map(\.1),
                                selection: Binding(get: { Self.lengths.first { $0.0 == seconds }?.1 ?? "1 min" },
                                                   set: { v in seconds = Self.lengths.first { $0.1 == v }?.0 ?? 60 }),
                                color: netTint)
-                    Spacer()
-                    RowButton(title: "Cancel", symbol: "xmark", color: Theme.trends) { asking = false }
-                    RowButton(title: "Start", symbol: "play.fill", color: netTint, filled: true) { start() }
+                        .fixedSize()
+                    Spacer(minLength: 12)
+                    RowButton(title: "Cancel", symbol: "xmark", color: Theme.trends) { asking = false }.fixedSize()
+                    RowButton(title: "Start tests", symbol: "play.fill", color: netTint, filled: true) { start() }.fixedSize()
                 }
                 Text("Longer catches problems that come and go. Stay where you normally work and use the Mac as usual while it runs.")
                     .font(.callout).foregroundStyle(.secondary)
