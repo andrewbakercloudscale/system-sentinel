@@ -475,6 +475,37 @@ KIND_TEXT = {"noAnswer": "Connection attempts got no answer", "reset": "Connecti
              "slow": "Slow to answer", "retransmits": "Data had to be sent again", "dns": "Name lookups failed"}
 
 
+def fake_contacts(rnd, flags):
+    """Who the Mac talked to (the app's "contacts", 1.0.30 or later). flags: "tor", "watched", "botnet".
+    Flagged addresses are documentation ranges (198.51.100.0/24), never real hosts."""
+    nets = [("ZA", "South Africa", 62044, "Zscaler Switzerland GmbH"), ("US", "United States", 8075, "Microsoft Corporation"),
+            ("US", "United States", 16509, "Amazon.com, Inc."), ("IE", "Ireland", 8075, "Microsoft Corporation"),
+            ("US", "United States", 13335, "Cloudflare, Inc."), ("GB", "United Kingdom", 32934, "Facebook, Inc."),
+            ("DE", "Germany", 24940, "Hetzner Online GmbH"), ("NL", "Netherlands", 15169, "Google LLC")]
+    networks, concerns = [], []
+    for cc, _, asn, name in nets:
+        networks.append({"asn": asn, "name": name, "country": cc, "bytes": rnd.randint(20_000, 900_000_000), "addresses": rnd.randint(1, 9),
+                         "processes": ["Microsoft Teams" if asn == 8075 else "Google Chrome"], "flagged": 0})
+    extra = {"tor": ("DE", "Germany", 24940, "Hetzner Online GmbH", ["tor"], ["Tor relay"], False, 9001, "tor"),
+             "watched": ("RU", "Russia", 12389, "Rostelecom", [], ["Country on the watch list (Russia)"], False, 443, "Google Chrome"),
+             "botnet": ("NL", "Netherlands", 60781, "LeaseWeb Netherlands B.V.", ["botnet"], ["Known botnet server (abuse.ch Feodo Tracker)"], True, 8080, "python3")}
+    for i, f in enumerate(flags):
+        cc, cname, asn, name, lists, reasons, serious, port, proc = extra[f]
+        b = rnd.randint(40_000, 6_000_000)
+        concerns.append({"ip": f"198.51.100.{20 + i}", "reasons": reasons, "lists": lists, "country": cc, "asn": asn, "network": name,
+                         "processes": [proc], "ports": [port], "connections": rnd.randint(1, 12), "bytes": b, "serious": serious})
+        networks.append({"asn": asn, "name": name, "country": cc, "bytes": b, "addresses": 1, "processes": [proc], "flagged": 1})
+    countries = {}
+    for n_ in networks:
+        name = next((x[1] for x in nets if x[0] == n_["country"]), None) or {"RU": "Russia"}.get(n_["country"], n_["country"])
+        c = countries.setdefault(n_["country"], {"code": n_["country"], "name": name, "bytes": 0, "addresses": 0, "watched": n_["country"] == "RU"})
+        c["bytes"] += n_["bytes"]; c["addresses"] += n_["addresses"]
+    countries = sorted(countries.values(), key=lambda c: -c["bytes"])
+    networks.sort(key=lambda n_: -n_["bytes"])
+    return {"addresses": sum(c["addresses"] for c in countries), "countries_count": len(countries), "networks_count": len(networks),
+            "countries": countries, "networks": networks, "concerns": concerns}
+
+
 def netdiag_checks(macs, end, outage_day, rnd, out):
     """A few made-up "Diagnose my network" checks, in the folders the app uploads:
     netdiag/SERIAL/STAMP/ with report.txt, capture.pcapng (Full only) and summary.json."""
@@ -528,7 +559,8 @@ def netdiag_checks(macs, end, outage_day, rnd, out):
                             "dns": ["192.168.1.1"], "vpn": vpn, "network": net},
                    "troubles": tr, "capture": capture,
                    "capture_note": None if capture else "Light check: no packet capture, so resets and silent drops are inferred from the connection counters.",
-                   "has_capture": capture is not None}
+                   "has_capture": capture is not None,
+                   "contacts": fake_contacts(rnd, {0: [], 1: ["watched"], 2: ["tor"], 3: [], 4: ["botnet", "tor"]}[n])}
         report = [f"Network check, {flavour.title()}, {iso(t0)} to {iso(t1)} ({secs} s)", f"Mac: {summary['mac_name']} ({m['id']}), {summary['os']}",
                   f"Run from: {'the AI assistant' if source == 'assistant' else 'System Sentinel'}", "", headline, "",
                   f"Network: {net}", f"Interface en0, gateway {summary['link']['gateway']}, DNS 192.168.1.1", ""]

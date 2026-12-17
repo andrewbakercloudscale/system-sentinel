@@ -965,3 +965,14 @@ select:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 40%, 
 .needs-list > summary { display: inline-block; padding: 7px 14px; cursor: pointer; list-style: none; background: var(--accent); border-color: var(--accent); color: #fff; }
 .needs-list > summary::-webkit-details-marker { display: none; }
 .needs-list[open] > summary { margin-bottom: 10px; }
+
+/* Network check: who the Mac talked to */
+.nd-map { width: 100%; height: auto; display: block; border-radius: 10px; border: 1px solid var(--line-2); margin-top: 10px; }
+.nd-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.nd-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--muted); }
+.nd-chip b { color: var(--text); }
+.nd-chip i { width: 12px; height: 12px; border-radius: 50%; opacity: .8; }
+.nd-chip.dim { opacity: .55; }
+.nd-note { margin: 6px 0 0; }
+.nd-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; }
+.good-callout { border-left: 4px solid var(--good); margin-top: 14px; }

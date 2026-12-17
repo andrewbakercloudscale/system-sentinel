@@ -40,11 +40,97 @@ const ndCols = (withWho = true) => [
   ...(withWho ? [{ key: "person", label: "Person", sort: r => ndWho(r).toLowerCase(),
     fmt: r => `<span class="pc">${avatar(ndWho(r))}<span><b>${esc(ndWho(r))}</b><span class="sub">${esc(r.person && r.mac_name ? `${r.mac_name} · ${r.serial}` : r.serial)}</span></span></span>` }] : []),
   { key: "headline", label: "What it found", fmt: r => `<div class="nd-wrap">${esc(r.headline || "No headline in this check.")}${r.network ? `<span class="sub">${esc(r.network)}</span>` : ""}</div>` },
-  { key: "source", label: "Run by", fmt: r => esc(ndSource(r.source)) },
-  { key: "flavour", label: "Check", fmt: r => `<b>${ndFlavour(r.flavour)}</b><span class="sub">${r.has_capture ? "with packet capture" : r.flavour === "full" ? "capture missing" : "connections only"}${r.seconds ? ` · ${r.seconds >= 60 ? `${f1(r.seconds / 60)} min` : `${f0(r.seconds)} s`}` : ""}</span>` },
-  { key: "worst", label: "Worst problem", sort: r => (r.worst ? (ND_BAD.has(r.worst) ? 0 : 1) : 2), fmt: r => r.troubles == null ? "–" : ndKindPill(r.worst) },
-  { key: "troubles", label: "In trouble", num: true, nobar: true, fmt: r => r.troubles == null ? "–" : r.troubles ? `<b class="warn">${f0(r.troubles)}</b>` : "0" },
+  { key: "flavour", label: "Check", fmt: r => `<b>${ndFlavour(r.flavour)}</b><span class="sub">run by ${esc(ndSource(r.source).replace(/^The person$/, "the person"))}</span><span class="sub">${r.has_capture ? "with packet capture" : r.flavour === "full" ? "capture missing" : "connections only"}${r.seconds ? ` · ${r.seconds >= 60 ? `${f1(r.seconds / 60)} min` : `${f0(r.seconds)} s`}` : ""}</span>` },
+  { key: "worst", label: "Worst problem", sort: r => (r.worst ? (ND_BAD.has(r.worst) ? 0 : 1) : 2) * 1e6 - (r.troubles || 0),
+    fmt: r => r.troubles == null ? "–" : `${ndKindPill(r.worst)}${r.troubles ? `<span class="sub">${f0(r.troubles)} connection${r.troubles === 1 ? "" : "s"} in trouble</span>` : ""}` },
+  { key: "flagged", label: "Worth a look", sort: r => r.contacts ? -(r.contacts.serious * 1000 + r.contacts.flagged) : 1, fmt: r => ndFlagCell(r.contacts) },
 ];
+
+// "Who this Mac talked to" (System Sentinel 1.0.30 or later): every public address the check saw,
+// its country and network (DB-IP Lite on the Mac), and any on a threat list, a Tor relay or in a
+// watched country. Matched on the Mac: the addresses were never sent anywhere to be checked.
+const ND_LIST = { botnet: "Botnet server (abuse.ch)", drop: "Spamhaus DROP", compromised: "Compromised host (Emerging Threats)",
+  organisation: "Your organisation's list", tor: "Tor relay", watched: "Watched country" };
+const ND_SHORT = { botnet: "Botnet server", drop: "Spamhaus DROP", compromised: "Compromised host", organisation: "Your list", tor: "Tor relay", watched: "Watched country" };
+const ND_COLOR = { normal: "#2563eb", watched: "#ea580c", tor: "#7c3aed", threat: "#dc2626" };
+const ndConcernKind = x => (x.lists || []).some(k => k !== "tor") ? "threat" : (x.lists || []).includes("tor") ? "tor" : "watched";
+const ndBytes = b => !b ? "none" : b >= 1073741824 ? `${f1(b / 1073741824)} GB` : b >= 1048576 ? `${f0(b / 1048576)} MB` : b >= 1024 ? `${f0(b / 1024)} KB` : `${f0(b)} bytes`;
+function ndFlagCell(c) {
+  if (!c) return `<span class="sub" title="Checks from System Sentinel 1.0.30 or later list who the Mac talked to.">not in this version</span>`;
+  if (!c.flagged) return `<span class="pill good">Nothing</span>`;
+  return `<span class="pill ${c.serious ? "bad" : "warn"}">${f0(c.flagged)} address${c.flagged === 1 ? "" : "es"}</span><span class="sub">${esc(c.kinds.map(k => ND_SHORT[k] || k).join(", "))}</span>`;
+}
+
+let ndWorld = null;
+async function ndWorldMap() {
+  if (!ndWorld) ndWorld = fetch("world.json", { cache: "force-cache" }).then(r => r.ok ? r.json() : null).catch(() => null);
+  return ndWorld;
+}
+
+// The map as SVG: land from Natural Earth (public domain), a circle per country as big as the data.
+function ndMapSVG(world, c) {
+  const W = 1000, N = 84, S = -58, H = W * (N - S) / 360;
+  const pt = (lon, lat) => [((lon + 180) / 360 * W).toFixed(1), ((N - lat) / (N - S) * H).toFixed(1)];
+  const land = (world.land || []).map(ring => "M" + ring.map(p => pt(p[0], p[1]).join(",")).join("L") + "Z").join("");
+  const concerns = (c.concerns || []).filter(x => x && typeof x === "object");
+  const kindOf = code => {
+    const ks = concerns.filter(x => x.country === code).map(ndConcernKind);
+    return ks.includes("threat") ? "threat" : ks.includes("tor") ? "tor" : ks.length ? "watched" : null;
+  };
+  const countries = (c.countries || []).filter(x => x && x.code && world.places && world.places[x.code]);
+  const max = Math.max(1, ...countries.map(x => num(x.bytes)));
+  const dots = countries.map(x => {
+    const k = kindOf(x.code) || (x.watched ? "watched" : "normal");
+    const r = Math.max(5, Math.sqrt(num(x.bytes) / max) * 34);
+    const [cx, cy] = pt(...world.places[x.code]);
+    return { r, svg: `<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="${ND_COLOR[k]}" fill-opacity="${k === "normal" ? 0.45 : 0.7}" stroke="${ND_COLOR[k]}" stroke-width="2"><title>${esc(x.name || x.code)}: ${esc(ndBytes(num(x.bytes)))} · ${f0(num(x.addresses))} address${num(x.addresses) === 1 ? "" : "es"}${k !== "normal" ? ` · ${esc(k === "threat" ? "on a threat list" : k === "tor" ? "Tor relay" : "watched country")}` : ""}</title></circle>` };
+  }).sort((a, b) => b.r - a.r).map(d => d.svg).join("");
+  const [ex, ey] = pt(0, 0);
+  return `<svg class="nd-map" viewBox="0 0 ${W} ${H.toFixed(0)}" role="img" aria-label="World map of the countries this Mac talked to">
+    <rect width="${W}" height="${H.toFixed(0)}" fill="#b9d7e3"/>
+    <path d="M0 ${ey}H${W}M${ex} 0V${H.toFixed(0)}" stroke="#fff" stroke-opacity=".7" stroke-width="1.2"/>
+    <path d="${land}" fill="#f3f1ea" stroke="#cfcabd" stroke-width=".8"/>${dots}</svg>`;
+}
+
+function ndContactsCard(c) {
+  if (!c || typeof c !== "object") return `<div class="card">${cardHead("Who this Mac talked to")}<p class="empty">This check came from a version of System Sentinel before 1.0.30, which did not record it.</p></div>`;
+  const concerns = (c.concerns || []).filter(x => x && typeof x === "object");
+  const kinds = { normal: 0, watched: 0, tor: 0, threat: 0 };
+  concerns.forEach(x => kinds[ndConcernKind(x)]++);
+  const chip = (k, label, n) => `<span class="nd-chip${n || k === "normal" ? "" : " dim"}"><i style="background:${ND_COLOR[k]}"></i><b>${label}</b> ${k === "normal" ? `${f0(num(c.addresses))} addresses` : n ? f0(n) : "none"}</span>`;
+  return `<div class="card">${cardHead(`Who this Mac talked to ${count(concerns.length)}`,
+      `${f0(num(c.addresses))} public addresses in ${f0(num(c.countries_count))} countries and ${f0(num(c.networks_count))} networks during the check. Country and owner from DB-IP Lite; matched against public threat lists on the Mac, so the addresses were never sent anywhere to be checked.`)}
+    <div class="nd-chips">${chip("normal", "All traffic", 0)}${chip("watched", "Watched country", kinds.watched)}${chip("tor", "Tor relay", kinds.tor)}${chip("threat", "On a threat list", kinds.threat)}</div>
+    <div id="nd-map"><p class="empty">Drawing the map…</p></div>
+    <p class="sub nd-note">Bigger circle: more data to that country. Point at a circle for its figures.</p>
+    ${concerns.length ? `<h3 class="nd-h3">Worth a look ${count(concerns.length)}</h3><div id="nd-conc"></div>
+      <p class="sub nd-note">A match is a lead, not proof: Tor is used by privacy tools as well as malware, and cloud addresses change hands. Ask the person what the app was doing, and check it with your EDR.</p>`
+      : `<div class="callout good-callout"><b>Nothing worth a look:</b> no address on a threat list, no Tor relay, no country on the watch list.</div>`}
+    <div class="nd-two"><div><h3 class="nd-h3">Countries</h3><div id="nd-cty"></div></div><div><h3 class="nd-h3">Networks (AS numbers)</h3><div id="nd-asn"></div></div></div></div>`;
+}
+
+function ndFillContacts(c) {
+  if (!c || typeof c !== "object") return;
+  ndWorldMap().then(w => { const el = $("#nd-map"); if (el) el.innerHTML = w ? ndMapSVG(w, c) : `<p class="empty">The map could not be loaded.</p>`; });
+  const arr = v => Array.isArray(v) ? v.filter(x => x && typeof x === "object") : [];
+  if ($("#nd-conc")) table($("#nd-conc"), arr(c.concerns).map(x => ({ ...x, b: num(x.bytes) })), [
+    { key: "ip", label: "Address", fmt: r => `<b>${esc(r.ip || "–")}</b><span class="sub">${esc((r.ports || []).map(p => `port ${p}`).join(", "))}</span>` },
+    { key: "reasons", label: "Why", sort: r => (r.serious ? 0 : 1), fmt: r => (r.reasons || []).map(x => `<span class="pill ${r.serious ? "bad" : "warn"}">${esc(x)}</span>`).join(" ") || "–" },
+    { key: "processes", label: "App", fmt: r => esc((r.processes || []).join(", ") || "–") },
+    { key: "network", label: "Where", fmt: r => `${esc(r.country || "–")}<span class="sub">${r.asn ? `AS${esc(r.asn)} ` : ""}${esc(r.network || "")}</span>` },
+    { key: "b", label: "Data", num: true, nobar: true, fmt: r => ndBytes(r.b) },
+  ], { sort: "reasons", dir: 1, keep: false });
+  table($("#nd-cty"), arr(c.countries).map(x => ({ ...x, b: num(x.bytes) })), [
+    { key: "name", label: "Country", fmt: r => `${esc(r.name || r.code || "Unknown")}${r.watched ? ` <span class="pill warn">watched</span>` : ""}` },
+    { key: "b", label: "Data", num: true, nobar: true, fmt: r => ndBytes(r.b) },
+    { key: "addresses", label: "Addresses", num: true, nobar: true, fmt: r => f0(num(r.addresses)) },
+  ], { sort: "b", dir: -1, keep: false, limit: 10 });
+  table($("#nd-asn"), arr(c.networks).map(x => ({ ...x, b: num(x.bytes) })), [
+    { key: "asn", label: "Network", fmt: r => `<b${r.flagged ? ' class="bad"' : ""}>${r.asn ? `AS${esc(r.asn)}` : "Unknown"}</b><span class="sub">${esc(r.name || "")}${r.country ? ` · ${esc(r.country)}` : ""}</span>` },
+    { key: "b", label: "Data", num: true, nobar: true, fmt: r => ndBytes(r.b) },
+    { key: "addresses", label: "Addresses", num: true, nobar: true, fmt: r => f0(num(r.addresses)) },
+  ], { sort: "b", dir: -1, keep: false, limit: 10 });
+}
 
 async function netdiagView(filter = "") {
   const j = await api("netdiag", { range: state.days });
@@ -55,13 +141,14 @@ async function netdiagView(filter = "") {
   const cut = j.meta && j.meta.total > j.meta.shown ? ` The newest ${f0(j.meta.shown)} of ${f0(j.meta.total)} are listed.` : "";
   view().innerHTML = pageHead(`Network diagnostics ${count(all.length)}`,
     `Checks people ran with <b>Diagnose my network</b> in System Sentinel, in ${periodText()}, newest first.${cut}`) +
-    `<div class="card">${explain(`Each row is one check from one Mac: which app's connections were in trouble, to where, and how (no answer, reset, slow, data sent again). A <b>Light</b> check watches each app's connections and needs no admin rights. A <b>Full</b> check also records packet headers (never their contents) for a closer look, and can be downloaded for Wireshark. <b>Run by</b> says whether the person ran it, or their AI assistant did on their request. Click a row for the whole check.`,
+    `<div class="card">${explain(`Each row is one check from one Mac: which app's connections were in trouble, to where, and how (no answer, reset, slow, data sent again). A <b>Light</b> check watches each app's connections and needs no admin rights. A <b>Full</b> check also records packet headers (never their contents) for a closer look, and can be downloaded for Wireshark. <b>Run by</b> says whether the person ran it, or their AI assistant did on their request. <b>Worth a look</b> counts addresses the Mac talked to that are on a public threat list, are Tor relays or are in a watched country (System Sentinel 1.0.30 or later, matched on the Mac). Click a row for the whole check.`,
       "When someone says \"Teams keeps dropping\" or \"the VPN is slow\", this is what their Mac saw at that moment: the app, the server and the kind of failure, so the call starts with evidence instead of questions.")}
       <div class="nd-kpis facts">
         <div><b>${f0(all.length)} check${all.length === 1 ? "" : "s"}</b>from ${f0(macs)} Mac${macs === 1 ? "" : "s"}</div>
         <div><b>${f0(all.filter(r => r.troubles).length)} found trouble</b>${f0(all.filter(r => r.troubles === 0).length)} found nothing wrong</div>
         <div><b>${f0(full)} with a packet capture</b>Full checks, downloadable</div>
         <div><b>${f0(asst)} by an AI assistant</b>${f0(all.length - asst)} run by the person</div>
+        <div class="${all.some(r => r.contacts && r.contacts.serious) ? "bad" : all.some(r => r.contacts && r.contacts.flagged) ? "warn" : ""}"><b>${f0(all.filter(r => r.contacts && r.contacts.flagged).length)} talked to a flagged address</b>a threat list, Tor or a watched country</div>
       </div>
       <div class="nd-filter"><label for="ndf">Find a check</label><input id="ndf" type="search" autocomplete="off" placeholder="Name, serial, app or network" value="${esc(filter)}"></div>
       <div id="ndt"></div></div>`;
@@ -106,6 +193,7 @@ async function netdiagOne(serial, stamp) {
     <div class="card"><div class="nd-headline ${troubles.length ? "warn" : ""}">${troubles.length ? ndKindPill(troubles[0].worst) : told ? ndKindPill(null) : ""}<p>${esc(d.headline || "This check has no headline.")}</p></div>
       <div class="facts">${facts.join("")}</div></div>
     <div class="card">${cardHead(`Connections in trouble ${count(troubles.length)}`, "Each app connection that failed or struggled during the check: which app, to which server, and how.")}${troubles.length ? `<div id="ndtr"></div>` : `<p>${told ? "None: every app's connections answered normally during the check." : "This check did not list any connections."}</p>`}</div>
+    ${ndContactsCard(d.contacts)}
     <div class="card">${cardHead("Packet capture", cap ? `${f0(num(cap.packets))} packet headers over ${f1(num(cap.seconds))} s. Contents are never recorded.` : "")}
       ${cap ? `${arr(cap.flows).length ? `<ul class="nd-flows">${arr(cap.flows).map(x => `<li><b>${esc(x.process || "Unknown app")}</b> to ${esc(x.host || "–")}${x.port ? `:${esc(x.port)}` : ""}<ul>${arr(x.lines).map(l => `<li>${esc(l)}</li>`).join("")}</ul></li>`).join("")}</ul>` : `<p>The packets showed nothing wrong with any connection.</p>`}
         <h3 class="nd-h3">Failed name lookups ${count(arr(cap.dns_failures).length)}</h3>${arr(cap.dns_failures).length ? `<div id="nddns"></div>` : `<p>Every name lookup in the capture was answered.</p>`}`
@@ -120,6 +208,7 @@ async function netdiagOne(serial, stamp) {
     { key: "when", label: "When", fmt: r => r.from ? `${esc(new Date(r.from).toLocaleTimeString(undefined, { timeZone: tz(), hour: "2-digit", minute: "2-digit", second: "2-digit" }))}${r.to ? ` to ${esc(new Date(r.to).toLocaleTimeString(undefined, { timeZone: tz(), hour: "2-digit", minute: "2-digit", second: "2-digit" }))}` : ""}` : "–" },
     { key: "lines", label: "What happened", fmt: r => `<div class="nd-wrap">${arr(r.lines).map(l => esc(l)).join("<br>") || "–"}</div>` },
   ], { sort: "worst", dir: 1, keep: false });
+  ndFillContacts(d.contacts);
   if ($("#nddns")) table($("#nddns"), arr(cap.dns_failures), [
     { key: "name", label: "Name", fmt: r => `<b>${esc(r.name || "–")}</b>` },
     { key: "rcode", label: "Answer", fmt: r => esc(r.rcode || "–") },

@@ -286,13 +286,20 @@ def network_diagnostics(a):
     rows = d.get("checks", [])
     if who:
         rows = [r for r in rows if any(who in str(r.get(k) or "").lower() for k in ("person", "mac_name", "serial"))]
+    if a.get("flagged_only"):
+        rows = [r for r in rows if (r.get("contacts") or {}).get("flagged")]
     limit = max(1, min(100, int(a.get("limit", 25))))
     return {"days": days, "count": len(rows), "total_in_period": (d.get("meta") or {}).get("total"),
             "checks": [{"id": f"{r['serial']}/{r['stamp']}", "at": r.get("at"), "person": r.get("person"), "mac_name": r.get("mac_name"),
                         "serial": r.get("serial"), "run_by": {"app": "person", "assistant": "AI assistant"}.get(r.get("source")),
                         "check": r.get("flavour"), "headline": r.get("headline"), "connections_in_trouble": r.get("troubles"),
-                        "worst_problem": r.get("worst"), "network": r.get("network"), "has_capture": r.get("has_capture")} for r in rows[:limit]],
-            "note": "Pass id to read one check in full: its summary, the whole report and a capture download link."}
+                        "worst_problem": r.get("worst"), "network": r.get("network"), "has_capture": r.get("has_capture"),
+                        "talked_to": r.get("contacts")} for r in rows[:limit]],
+            "note": "Pass id to read one check in full: its summary, the whole report and a capture download link. "
+                    "talked_to (System Sentinel 1.0.30 or later, null before): public addresses, countries and networks the Mac talked to during the check; "
+                    "flagged counts addresses on a threat list (botnet = abuse.ch Feodo, drop = Spamhaus DROP, compromised = Emerging Threats, "
+                    "organisation = the IT team's own ThreatListURL), Tor relays (tor) or in a watched country (watched); serious = botnet, drop or organisation. "
+                    "A match is a lead, not proof. In one check, summary.contacts has each flagged address with its app, port, country and AS number."}
 
 
 def isp_performance(a):
@@ -366,12 +373,13 @@ TOOLS = {
                         "over_time adds hourly (up to 2 days) or daily figures per provider; mac filters each Mac's current provider and public address by part of a name, serial, office or provider.",
                         {"days": DAYS, "over_time": {"type": "boolean", "default": False},
                          "mac": {"type": "string", "description": "part of a person's name, serial, office or provider name"}}),
-    "network_diagnostics": (network_diagnostics, "The \"Diagnose my network\" checks people (or their AI assistant) ran on their Macs, newest first: which app's connections failed, to where and how. "
+    "network_diagnostics": (network_diagnostics, "The \"Diagnose my network\" checks people (or their AI assistant) ran on their Macs, newest first: which app's connections failed, to where and how, and who the Mac talked to (countries, AS numbers, threat-list, Tor and watched-country matches). "
                             "Filter by serial or by part of a person's or Mac's name; pass id (SERIAL/STAMP, from the list) to read one in full with the whole report and, for Full checks, a 5-minute download link for the packet capture.",
                             {"serial": {"type": "string"}, "mac": {"type": "string", "description": "part of a person's name, the Mac's name or serial"},
                              "id": {"type": "string", "description": "SERIAL/STAMP of one check, e.g. C02XXXX/20250611T093012Z"},
                              "days": {"type": "integer", "minimum": 1, "maximum": 366, "default": 30, "description": "how far back to list"},
-                             "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25}}),
+                             "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25},
+                             "flagged_only": {"type": "boolean", "default": False, "description": "only checks where the Mac talked to an address on a threat list, a Tor relay or a watched country"}}),
 }
 REQUIRED = {"find_mac": ["query"], "mac_detail": ["serial"]}
 

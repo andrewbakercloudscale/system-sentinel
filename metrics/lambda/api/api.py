@@ -1198,7 +1198,27 @@ def nd_row(serial, stamp, has_capture, d, people):
             "worst": nd_text(troubles[0].get("worst"), 40) if troubles else None,
             "network": nd_text(link.get("network"), 160), "app_version": nd_text(d.get("app_version"), 40),
             # What is in the bucket, not what the summary says: a capture that never arrived is not offered.
-            "has_capture": bool(has_capture), "capture_expected": d.get("has_capture") is True}
+            "has_capture": bool(has_capture), "capture_expected": d.get("has_capture") is True,
+            "contacts": nd_contacts(d.get("contacts"))}
+
+
+ND_LISTS = ("botnet", "drop", "compromised", "organisation", "tor")
+
+
+def nd_contacts(c):
+    """Who the Mac talked to during the check (1.0.30 or later), as list facts: None from older Macs."""
+    if not isinstance(c, dict):
+        return None
+    concerns = [x for x in c.get("concerns") or [] if isinstance(x, dict)]
+    kinds = set()
+    for x in concerns:
+        kinds.update(k for k in x.get("lists") or [] if k in ND_LISTS)
+        if not x.get("lists"):
+            kinds.add("watched")
+    n = lambda v: v if isinstance(v, int) and not isinstance(v, bool) else None  # noqa: E731
+    return {"addresses": n(c.get("addresses")), "countries": n(c.get("countries_count")), "networks": n(c.get("networks_count")),
+            "flagged": len(concerns), "serious": sum(1 for x in concerns if x.get("serious") is True),
+            "kinds": sorted(kinds), "top_countries": [nd_text(x.get("name"), 60) for x in (c.get("countries") or [])[:3] if isinstance(x, dict)]}
 
 
 def netdiag_list(q):
