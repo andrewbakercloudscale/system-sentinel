@@ -41,27 +41,78 @@ struct NetworkView: View {
 
 private let netTint = Tab.network.color
 
-/// The whole tab as one PDF: always shown; while a test is still running it says to wait.
+/// Runs a network check and a Wi-Fi test together for as long as the person picks, then saves
+/// everything on the tab as one PDF. Always shown; while a test is already running it says to wait.
+@MainActor
+final class HealthReportRun: ObservableObject {
+    static let shared = HealthReportRun()
+    /// The report bar started the tests and owes a PDF: kept here so it survives a change of tab.
+    @Published var pending = false
+    @Published var made: URL?
+}
+
 private struct NetworkReportBar: View {
     @ObservedObject var store: NetworkStore
+    @ObservedObject var check = NetWatchStore.shared
     @ObservedObject var wifi = WiFiTestStore.shared
-    @ObservedObject var mtr = MTRStore.shared
+    @State private var asking = false
+    @State private var seconds = 60
+    @ObservedObject var run = HealthReportRun.shared
     @State private var wait: String?
 
+    static let lengths = [(60, "1 min"), (120, "2 min"), (300, "5 min"), (600, "10 min"), (900, "15 min"), (1800, "30 min")]
+
+    private var testing: Bool { check.running || wifi.running || wifi.scanning }
+    private var finished: Bool { run.pending && check.phase == .done && !wifi.running && !wifi.scanning }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 Image(systemName: "doc.richtext").font(.title3.weight(.semibold)).foregroundStyle(netTint)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Network health report").font(.callout.weight(.bold))
-                    Text("Everything on this tab as a PDF: findings, Wi-Fi test, DNS, speed, route and apps.")
-                        .font(.callout).foregroundStyle(.secondary)
+                    Text("Runs a network check and a Wi-Fi test, then saves everything on this tab as a PDF: findings, Wi-Fi, DNS, speed, route and apps.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                RowButton(title: "Share", symbol: "square.and.arrow.up", color: Theme.trends) { share() }
-                    .tip("Make the PDF and send it by Mail, Messages or AirDrop")
-                RowButton(title: "Export PDF", symbol: "arrow.down.doc.fill", color: netTint, filled: true) { export() }
-                    .tip("Save the network health report as a PDF")
+                if run.pending && testing {
+                    RowButton(title: "Stop  \(clock(check.seconds)) / \(clock(check.planned))", symbol: "stop.fill", color: Theme.heat(100), filled: true) {
+                        check.stop(); if wifi.running { wifi.stop() }
+                    }
+                    .tip("Stop now and make the report from what was measured")
+                } else {
+                    RowButton(title: "Run Tests and Export to PDF", symbol: "arrow.down.doc.fill", color: netTint, filled: true) { ask() }
+                        .tip("Check the network and the Wi-Fi together, then save the report as a PDF")
+                }
+            }
+            if asking {
+                HStack(spacing: 8) {
+                    Text("How long should the tests run?").font(.callout.weight(.semibold))
+                    ChipPicker(options: Self.lengths.map(\.1),
+                               selection: Binding(get: { Self.lengths.first { $0.0 == seconds }?.1 ?? "1 min" },
+                                                  set: { v in seconds = Self.lengths.first { $0.1 == v }?.0 ?? 60 }),
+                               color: netTint)
+                    Spacer()
+                    RowButton(title: "Cancel", symbol: "xmark", color: Theme.trends) { asking = false }
+                    RowButton(title: "Start", symbol: "play.fill", color: netTint, filled: true) { start() }
+                }
+                Text("Longer catches problems that come and go. Stay where you normally work and use the Mac as usual while it runs.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if run.pending && testing {
+                Label("Testing the network and the Wi-Fi: the PDF is made when both finish. The progress shows in Diagnose my network and the Wi-Fi test below.",
+                      systemImage: "hourglass").font(.callout.weight(.semibold)).foregroundStyle(netTint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let made = run.made, !testing {
+                HStack(spacing: 8) {
+                    Label("Report ready: \(made.lastPathComponent)", systemImage: "checkmark.circle.fill")
+                        .font(.callout.weight(.semibold)).foregroundStyle(Theme.heat(0)).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    RowButton(title: "Share…", symbol: "square.and.arrow.up", color: Theme.trends) { share(made) }
+                        .tip("Send the PDF by Mail, Messages or AirDrop")
+                    RowButton(title: "Show in Finder", symbol: "folder", color: Theme.trends) { NSWorkspace.shared.activateFileViewerSelecting([made]) }
+                }
             }
             if let wait {
                 Label(wait, systemImage: "hourglass").font(.callout.weight(.semibold)).foregroundStyle(Color(hex: "#d97706"))
@@ -72,31 +123,53 @@ private struct NetworkReportBar: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.cardStroke, lineWidth: 1.5))
+        .onChange(of: finished) { _, done in if done { export() } }
+        .onAppear { if finished { export() } }
     }
 
-    private func ready() -> Bool {
-        guard let w = NetworkHealthPDF.busy(store) else { wait = nil; return true }
-        wait = w
-        NSSound.beep()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { wait = nil }
-        return false
+    private func clock(_ s: Int) -> String { String(format: "%d:%02d", s / 60, s % 60) }
+
+    private func ask() {
+        if testing {
+            wait = "Wait until the test already running is complete (Diagnose my network or the Wi-Fi test), then run the report."
+            NSSound.beep()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { wait = nil }
+            return
+        }
+        seconds = 60
+        asking = true
     }
 
+    private func start() {
+        asking = false
+        run.made = nil
+        wait = nil
+        run.pending = true
+        check.start(link: store.link, seconds: seconds)
+        if store.link.wifi != nil { wifi.start(seconds: seconds) }
+    }
+
+    /// Both finished: the PDF goes with the check's files, then the save panel asks where else.
     private func export() {
-        guard ready() else { return }
+        run.pending = false
+        let name = NetworkHealthPDF.fileName()
+        let dir = check.folder ?? FileManager.default.temporaryDirectory
+        let url = dir.appendingPathComponent(name)
+        guard (try? NetCheckPDF.write(check, network: store, title: "Network health report", to: url)) != nil else { NSSound.beep(); return }
+        run.made = url
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = NetworkHealthPDF.fileName()
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try NetworkHealthPDF.write(store, to: url); NSWorkspace.shared.activateFileViewerSelecting([url]) }
-        catch { NSSound.beep() }
+        panel.nameFieldStringValue = name
+        guard panel.runModal() == .OK, let dest = panel.url else { return }
+        try? FileManager.default.removeItem(at: dest)
+        if (try? FileManager.default.copyItem(at: url, to: dest)) != nil {
+            run.made = dest
+            NSWorkspace.shared.activateFileViewerSelecting([dest])
+        } else { NSSound.beep() }
     }
 
-    private func share() {
-        guard ready() else { return }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(NetworkHealthPDF.fileName())
-        guard (try? NetworkHealthPDF.write(store, to: url)) != nil,
-              let window = NSApp.keyWindow ?? NSApp.windows.first(where: \.isVisible), let view = window.contentView else { NSSound.beep(); return }
+    private func share(_ url: URL) {
+        guard let window = NSApp.keyWindow ?? NSApp.windows.first(where: \.isVisible), let view = window.contentView else { NSSound.beep(); return }
         let point = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
         NSSharingServicePicker(items: [url]).show(relativeTo: NSRect(x: point.x, y: point.y, width: 1, height: 1), of: view, preferredEdge: .minY)
     }

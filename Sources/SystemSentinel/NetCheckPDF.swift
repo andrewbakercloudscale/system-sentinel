@@ -31,7 +31,7 @@ enum NetCheckPDF {
     /// Space for blocks on a page, between the running header and the footer.
     static let bodyHeight: CGFloat = 842 - 40 - 40 - 34 - 30
 
-    static func write(_ store: NetWatchStore, network: NetworkStore? = nil, to url: URL) throws {
+    static func write(_ store: NetWatchStore, network: NetworkStore? = nil, title heading: String = "Network fault report", to url: URL) throws {
         let parsed = ReportParser.parse(store.report)
         // The flowing part: findings, routes, capture, then each graph's table.
         var blocks: [AnyView] = parsed.blocks.map { AnyView(BlockView(block: $0)) }
@@ -50,8 +50,8 @@ enum NetCheckPDF {
             used += h
         }
         let total = pages.count + 1
-        let title = "Network fault report · \(Host.current().localizedName ?? "Mac")"
-        var views: [AnyView] = [AnyView(Cover(store: store, info: parsed.info, total: total))]
+        let title = "\(heading) · \(Host.current().localizedName ?? "Mac")"
+        var views: [AnyView] = [AnyView(Cover(store: store, info: parsed.info, total: total, heading: heading))]
         for (i, p) in pages.enumerated() {
             views.append(AnyView(Page(title: title, number: i + 2, total: total) {
                 VStack(alignment: .leading, spacing: 0) { ForEach(Array(p.enumerated()), id: \.offset) { $0.element } }
@@ -122,6 +122,7 @@ enum NetCheckPDF {
         let store: NetWatchStore
         let info: [(String, String)]
         let total: Int
+        var heading = "Network fault report"
         var body: some View {
             let w = store.watch
             let troubles = w.troubles
@@ -129,7 +130,7 @@ enum NetCheckPDF {
                 // Title band
                 VStack(alignment: .leading, spacing: 6) {
                     Text("SYSTEM SENTINEL").font(.system(size: 8.5, weight: .bold)).tracking(1.5).foregroundStyle(Color.white.opacity(0.75))
-                    Text("Network fault report").font(.system(size: 26, weight: .bold)).foregroundStyle(.white)
+                    Text(heading).font(.system(size: 26, weight: .bold)).foregroundStyle(.white)
                     Text("\(Host.current().localizedName ?? "This Mac")  ·  \(store.capturing ? "Full check with packet capture" : "Light check")"
                          + (w.started.map { "  ·  " + $0.formatted(date: .long, time: .shortened) } ?? ""))
                         .font(.system(size: 10.5, weight: .medium)).foregroundStyle(Color.white.opacity(0.9))

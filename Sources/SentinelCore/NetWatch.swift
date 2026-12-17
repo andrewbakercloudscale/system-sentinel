@@ -463,7 +463,7 @@ public enum NetCapture {
     public static let machService = "consulting.cloudscale.systemsentinel.capture"
     public static let daemonPlist = "consulting.cloudscale.systemsentinel.capture.plist"
     /// How long a check may run: a minute by default, up to half an hour for trouble that comes and goes.
-    public static let durations = [60, 120, 300, 900, 1800]
+    public static let durations = [60, 120, 300, 600, 900, 1800]
     public static let seconds = 60
     /// Bytes kept of each packet: every header, a DNS answer's names, and no more than a few
     /// dozen bytes of anything else (encrypted, in practice).

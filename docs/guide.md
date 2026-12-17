@@ -421,6 +421,35 @@ folder.
 
 Is the connection healthy, and which app is using it.
 
+- **Network health report:** under the header, **Run Tests and Export to PDF** asks how long
+  (1, 2, 5, 10, 15 or 30 minutes; 1 by default), then runs a network check (Diagnose my
+  network) and a Wi-Fi test together. **Stop** (red, with the time run) ends both early. When
+  both finish it asks where to save the PDF; **Share…** and **Show in Finder** then appear
+  beside **Report ready**. The PDF has the check's summary, graphs, problems and route tests,
+  then every finding with its tables and what to do, the Wi-Fi now and the Wi-Fi test with its
+  graphs, DNS servers and the last 7 days of lookups, the speed test and HTTPS inspection, and
+  the connections behind each graph. With fleet metrics set up, the check goes to IT support
+  like any other, with the Wi-Fi test in its report.
+- **The header:** free space, what macOS frees by itself when needed (purgeable), growth a
+  day over the last week, and when the disk would be full at that pace. Green says **Plenty
+  of space**, or **Enough space today, but filling up** when it would be full within 60 days.
+- **Disk use over time** and **What grew** (24 hours, 7 or 30 days): the folders that grew.
+- **Quick cleanups:** the Trash, Downloads, caches, old simulators and installers, each with
+  its size and a button. Things go to the Trash where they can, so you can put them back.
+- **Where the space is**, **Largest files**, **Packages you can delete**, **Videos**,
+  **Photo folders to archive** and **Known folders** (Xcode, Docker, npm, Cargo and others).
+
+Without **Full Disk Access** macOS hides Desktop, Documents, Downloads, the Trash, Mail,
+Messages and other apps' data, so those are left out. Grant it once in System Settings,
+Privacy & Security, Full Disk Access to measure everything and stop macOS asking about each
+folder.
+
+---
+
+## Network
+
+Is the connection healthy, and which app is using it.
+
 - **Network health report:** under the header, **Export PDF** saves everything on the tab as
   one PDF, and **Share** sends it by Mail, Messages or AirDrop. It opens with the verdict
   (each problem by name), the connection and an at-a-glance table, then every finding with

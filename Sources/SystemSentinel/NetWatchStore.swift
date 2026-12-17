@@ -91,7 +91,8 @@ final class NetWatchStore: ObservableObject {
     /// Full needs the helper; Light runs anywhere.
     var canStart: Bool { flavour == .light || captureReady }
 
-    func start(link: NetworkLink) {
+    /// `seconds` overrides the chosen length for this run only (the health report asks its own).
+    func start(link: NetworkLink, seconds length: Int? = nil) {
         generation += 1
         let gen = generation
         refreshHelper()
@@ -99,7 +100,7 @@ final class NetWatchStore: ObservableObject {
         names = [:]; owners = [:]; programs = [:]; lookedUp = []; routes = []; capture = nil; captureNote = nil; folder = nil; report = ""
         seconds = 0
         finishEarly = false
-        let total = NetCapture.allowed(duration)
+        let total = NetCapture.allowed(length ?? duration)
         planned = total
         let full = flavour == .full && captureReady
         capturing = full
@@ -238,6 +239,7 @@ final class NetWatchStore: ObservableObject {
                                      osVersion: ProcessInfo.processInfo.operatingSystemVersionString, names: names, owners: owners,
                                      routes: routes, capture: capture, captureFile: file, captureNote: captureNote, programs: programs)
             + NetTableText.all(self)
+            + wifiSection()
         try? report.write(to: dir.appendingPathComponent(NetDiag.reportFile), atomically: true, encoding: .utf8)
         // Data for the console and the MCP, written last: its presence marks the folder complete.
         let summary = NetDiag.summary(watch: watch, link: lastLink, device: FleetUploader.serial, macName: Host.current().localizedName ?? "this Mac",
@@ -249,6 +251,14 @@ final class NetWatchStore: ObservableObject {
         folder = dir
         pcap = nil
         FleetUploader.current?.sendNetworkReports()
+    }
+
+    /// The Wi-Fi test run alongside this check (the health report starts both), so IT sees it too.
+    private func wifiSection() -> String {
+        let w = WiFiTestStore.shared
+        guard let t = w.test, !t.samples.isEmpty, let s = w.started, let began = watch.started,
+              s >= began.addingTimeInterval(-30) else { return "" }
+        return "\n\n" + t.report(at: s)
     }
 
     /// Whether finished checks go to IT support (fleet metrics set up, and the organisation allows it).

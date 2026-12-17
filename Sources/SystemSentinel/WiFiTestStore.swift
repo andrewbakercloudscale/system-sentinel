@@ -25,7 +25,8 @@ final class WiFiTestStore: ObservableObject {
 
     var elapsed: Int { test?.samples.count ?? 0 }
 
-    func start() {
+    /// `seconds` overrides the chosen length for this run only (the health report asks its own).
+    func start(seconds override: Int? = nil) {
         guard !running else { return }
         guard let w = NetworkStore.readWiFi() else {
             failed = "Wi-Fi is off or not connected. Join a Wi-Fi network, then run the test."
@@ -34,7 +35,7 @@ final class WiFiTestStore: ObservableObject {
         failed = nil
         generation += 1
         let gen = generation
-        let seconds = Self.seconds(duration)
+        let seconds = override ?? Self.seconds(duration)
         planned = seconds
         started = Date()
         running = true
