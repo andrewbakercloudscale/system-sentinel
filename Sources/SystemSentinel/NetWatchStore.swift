@@ -522,10 +522,10 @@ struct NetWatchCard: View {
     /// Light or Full, and for how long.
     private var options: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { choices; startButton.padding(.leading, 6); Spacer(minLength: 0) }
+            HStack(spacing: 8) { choices; Spacer(minLength: 8); startButton }
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) { choices; Spacer(minLength: 0) }
-                startButton
+                HStack { Spacer(minLength: 0); startButton }
             }
         }
     }

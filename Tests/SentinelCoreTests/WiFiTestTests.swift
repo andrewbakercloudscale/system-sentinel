@@ -57,3 +57,14 @@ final class WiFiTestTests: XCTestCase {
         XCTAssertFalse(t.verdict().ok)
     }
 }
+
+final class NetGlossaryTests: XCTestCase {
+    func testKnownAndUnknownPrograms() {
+        XCTAssertNotNil(NetGlossary.program("nc"))
+        XCTAssertTrue(NetGlossary.program("2.1.347")!.contains("Claude Code"))
+        XCTAssertNotNil(NetGlossary.program("Google Chrome Helper (Renderer)"))
+        XCTAssertNil(NetGlossary.program("Some Unknown App"))
+        let list = NetGlossary.programs(in: ["nc", "nc", "Microsoft Teams", "2.1.347"])
+        XCTAssertEqual(list.map(\.name), ["nc", "2.1.347"])
+    }
+}

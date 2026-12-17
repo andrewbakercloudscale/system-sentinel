@@ -793,6 +793,11 @@ public enum NetFaultReport {
             s += "\nWHAT THESE MEAN\n"
             for k in kinds { s += "- \(k.title): \(k.meaning)\n" }
         }
+        let known = NetGlossary.programs(in: troubles.map(\.process))
+        if !known.isEmpty {
+            s += "\nPROGRAMS IN THIS REPORT\n"
+            for p in known { s += "- \(p.name): \(p.meaning)\n" }
+        }
 
         if let c = capture {
             s += "\nPACKET CAPTURE (headers only: resets, connection attempts, zero windows, ICMP errors, DNS)\n"

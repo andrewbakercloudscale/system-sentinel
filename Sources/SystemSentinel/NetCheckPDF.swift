@@ -38,7 +38,8 @@ enum NetCheckPDF {
         // the long connection tables last.
         var blocks: [AnyView] = network.map { NetworkHealthPDF.Content.blocks($0, check: store) } ?? []
         blocks += parsed.blocks.map { AnyView(BlockView(block: $0)) }
-        blocks.append(AnyView(SectionHeading(title: "Connections behind each graph", note: "The same tables as clicking each graph in the app, most relevant first.")))
+        blocks += glossary(store)
+        blocks.append(AnyView(SectionHeading(title: "Connections behind each graph", note: "The same tables as clicking each graph in the app, most relevant first. Program names and terms are explained just above.")))
         for m in NetWatch.Metric.allCases { blocks += ConnTable.blocks(store, m) }
 
         // Pack the blocks into pages by their measured height.
@@ -71,6 +72,25 @@ enum NetCheckPDF {
             }
         }
         ctx.closePDF()
+    }
+
+    /// Every program name in the report that people may not know ("nc", "2.1.347"), then the
+    /// words in the tables, in plain English: just before the long tables that use them.
+    static func glossary(_ store: NetWatchStore) -> [AnyView] {
+        let f = NetTableFormat(store: store, metric: .open)
+        let names = store.watch.troubles.map(\.process)
+            + store.watch.conns.values.sorted { $0.firstAt < $1.firstAt }.flatMap { [f.app($0), $0.first.process] }
+        let known = NetGlossary.programs(in: names)
+        var out: [AnyView] = [AnyView(SectionHeading(title: "What the names and terms mean", note: "Programs and words used in this report, in plain English."))]
+        if !known.isEmpty {
+            out.append(AnyView(NetworkHealthPDF.HealthTable(table: InsightTable(title: "Programs", columns: ["Name in the report", "What it is"], rows: known.map { [$0.name, $0.meaning] }))))
+        }
+        let terms = NetGlossary.terms
+        for start in stride(from: 0, to: terms.count, by: 10) {
+            out.append(AnyView(NetworkHealthPDF.HealthTable(table: InsightTable(title: start == 0 ? "Terms" : "Terms (continued)", columns: ["Term", "Meaning"],
+                rows: terms[start ..< min(start + 10, terms.count)].map { [$0.term, $0.meaning] }))))
+        }
+        return out
     }
 
     static func measure(_ v: AnyView) -> CGFloat {

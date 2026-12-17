@@ -125,8 +125,8 @@ struct WiFiTestCard: View {
                 ChipPicker(options: WiFiTestStore.durations, selection: $store.duration, color: tint)
                     .disabled(store.running)
                     .tip("Longer tests catch drops and swings that come and go. Stay where you normally work.")
-                startStop
                 Spacer()
+                startStop
             }
             if let f = store.failed {
                 Text(f).font(.callout.weight(.semibold)).foregroundStyle(Theme.heat(100))
