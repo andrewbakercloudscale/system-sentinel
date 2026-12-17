@@ -315,6 +315,27 @@ def isp_performance(a):
                           "people": int(num(x.get("people"))), **row(x)} for x in providers],
            "note": "Busiest download/upload are the 95th percentile of data the Macs actually moved, not a speed test. "
                    "Dropouts are internet tests where every packet was lost. Providers on fewer than 3 Macs say more about those homes than the provider."}
+    missing = d.get("missing", [])
+    if missing or not providers:
+        def old(v):
+            try:
+                return tuple(int(p) for p in str(v).split(".")[:3]) < (1, 0, 26)
+            except ValueError:
+                return False
+        too_old = [m for m in missing if old(m.get("app"))]
+        blocked = [m for m in missing if not old(m.get("app"))]
+        out["macs_without_provider"] = {
+            "count": len(missing),
+            "app_older_than_1_0_26": len(too_old),
+            "lookup_blocked_or_turned_off": len(blocked),
+            "how_to_fix": "Update System Sentinel to 1.0.26 or later. For the rest, the network (Zscaler, firewall, proxy) must let the Mac reach "
+                          "https://ip.zscaler.com and https://1.1.1.1/cdn-cgi/trace, and DNS TXT lookups of *.origin.asn.cymru.com, "
+                          "*.origin6.asn.cymru.com and *.asn.cymru.com through the Mac's own DNS servers; and the profile must not set DisableISPLookup to true. "
+                          "Behind Zscaler, a Mac whose ip.zscaler.com page names only Zscaler's own address sends no provider for that network.",
+            "examples": [{"person": m.get("person"), "serial": m.get("serial"), "office": m.get("office"), "app": m.get("app"),
+                          "reason": "app older than 1.0.26" if old(m.get("app")) else "lookup blocked or turned off",
+                          "last_seen": m.get("last")} for m in missing[:20]],
+        }
     if a.get("over_time"):
         out["over_time"] = [{"time": x.get("t"), "provider": x.get("isp"), "macs": int(num(x.get("macs"))), **row(x)}
                             for x in sorted(d.get("series", []), key=lambda x: (x.get("t") or "", x.get("isp") or ""))]

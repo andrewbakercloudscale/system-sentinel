@@ -117,6 +117,19 @@ provider: [COLLECTOR.md](COLLECTOR.md), "Internet provider".
 - **Each Mac's provider**: each Mac's provider, AS number and public IP address when last seen,
   newest first (up to 500), and how many providers it used. More than one means the person moved
   between lines (home, office, phone hotspot).
+- **Why a Mac may have no provider**: what each Mac needs for this page, and, when some Macs sent
+  network readings but no provider, how many and the most likely reason for each (app too old,
+  or the lookup blocked or turned off), with a "Show the N Macs" list. When any Mac is missing a
+  provider this card moves to the top of the page. Each Mac needs:
+
+  | Needed | Why |
+  |---|---|
+  | System Sentinel 1.0.26 or later | Older versions do not look up the provider |
+  | The network (Zscaler, firewall, proxy) lets the Mac reach `https://ip.zscaler.com` and `https://1.1.1.1/cdn-cgi/trace` | They give the public address of the line. Behind Zscaler, if ip.zscaler.com names only Zscaler's own address, no provider is sent |
+  | DNS TXT lookups of `*.origin.asn.cymru.com`, `*.origin6.asn.cymru.com` and `*.asn.cymru.com` through the Mac's own DNS | Team Cymru turns the address into the provider's name and AS number |
+  | The profile does not set `DisableISPLookup` to true or `MetricsCollectNetwork` to false | Either one turns the lookup off on purpose |
+
+  The Mac itself also says, in Settings, Fleet metrics, whether the lookup worked and what blocked it.
 
 Busiest download and upload are **not a speed test**. They show what people actually pulled and
 sent in their busiest minutes. A provider whose users only read email looks slow here.

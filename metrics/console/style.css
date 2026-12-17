@@ -956,3 +956,12 @@ select:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 40%, 
 .ppl-actions .btn { padding: 6px 12px; cursor: pointer; }
 .inv-form .btn { padding: 8px 16px; cursor: pointer; }
 .callout.good-call { background: var(--good-bg); border-color: transparent; color: var(--good-fg); }
+/* ISP page: what a Mac needs to report its provider */
+.callout table.needs { margin-top: 8px; }
+.callout table.needs { width: 100%; table-layout: fixed; }
+.callout table.needs td, .callout table.needs th { vertical-align: top; white-space: normal; overflow-wrap: anywhere; }
+.callout table.needs td:first-child, .callout table.needs th:first-child { width: 38%; position: static; }
+.needs-list { margin-top: 12px; }
+.needs-list > summary { display: inline-block; padding: 7px 14px; cursor: pointer; list-style: none; background: var(--accent); border-color: var(--accent); color: #fff; }
+.needs-list > summary::-webkit-details-marker { display: none; }
+.needs-list[open] > summary { margin-bottom: 10px; }

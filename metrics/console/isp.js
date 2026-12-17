@@ -47,6 +47,20 @@ async function ispView() {
   const worstDrop = [...tested].sort((a, b) => b.drop - a.drop)[0];
   const totalMacs = new Set(macs.map(x => x.serial)).size;
 
+  const missing = j.missing || [];
+  const tooOld = v => { const p = String(v || "").split(".").map(Number); if (p.length < 3 || p.some(isNaN)) return false; return p[0] < 1 || (p[0] === 1 && (p[1] === 0 && p[2] < 26)); };
+  const old = missing.filter(x => tooOld(x.app)), blocked = missing.filter(x => !tooOld(x.app));
+  const needs = `<div class="callout ${missing.length || !summary.length ? "bad-call" : ""}" id="isp-needs">
+      <p><b>${missing.length ? `${missing.length} Mac${missing.length === 1 ? "" : "s"} sent network readings in ${periodText()} but no internet provider.` : summary.length ? "What this page needs from each Mac" : "No provider has been reported yet."}</b></p>
+      <table class="keep needs"><thead><tr><th>Needed</th><th>Why</th>${missing.length ? "<th>Macs missing it</th>" : ""}</tr></thead><tbody>
+        <tr><td>System Sentinel <b>1.0.26 or later</b></td><td>Older versions do not look up the provider.</td>${missing.length ? `<td>${old.length ? `<span class="badge bad">${old.length}</span>` : `<span class="badge good">0</span>`}</td>` : ""}</tr>
+        <tr><td>The network (Zscaler, firewall, proxy) lets the Mac reach <code>https://ip.zscaler.com</code> and <code>https://1.1.1.1/cdn-cgi/trace</code></td><td>They tell the Mac the public address of the line it is on. Behind Zscaler, ip.zscaler.com names the line's own address; if it names only Zscaler's, no provider is sent.</td>${missing.length ? `<td rowspan="3">${blocked.length ? `<span class="badge bad">${blocked.length}</span><span class="sub">one of these three</span>` : `<span class="badge good">0</span>`}</td>` : ""}</tr>
+        <tr><td>DNS TXT lookups of <code>*.origin.asn.cymru.com</code>, <code>*.origin6.asn.cymru.com</code> and <code>*.asn.cymru.com</code> through the Mac's own DNS servers</td><td>Team Cymru turns that address into the provider's name and network (AS number).</td></tr>
+        <tr><td>The settings profile does not set <code>DisableISPLookup</code> to <code>true</code>, and <code>MetricsCollectNetwork</code> is not <code>false</code></td><td>Either one turns the lookup off on purpose.</td></tr>
+      </tbody></table>
+      ${missing.length ? `<details class="needs-list"><summary class="btn">Show the ${missing.length} Mac${missing.length === 1 ? "" : "s"}</summary><div id="isp-missing"></div></details>` : ""}
+    </div>`;
+  const needsCard = `<div class="card">${cardHead("Why a Mac may have no provider", "Each Mac looks the provider up itself. This is what it needs; check the network rules once, at rollout.")}${needs}</div>`;
   view().innerHTML = pageHead("ISP performance", `Each internet provider (ISP) the Macs used, against the others, ${hourly ? "hour by hour" : "day by day"} over ${periodText()}. Each Mac looks up the provider of the line it is on. Times in ${esc(tz())}.`) + (summary.length ? `
     <div class="grid g4">
       <div class="card kpi tone-accent"><div class="l">Providers seen</div><div class="v">${summary.length}</div><div class="s">Used by ${totalMacs} Mac${totalMacs === 1 ? "" : "s"} in ${periodText()}</div></div>
@@ -54,11 +68,19 @@ async function ispView() {
       <div class="card kpi"><div class="l">Most dropouts</div><div class="v" style="font-size:22px">${worstDrop && worstDrop.drop > 0 ? esc(worstDrop.isp) : "None"}</div><div class="s">${worstDrop && worstDrop.drop > 0 ? `${f1(worstDrop.drop)} tests in every 100 found the line down` : "No provider's line went down in a test"}</div></div>
       <div class="card kpi"><div class="l">Most used</div><div class="v" style="font-size:22px">${esc(summary[0].isp)}</div><div class="s">${summary[0].macs} Mac${summary[0].macs === 1 ? "" : "s"}, ${summary[0].people} ${summary[0].people === 1 ? "person" : "people"}</div></div>
     </div>
+    ${missing.length ? needsCard : ""}
     <div class="card accent" style="--c:var(--net)">${cardHead(`${m[1]} by provider, per ${unitT}`, m[2] + (summary.length > ispTop ? ` The ${ispTop} providers with the most Macs are drawn; all are in the table below.` : ""), segBtns(ISP_MEASURES.map(x => [x[0], x[1]]), ispMeasure, "ism"))}
       <div id="isp-chart"></div></div>
     <div class="card">${cardHead(`Providers compared ${count(summary.length)}`, `Over ${periodText()}. Latency, loss, dropouts and DNS come from the automatic network tests the Macs run; "Busiest down/up" are the data actually moved (95th percentile of the minutes), not a speed test. Dropouts = tests where the line was down; DNS fails = failed name lookups, each per 100. Providers on fewer than 3 Macs say more about those homes than about the provider.`)}<div id="isp-table"></div></div>
-    <div class="card">${cardHead(`Each Mac's provider ${count(macs.length)}`, "The provider and public address each Mac was on when last seen, newest first. More than one provider means the person moved between lines (home, office, phone hotspot).")}<div id="isp-macs"></div></div>`
-    : `<div class="card"><p class="empty">No Mac has reported its internet provider in ${periodText()} yet. Macs send it from System Sentinel 1.0.26 on, while fleet metrics are on.</p></div>`);
+    <div class="card">${cardHead(`Each Mac's provider ${count(macs.length)}`, "The provider and public address each Mac was on when last seen, newest first. More than one provider means the person moved between lines (home, office, phone hotspot).")}<div id="isp-macs"></div></div>
+    ${missing.length ? "" : needsCard}`
+    : `<div class="card"><p class="empty">No Mac has reported its internet provider in ${periodText()} yet.</p>${needs}</div>`);
+  if (missing.length) table($("#isp-missing"), missing, [
+    { key: "person", label: "Person", fmt: x => `<a href="#mac/${esc(x.serial)}"><b>${esc(x.person)}</b></a><span class="sub">${esc(x.office)} · ${esc(x.serial)}</span>` },
+    { key: "app", label: "App version", fmt: x => `${esc(x.app || "?")}${tooOld(x.app) ? ` <span class="badge bad">update</span>` : ""}` },
+    { key: "reason", label: "Most likely", sort: x => tooOld(x.app) ? 0 : 1, fmt: x => tooOld(x.app) ? "App older than 1.0.26" : "Lookup blocked by the network, or turned off by the profile" },
+    { key: "last", label: "Last seen", sort: x => x.last, fmt: x => x.last ? new Date(String(x.last).replace(" ", "T").replace(/(\.\d+)?( UTC)?$/, "Z")).toLocaleString(undefined, { timeZone: tz(), weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "–" },
+  ], { sort: "last", dir: -1 });
   if (!summary.length) return;
 
   view().querySelectorAll("[data-ism]").forEach(b => b.onclick = () => { ispMeasure = b.dataset.ism; route(true); });

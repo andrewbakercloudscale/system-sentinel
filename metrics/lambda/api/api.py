@@ -420,6 +420,13 @@ SELECT n.isp isp, max(n.asn) asn, {cols} FROM n GROUP BY 1""",
         "macs": src + """
 SELECT serial, max(person) person, max(office) office, max_by(n.isp, ts) isp, max_by(n.asn, ts) asn, max_by(n.ip, ts) ip,
   max(ts) last, count(DISTINCT n.isp) isps FROM n GROUP BY 1 ORDER BY max(ts) DESC LIMIT 500""",
+        # Macs that sent network minutes but never a provider: an app older than 1.0.26, the
+        # lookup blocked (ip.zscaler.com, 1.1.1.1, Team Cymru DNS) or turned off (DisableISPLookup).
+        "missing": base(days) + """
+SELECT serial, max(person) person, max(office) office, max_by(device.app, ts) app, max(ts) last
+FROM b WHERE cardinality(network) > 0 GROUP BY 1
+HAVING sum(cardinality(filter(network, x -> x.isp IS NOT NULL))) = 0
+ORDER BY max(ts) DESC LIMIT 500""",
     }
 
 
