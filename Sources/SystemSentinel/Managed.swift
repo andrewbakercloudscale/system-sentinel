@@ -113,6 +113,9 @@ enum Managed {
     }
     /// Where updates come from.
     static var updateSource: Updates.Source { updateURL.map { .server($0) } ?? .gitHub }
+    /// Where to get the app by hand when an update cannot install itself: the latest DMG on
+    /// GitHub, or the organisation's update folder when IT set one.
+    static var manualDownload: URL { updateURL ?? Updates.latestDMG }
 
     /// Fleet metrics: the S3 bucket this Mac's reports go to (MetricsBucket). Uploads also need
     /// MetricsRegion, MetricsTrustAnchorARN, MetricsProfileARN, MetricsRoleARN and

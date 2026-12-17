@@ -91,7 +91,15 @@ struct AboutView: View {
                 .tip("Ask GitHub whether a newer release is out")
             }
             if case .failed(let why) = model.updateState {
-                Text(why).font(.callout).foregroundStyle(Theme.heat(100)).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Text(why).font(.callout).foregroundStyle(Theme.heat(100)).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 6)
+                    Button { NSWorkspace.shared.open(Managed.manualDownload) } label: {
+                        Label("Download the DMG", systemImage: "arrow.down.circle.fill")
+                    }
+                    .buttonStyle(.borderedProminent).tint(Color(hex: "#16a34a"))
+                    .tip("Download the latest version to install by hand")
+                }
             }
             HStack(spacing: 8) {
                 if let page = model.update?.page { pill("What's new", "sparkles", page) }

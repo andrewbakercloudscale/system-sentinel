@@ -150,6 +150,9 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         let detail: String?
         /// Which window shows it: "main" (the menu and its pop-out) or "about".
         var surface = "main"
+        /// A button on the toast that opens this link, e.g. "Download the DMG".
+        var linkTitle: String? = nil
+        var link: URL? = nil
     }
 
     let sentinel: Sentinel
@@ -1861,7 +1864,8 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     func showToast(_ t: Toast) {
         toast = t
         if !t.ok { Diagnostics.report("action", t.title + (t.detail.map { ": " + $0 } ?? "")) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (t.detail == nil ? 4 : 9)) { [weak self] in
+        // With a button on it, long enough to read and press.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (t.link != nil ? 30 : t.detail == nil ? 4 : 9)) { [weak self] in
             if self?.toast?.id == t.id { self?.toast = nil }
         }
     }

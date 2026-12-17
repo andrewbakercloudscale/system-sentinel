@@ -1354,6 +1354,16 @@ struct ToastView: View {
                 if let d = toast.detail {
                     Text(d).font(.callout).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
                 }
+                if let url = toast.link {
+                    Button { NSWorkspace.shared.open(url) } label: {
+                        Label(toast.linkTitle ?? "Open", systemImage: "arrow.down.circle.fill")
+                            .font(.callout.weight(.semibold)).foregroundStyle(color)
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(Capsule().fill(.white))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 4)
+                }
             }
             Spacer(minLength: 4)
             Button(action: close) {

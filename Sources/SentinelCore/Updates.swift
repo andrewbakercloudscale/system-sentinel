@@ -74,6 +74,8 @@ public enum Updates {
 
     public static let latestFiles = URL(string: "https://github.com/\(repo)/tree/main")!
     public static let releasesPage = URL(string: "https://github.com/\(repo)/releases")!
+    /// The latest release's disk image: what to install by hand when an update cannot install itself.
+    public static let latestDMG = URL(string: "https://github.com/\(repo)/releases/latest/download/System-Sentinel.dmg")!
 
     /// Parses `GET /repos/{repo}/compare/{base}...{head}`.
     public static func parseChanges(_ data: Data) -> Changes? {
@@ -260,7 +262,7 @@ public enum Updates {
             return .failure(.message("The download does not match the release's SHA-256, so it was not installed."))
         }
         guard ok, let zip = (try? FileManager.default.contentsOfDirectory(atPath: tmp.path))?.first(where: { $0.hasSuffix(".zip") }) else {
-            return .failure(.message("The download failed. Download it from the release page instead."))
+            return .failure(.message("The download failed. Use Download the DMG to install it by hand."))
         }
         let out = tmp.appendingPathComponent("unzipped")
         guard run("/usr/bin/ditto", ["-x", "-k", tmp.appendingPathComponent(zip).path, out.path]).status == 0,

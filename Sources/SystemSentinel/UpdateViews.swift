@@ -133,7 +133,8 @@ extension Model {
         }
         let installed = Bundle.main.bundlePath
         guard installed.hasSuffix(".app") else {
-            showToast(Toast(ok: false, title: "Not running from an app bundle", detail: "Download it from the release page instead."))
+            showToast(Toast(ok: false, title: "Not running from an app bundle", detail: "Download the DMG and install it by hand.",
+                            linkTitle: "Download the DMG", link: Managed.manualDownload))
             return
         }
         updateState = .installing
@@ -144,12 +145,14 @@ extension Model {
                 case .failure(let e):
                     Log.update.error("download of \(rel.version, privacy: .public) failed: \(e.text, privacy: .public)")
                     self.updateState = .failed(e.text)
-                    self.showToast(Toast(ok: false, title: "Update not installed", detail: e.text))
+                    self.showToast(Toast(ok: false, title: "Update not installed", detail: e.text,
+                                         linkTitle: "Download the DMG", link: Managed.manualDownload))
                 case .success(let app):
                     if let why = Updates.verify(app, version: rel.version, bundleID: Bundle.main.bundleIdentifier ?? "") {
                         Log.update.error("download of \(rel.version, privacy: .public) refused: \(why, privacy: .public)")
                         self.updateState = .failed(why)
-                        self.showToast(Toast(ok: false, title: "Update not installed", detail: why + " Download it from the release page instead."))
+                        self.showToast(Toast(ok: false, title: "Update not installed", detail: why + " Download the DMG, open it and drag the app into Applications.",
+                                             linkTitle: "Download the DMG", link: Managed.manualDownload))
                         return
                     }
                     // In the download's own private folder, not a fixed name in the temp folder.
@@ -215,8 +218,15 @@ struct UpdateBanner: View {
                 Text("Update available: v\(rel.version)").font(.headline).foregroundStyle(.white)
                 let new = Updates.highlights(rel.notes, max: 2)
                 let count = model.changes.map { " \($0.ahead) change\($0.ahead == 1 ? "" : "s") since yours." } ?? ""
-                Text((new.isEmpty ? "You have v\(Model.appVersion).\(count)" : "You have v\(Model.appVersion).\(count) New: " + new.joined(separator: " ")))
-                    .font(.caption).foregroundStyle(.white.opacity(0.92)).lineLimit(2)
+                if case .failed = model.updateState {
+                    // The reason is in the toast and in Settings; here, what to do.
+                    Text("It could not install itself. Download the DMG, open it and drag the app into Applications.")
+                        .font(.callout.weight(.medium)).foregroundStyle(.white).lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text((new.isEmpty ? "You have v\(Model.appVersion).\(count)" : "You have v\(Model.appVersion).\(count) New: " + new.joined(separator: " ")))
+                        .font(.caption).foregroundStyle(.white.opacity(0.92)).lineLimit(2)
+                }
             }
             Spacer(minLength: 6)
             if let page = rel.page {
@@ -226,6 +236,17 @@ struct UpdateBanner: View {
                         .background(Capsule().strokeBorder(.white.opacity(0.8), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
+            }
+            if case .failed = model.updateState {
+                Button { NSWorkspace.shared.open(Managed.manualDownload) } label: {
+                    Label("Download the DMG", systemImage: "arrow.down.circle.fill")
+                        .font(.callout.weight(.semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Capsule().fill(Color(hex: "#16a34a")))
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.8), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .tip("Download the latest version to install by hand")
             }
             Button {
                 model.confirmInstallUpdate()
@@ -297,7 +318,15 @@ struct UpdatesCard: View {
             }
             ChangesList(changes: model.changes)
             if case .failed(let why) = model.updateState {
-                Text(why + (auto && Model.updateRetries < 3 ? " Trying again in a few minutes." : "")).font(.caption).foregroundStyle(Color(hex: "#b45309")).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Text(why + (auto && Model.updateRetries < 3 ? " Trying again in a few minutes." : "")).font(.callout).foregroundStyle(Color(hex: "#b45309")).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 6)
+                    Button { NSWorkspace.shared.open(Managed.manualDownload) } label: {
+                        Label("Download the DMG", systemImage: "arrow.down.circle.fill")
+                    }
+                    .buttonStyle(.borderedProminent).tint(Color(hex: "#16a34a"))
+                    .tip("Download the latest version to install by hand")
+                }
             }
             Toggle("Check automatically (at launch and every 6 hours) and notify me", isOn: $auto).toggleStyle(.sentinel)
             Text(Managed.updateURL.map { "Updates come from your organisation's server, \($0.host ?? $0.absoluteString) (set by IT). Install and relaunch downloads the new version, checks its SHA-256 and signature, replaces this copy and reopens it." }
