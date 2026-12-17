@@ -86,6 +86,8 @@ Taken from the made-up test fleet (`fake-fleet.py`: people called "Test User", s
 
 ![ISP performance: providers compared over 7 days, a latency line per provider, and the providers table with a verdict for each](docs/images/isp.png)
 
+![People (admins only): invite someone by email, and the list of people with access, their role, passkeys and who invited them](docs/images/people.png)
+
 Compares the internet providers (ISPs) the Macs used. Hour by hour for the last 24 hours; day by
 day for longer periods. API: `GET /api/isp?days=N` (Athena, over the network minutes).
 
