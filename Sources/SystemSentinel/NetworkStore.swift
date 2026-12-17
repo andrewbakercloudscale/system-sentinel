@@ -16,6 +16,8 @@ final class NetworkStore: ObservableObject {
     @Published var testing = false
     @Published var apps: [NetworkAnalysis.AppRow] = []
     @Published var problems: [ConnectionProblem] = []
+    /// Processes scanning, retrying in a loop or being connected to over and over, in the last hour.
+    @Published var interesting: [ProcessOfInterest] = []
     @Published var flows: [ConnectionTracker.Flow] = []
     @Published var insights: [Insight] = []
     /// Every problem raised, with when and on which network (7 days).
@@ -44,6 +46,7 @@ final class NetworkStore: ObservableObject {
     let readOnly: Bool
 
     let tracker = ConnectionTracker()
+    let activity = ProcessActivity()
     /// The model's processes, for names, icons and grouping by app.
     var processes: () -> [ProcessSample] = { [] }
     var ran: (TaskHealth.Job) -> Void = { _ in }
@@ -131,6 +134,7 @@ final class NetworkStore: ObservableObject {
                 let now = Date()
                 self.busy = false
                 self.tracker.update(conns, at: now)
+                self.activity.update(conns, at: now)
                 self.throughput.record(rx: rx, tx: tx, at: now)
                 self.onLink(self.link, self.throughput.latest.flatMap { now.timeIntervalSince($0.at) < 1 ? $0 : nil })
                 self.watchHotspot(rx: rx, tx: tx, at: now)
@@ -423,6 +427,10 @@ final class NetworkStore: ObservableObject {
                                     host: label(e.host), port: e.port, seconds: e.seconds, rx: e.rx, tx: e.tx)
         }
         problems = ConnectionProblem.group(events, since: now.addingTimeInterval(-3600))
+        interesting = ProcessOfInterest.find(activity.attempts.map { a in
+            ProcessActivity.Attempt(at: a.at, pid: a.pid, process: appName(pid: a.pid, fallback: a.process, paths: paths), host: a.host,
+                                    port: a.port, inbound: a.inbound, localPort: a.localPort, ok: a.ok)
+        }, since: now.addingTimeInterval(-3600))
         flows = hourFlows
         insights = NetworkAnalysis.insights(link: link, health: health, problems: problems, apps: apps, closeWait: closeWait, at: now)
             + doctorInsights(paths: paths, at: now)

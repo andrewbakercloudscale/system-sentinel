@@ -325,6 +325,15 @@ enum NetworkHealthPDF {
                              ["Name lookups (DNS)", text + (fails > 0 ? "; \(fails) failed lookup\(fails == 1 ? "" : "s") in 24 hours" : ""),
                               !bad.isEmpty ? "✗ Problem" : (!slow.isEmpty || fails > 0) ? "! Check" : "✓ Good"]))
             }
+            do {
+                let poi = store.interesting
+                let serious = poi.contains(where: \.serious)
+                var names: [String] = []
+                for p in poi where !names.contains(p.process) { names.append(p.process) }
+                rows.append((poi.isEmpty ? 0 : serious ? 2 : 1, ["Processes of Interest (last hour)",
+                    poi.isEmpty ? "No process scanned, tried many ports or kept failing" : "\(poi.count) unusual: " + names.prefix(4).joined(separator: ", "),
+                    poi.isEmpty ? "✓ None" : serious ? "✗ Find out why" : "! Worth a look"]))
+            }
             if let s = store.speed {
                 rows.append((0, ["Speed test", "\(SpeedResult.mbps(s.down)) down, \(SpeedResult.mbps(s.up)) up", "✓ Measured"]))
             }
@@ -465,6 +474,28 @@ enum NetworkHealthPDF {
                 }))
                 b.append(AnyView(Para(text: "Loss at a middle hop alone is usually that router ignoring pings; loss that carries on to the last hop is real.", muted: true)))
             }
+
+            // Processes of interest
+            let poi = store.interesting
+            head("Processes of Interest", "Apps and processes on this Mac doing something unusual on the network in the last hour: scanning other machines, trying many ports, failing to the same address over and over, or another machine connecting to this Mac again and again.")
+            if poi.isEmpty {
+                b.append(AnyView(Verdict(ok: true, text: "Nothing unusual: no process scanned the network, tried many ports or kept failing to the same address in the last hour.")))
+            } else {
+                table(InsightTable(title: "Processes doing something unusual, last hour", columns: ["Process", "What it did", "Target", "Attempts (failed)", "When", "Verdict"],
+                                   rows: poi.prefix(30).map { p in
+                    [p.process + (p.pids.isEmpty ? "" : " (PID " + p.pids.prefix(3).map(String.init).joined(separator: ", ") + ")"),
+                     p.kind.title, p.target, "\(p.attempts) (\(p.failed) failed)",
+                     p.first.formatted(date: .omitted, time: .shortened) + "–" + p.last.formatted(date: .omitted, time: .shortened),
+                     p.serious ? "✗ Find out why" : "! Worth a look"]
+                }))
+                b.append(AnyView(Steps(steps: [
+                    "If you do not recognise a process, check what it is (Activity Monitor, or ask IT) before anything else.",
+                    "A scan or many ports from an app you did not start can be malware or an unapproved tool: report it to IT security.",
+                    "The same address failing over and over (an SSH login, a sync or backup) is usually a wrong password, a server that is down or a blocked port: fix or stop that app.",
+                    "Another machine connecting to this Mac again and again: turn off the sharing service it uses (System Settings → General → Sharing) if you do not need it.",
+                ])))
+            }
+            b.append(AnyView(Para(text: "Watched from the connections this Mac opens, read every 3 to 15 seconds. A connection refused at once can come and go between two readings, so very fast scans may be undercounted.", muted: true)))
 
             if withCheck { return b }
             // Who uses the network
