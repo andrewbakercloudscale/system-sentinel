@@ -71,7 +71,20 @@ The menu, left to right. A ▾ opens a group.
 | ISP performance | ISP performance | Each internet provider the Macs used, against the others (see below) |
 | Insights | Insights | What a change did to the fleet (pick an app or agent and see the score before and after each version), and where problems cluster: the fleet cut by hardware, macOS and app version, with groups doing clearly worse marked red |
 
+## What it looks like
+
+Taken from the made-up test fleet (`fake-fleet.py`: people called "Test User", serials starting ZZTEST), last 7 days.
+
+| | |
+|---|---|
+| ![Overview: fleet score, struggling Macs, what stands out, and experience by office](docs/images/overview.png) **Overview** | ![Urgent Attention: problems hitting many Macs now, each with what to do](docs/images/urgent.png) **Urgent Attention** |
+| ![Call list: who to call, what to fix remotely and what hardware to plan](docs/images/calls.png) **Call list** | ![Heat map: each office hour by hour, coloured by experience](docs/images/heat.png) **Heat map** |
+| ![Network: score, latency and quality by office, and the DNS doctor](docs/images/network.png) **Network** | ![Network checks people ran with Diagnose my network](docs/images/netdiag.png) **Network checks** |
+| ![Inventory and ordering: what to replace, upgrade or hand on, and the order forecast](docs/images/refresh.png) **Inventory & ordering** | ![Security: what each security tool costs the Macs](docs/images/security.png) **Security** |
+
 ## ISP performance
+
+![ISP performance: providers compared over 7 days, a latency line per provider, and the providers table with a verdict for each](docs/images/isp.png)
 
 Compares the internet providers (ISPs) the Macs used. Hour by hour for the last 24 hours; day by
 day for longer periods. API: `GET /api/isp?days=N` (Athena, over the network minutes).
