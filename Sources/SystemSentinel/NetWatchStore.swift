@@ -527,6 +527,7 @@ struct NetWatchCard: View {
         if store.running {
             if store.phase == .watching {
                 RowButton(title: "Stop check  \(clock(store.seconds)) / \(clock(store.planned))", symbol: "stop.fill", color: Theme.heat(100), filled: true) { store.stop() }
+                    .disabled(store.seconds < 3)   // it replaces Start check in the same place: a double click would stop it
                     .tip("Stop watching and write the report from what was seen so far")
             } else {
                 BusyButton(title: "Finishing…")
@@ -678,12 +679,13 @@ struct NetWatchCard: View {
         }
     }
 
-    /// Who this Mac talked to during the check: the map, anything worth a look, countries and networks.
+    /// Who this Mac talked to during the check: anything worth a look, countries and networks. No map:
+    /// the Traffic map card below draws one, and two maps on one tab read as the same thing twice.
     private var contacts: some View {
         VStack(alignment: .leading, spacing: 8) {
             Divider()
             Label("Who this Mac talked to during the check", systemImage: "globe.europe.africa.fill").font(.headline).foregroundStyle(tint)
-            ContactsPanel(summary: store.contacts, names: store.names, programs: store.programs, rows: 10)
+            ContactsPanel(summary: store.contacts, names: store.names, programs: store.programs, rows: 10, showMap: false)
         }
     }
 

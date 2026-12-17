@@ -274,6 +274,9 @@ public struct ThreatList: Sendable {
 /// Every public address the check saw this Mac talk to, with its country, network owner and
 /// any list it is on: "Who this Mac talked to" in the network check.
 public enum Contacts {
+    /// "none" rather than "0 MB" for a connection that moved nothing (an attempt with no answer).
+    public static func amount(_ b: UInt64) -> String { b == 0 ? "none" : NetWatch.bytes(b) }
+
     /// The default WatchCountries: countries under broad US or EU sanctions. An organisation
     /// sets its own with WatchCountries.
     public static let defaultWatchCountries: Set<String> = ["BY", "CU", "IR", "KP", "RU", "SY"]
@@ -482,16 +485,16 @@ public enum Contacts {
             let who = (apps.isEmpty ? c.processes : apps).joined(separator: ", ")
             t += "! \(c.ip)\(names[c.ip].map { " (\($0))" } ?? ""): \(c.reasons.joined(separator: "; "))\n"
             t += "  \(GeoIP.countryName(c.place?.country)), \(c.place?.asn.map { "AS\($0) " } ?? "")\(c.place?.network ?? "unknown owner")"
-            t += " · apps: \(who) · ports \(c.ports.map(String.init).joined(separator: ", ")) · \(c.connections) connection\(c.connections == 1 ? "" : "s"), \(NetWatch.bytes(c.bytes))\n"
+            t += " · apps: \(who) · ports \(c.ports.map(String.init).joined(separator: ", ")) · \(c.connections) connection\(c.connections == 1 ? "" : "s"), \(Contacts.amount(c.bytes))\n"
             for k in c.threats { t += "  \(k.title): \(k.meaning)\n" }
         }
         t += "\nCOUNTRIES\n"
         for c in s.countries.prefix(30) {
-            t += "\(pad(c.name + (c.watched ? " (watched)" : ""), 34)) \(pad(NetWatch.bytes(c.bytes), 12)) \(c.addresses) address\(c.addresses == 1 ? "" : "es"), \(c.connections) connection\(c.connections == 1 ? "" : "s")\n"
+            t += "\(pad(c.name + (c.watched ? " (watched)" : ""), 34)) \(pad(Contacts.amount(c.bytes), 12)) \(c.addresses) address\(c.addresses == 1 ? "" : "es"), \(c.connections) connection\(c.connections == 1 ? "" : "s")\n"
         }
         t += "\nNETWORKS (AS NUMBERS)\n"
         for n in s.networks.prefix(40) {
-            t += "\(pad(n.label, 10)) \(pad(n.name, 40)) \(pad(n.country ?? "--", 3)) \(pad(NetWatch.bytes(n.bytes), 12)) \(n.addresses) addr · \(n.processes.prefix(4).joined(separator: ", "))\(n.flagged > 0 ? " · \(n.flagged) flagged" : "")\n"
+            t += "\(pad(n.label, 10)) \(pad(n.name, 40)) \(pad(n.country ?? "--", 3)) \(pad(Contacts.amount(n.bytes), 12)) \(n.addresses) addr · \(n.processes.prefix(4).joined(separator: ", "))\(n.flagged > 0 ? " · \(n.flagged) flagged" : "")\n"
         }
         t += "\nLISTS CHECKED\n"
         for l in lists {

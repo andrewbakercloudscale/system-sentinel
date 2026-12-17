@@ -196,10 +196,12 @@ struct ContactsPanel: View {
     /// The program's full name and app, where known.
     var programs: [Int32: (app: String?, program: String)] = [:]
     var rows = 8
+    /// False under the network check: the Traffic map card already draws the map on the same tab.
+    var showMap = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TrafficMap(summary: summary, world: intel.world)
+            if showMap { TrafficMap(summary: summary, world: intel.world) }
             concerns
             HStack(alignment: .top, spacing: 16) {
                 table("Countries", summary.countries.prefix(rows).map { c in

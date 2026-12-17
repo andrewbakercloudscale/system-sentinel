@@ -77,9 +77,11 @@ private struct NetworkReportBar: View {
                 }
                 Spacer()
                 if run.pending && testing {
+                    // Not for the first 3 s: it sits where Run was, so a second click on Run would stop the tests.
                     RowButton(title: "Stop  \(clock(check.seconds)) / \(clock(check.planned))", symbol: "stop.fill", color: Theme.heat(100), filled: true) {
                         check.stop(); if wifi.running { wifi.stop() }
                     }
+                    .disabled(check.seconds < 3)
                     .tip("Stop now and make the report from what was measured")
                 } else {
                     RowButton(title: "Run Tests and Export to PDF", symbol: "arrow.down.doc.fill", color: netTint, filled: true) { ask() }
@@ -161,6 +163,9 @@ private struct NetworkReportBar: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
         panel.nameFieldStringValue = name
+        // The tests take minutes and the person has usually moved to another app: bring this one
+        // forward, or the Save dialog opens behind it and the report seems never to come.
+        NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let dest = panel.url else { return }
         try? FileManager.default.removeItem(at: dest)
         if (try? FileManager.default.copyItem(at: url, to: dest)) != nil {
