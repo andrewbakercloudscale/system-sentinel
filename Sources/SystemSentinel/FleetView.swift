@@ -149,6 +149,11 @@ struct FleetView: View {
                         .font(.callout.monospacedDigit())
                     }
                 }
+                if let m = r.network.last(where: { $0.isp != nil }), let name = m.isp {
+                    Text("Internet provider: \(name)" + (m.asn.map { " (AS\($0))" } ?? "") + (m.ip.map { ", public address \($0)" } ?? "")
+                         + ". Sent so IT can compare providers.")
+                        .font(.callout)
+                }
                 Text("Office name will come from your organisation's list of offices; home Wi-Fi names are never sent.")
                     .font(.callout).foregroundStyle(.secondary)
             }

@@ -186,6 +186,10 @@ public struct FleetReport: Codable, Equatable, Sendable {
         public var dnsFailed: Bool?
         /// TCP bytes sent again, percent.
         public var resentPercent: Double?
+        /// The internet provider of the line in use: tidied name, AS number and public address.
+        public var isp: String? = nil
+        public var asn: Int? = nil
+        public var ip: String? = nil
     }
 
     public struct Storage: Codable, Equatable, Sendable {
@@ -329,8 +333,10 @@ public final class FleetCollector {
         /// Bytes a second.
         public var down: Double?
         public var up: Double?
-        public init(at: Date, link: String, vpn: String? = nil, site: String? = nil, wifi: WiFiInfo? = nil, down: Double? = nil, up: Double? = nil) {
-            self.at = at; self.link = link; self.vpn = vpn; self.site = site; self.wifi = wifi; self.down = down; self.up = up
+        public var isp: ISPInfo?
+        public init(at: Date, link: String, vpn: String? = nil, site: String? = nil, wifi: WiFiInfo? = nil, down: Double? = nil, up: Double? = nil,
+                    isp: ISPInfo? = nil) {
+            self.at = at; self.link = link; self.vpn = vpn; self.site = site; self.wifi = wifi; self.down = down; self.up = up; self.isp = isp
         }
     }
 
@@ -545,7 +551,8 @@ public final class FleetCollector {
                                          routerMs: t?.routerMs.map(Fleet.r), routerLoss: t?.routerLoss.map(Fleet.r),
                                          internetMs: t?.internetMs.map(Fleet.r), internetLoss: t?.internetLoss.map(Fleet.r),
                                          dnsMs: t?.dnsMs.map(Fleet.r), dnsFailed: t.map { !$0.dnsOK },
-                                         resentPercent: t?.packets?.resentPercent.map(Fleet.r))
+                                         resentPercent: t?.packets?.resentPercent.map(Fleet.r),
+                                         isp: acc.link?.isp?.name, asn: acc.link?.isp?.asn, ip: acc.link?.isp?.ip)
         }
         r.storage = storage
         r.apps = Self.pick(apps.values.map { a in

@@ -130,8 +130,60 @@ final class FleetStore: ObservableObject {
 
     func observe(link: NetworkLink, speed: Throughput.Point?) {
         guard inactive.isEmpty else { return }
+        lookUpISP(link)
         collector.observe(link: .init(at: Date(), link: Self.kind(link), vpn: link.vpn, site: nil, wifi: link.wifi,
-                                      down: speed?.down, up: speed?.up))
+                                      down: speed?.down, up: speed?.up, isp: isp))
+    }
+
+    // MARK: Internet provider
+
+    /// The provider of the line in use, for the fleet's ISP comparison. Looked up only while
+    /// reports are being sent with network readings, again when the network changes and every 30 minutes.
+    private var isp: ISPInfo?
+    private var ispNetwork: String?
+    private var ispAt = Date.distantPast
+    private var ispLooking = false
+
+    private func lookUpISP(_ link: NetworkLink) {
+        let network = link.interface.map { "\($0) \(link.gateway ?? "-") \(link.wifi?.ssid ?? "") \(link.vpn ?? "")" }
+        if network != ispNetwork { isp = nil; ispNetwork = network; ispAt = .distantPast }
+        guard network != nil, sending, Managed.fleetPolicy.network, !ispLooking, Date().timeIntervalSince(ispAt) >= 1800 else { return }
+        ispLooking = true
+        ispAt = Date()
+        Task.detached(priority: .utility) {
+            let found = await Self.findISP()
+            await MainActor.run {
+                self.ispLooking = false
+                // Still the same network: the answer belongs to it.
+                if self.ispNetwork == network { self.isp = found; if found == nil { self.ispAt = Date().addingTimeInterval(-1500) } }
+            }
+        }
+    }
+
+    /// The public address from ip.zscaler.com (which, through Zscaler, names the line's own gateway),
+    /// else Cloudflare's trace; then its network and name from Team Cymru over DNS.
+    private nonisolated static func findISP() async -> ISPInfo? {
+        var ip: String?
+        if let page = await get("https://ip.zscaler.com/"), let z = NetParse.zscalerPage(page) {
+            ip = ISP.publicIP(z)
+            if z.throughProxy && ip == nil { return nil }   // only Zscaler's own address: not the line's
+        } else if let trace = await get("https://1.1.1.1/cdn-cgi/trace") {
+            ip = ISP.traceIP(trace)
+        }
+        guard let ip, let q = DNSMap.cymruQuery(ip),
+              let o = NetParse.cymruOrigin(sh("/usr/bin/dig", [q, "TXT", "+short", "+time=2", "+tries=1"], timeout: 5)) else { return nil }
+        let name = await DNSMapStore.asName(o.asn).map(ISP.tidy) ?? "AS\(o.asn)"
+        return ISPInfo(name: name, asn: o.asn, ip: ip)
+    }
+
+    private nonisolated static func get(_ url: String) async -> String? {
+        guard let u = URL(string: url) else { return nil }
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 8
+        let session = URLSession(configuration: cfg)
+        defer { session.finishTasksAndInvalidate() }
+        guard let (data, resp) = try? await session.data(from: u), (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 
     func observe(traffic: [String: (name: String, path: String, down: UInt64, up: UInt64)], at: Date) {

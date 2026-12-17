@@ -148,8 +148,10 @@ public struct ZscalerPath: Equatable, Sendable {
     public var publicIP: String?
     public var proxyHost: String?
     public var proxyIP: String?
-    public init(throughProxy: Bool, publicIP: String? = nil, proxyHost: String? = nil, proxyIP: String? = nil) {
-        self.throughProxy = throughProxy; self.publicIP = publicIP; self.proxyHost = proxyHost; self.proxyIP = proxyIP
+    /// "Your Gateway IP Address is most likely …": the line's own address, before Zscaler.
+    public var gatewayIP: String?
+    public init(throughProxy: Bool, publicIP: String? = nil, proxyHost: String? = nil, proxyIP: String? = nil, gatewayIP: String? = nil) {
+        self.throughProxy = throughProxy; self.publicIP = publicIP; self.proxyHost = proxyHost; self.proxyIP = proxyIP; self.gatewayIP = gatewayIP
     }
 }
 
@@ -186,11 +188,12 @@ extension NetParse {
             return w.isEmpty ? nil : w
         }
         let ip = after("arriving at this server from the IP address")
+        let gateway = after("Gateway IP Address is most likely")
         if text.localizedCaseInsensitiveContains("not going through the Zscaler") {
-            return ZscalerPath(throughProxy: false, publicIP: ip)
+            return ZscalerPath(throughProxy: false, publicIP: ip, gatewayIP: gateway)
         }
         guard text.localizedCaseInsensitiveContains("via a Zscaler") || text.localizedCaseInsensitiveContains("Zscaler proxy virtual IP") else { return nil }
-        return ZscalerPath(throughProxy: true, publicIP: ip, proxyHost: after("proxy hostname"), proxyIP: after("proxy virtual IP is"))
+        return ZscalerPath(throughProxy: true, publicIP: ip, proxyHost: after("proxy hostname"), proxyIP: after("proxy virtual IP is"), gatewayIP: gateway)
     }
 }
 
