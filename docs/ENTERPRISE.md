@@ -85,7 +85,7 @@ organisation", and cannot change it. All keys are optional; a key left out keeps
 | `MetricsRoleARN`, `MetricsProfileARN`, `MetricsTrustAnchorARN`, `MetricsCertificateIssuer` | strings | not set | Which IAM Roles Anywhere sign-in and certificate the Mac uses to write there. |
 | **Retention** | | | |
 | `MetricsQueueDays` | integer, 1–14 | `7` | Days of use unsent reports are kept on the Mac (offline, paused, failing). Past it the oldest are deleted. |
-| `setup-aws.sh --keep-days N` | server | `400` | Days the bucket keeps merged reports, which the console reads (S3 lifecycle rule). |
+| `setup-aws.sh --keep-days N` | server | `760` | Days the bucket keeps merged reports, which the console reads (S3 lifecycle rule). |
 | `setup-aws.sh --raw-days N` | server | `7` | Days the bucket keeps each Mac's own uploads after they are merged. |
 
 Set each key in one profile only. `metrics/make-setup.sh` writes a fleet metrics profile that
