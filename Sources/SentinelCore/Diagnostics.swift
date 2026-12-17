@@ -107,13 +107,34 @@ public final class ErrorLog: @unchecked Sendable {
     }
 }
 
+/// The unified log (Console.app, `log show --predicate 'subsystem == "consulting.cloudscale.systemsentinel"'`).
+/// One subsystem, a category per concern. Codes, counts and outcomes are `.public`; anything
+/// naming a person, a path, a host or a process is `.private`, so a sysdiagnose collected
+/// fleet-wide carries no user data. Security-relevant events (kills, admin prompts, the capture
+/// helper, policy, uploads, updates) go here at `notice` or above; never from a per-tick path.
+public enum Log {
+    public static let subsystem = "consulting.cloudscale.systemsentinel"
+    /// Kills, force kills and admin-prompt kills, with their outcome.
+    public static let process = Logger(subsystem: subsystem, category: "process")
+    /// The packet capture helper: install, removal, connections, captures.
+    public static let capture = Logger(subsystem: subsystem, category: "capture")
+    /// Fleet uploads and AWS sign-in.
+    public static let fleet = Logger(subsystem: subsystem, category: "fleet")
+    /// Update checks, downloads, signature checks and installs.
+    public static let update = Logger(subsystem: subsystem, category: "update")
+    /// The organisation's managed settings as applied.
+    public static let policy = Logger(subsystem: subsystem, category: "policy")
+}
+
 /// Where SentinelCore reports failures. The app points `log` at its error log; tests can too.
 public enum Diagnostics {
     nonisolated(unsafe) public static var log: ErrorLog?
 
     public static func report(_ area: String, _ message: String) {
-        // Also to the unified log: Console.app, filter on the subsystem.
-        Logger(subsystem: "consulting.cloudscale.systemsentinel", category: area).error("\(message, privacy: .public)")
+        // Also to the unified log: Console.app, filter on the subsystem. The message can name
+        // paths, hosts and programs, so it is private there; the app's own error log (and its
+        // Diagnostics card) keeps the full text for support.
+        Logger(subsystem: Log.subsystem, category: area).error("\(area, privacy: .public): \(message, privacy: .private)")
         log?.record(area, message)
     }
 

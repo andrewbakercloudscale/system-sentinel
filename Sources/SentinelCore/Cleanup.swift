@@ -213,7 +213,7 @@ public enum Cleanup {
     /// link, not in the folders above, not excluded by the user.
     public static func allowed(_ path: String, category: CleanupCategory, settings: CleanupSettings, home: String, temp: String) -> Bool {
         let path = norm(path), home = norm(home), temp = norm(temp)
-        guard !path.contains("/../"), !path.hasSuffix("/.."), !path.contains("//") else { return false }
+        guard !path.contains("/../"), !path.hasSuffix("/.."), !path.contains("/./"), !path.hasSuffix("/."), !path.contains("//") else { return false }
         let inTemp = path.hasPrefix(temp.hasSuffix("/") ? temp : temp + "/")
         guard inTemp || path.hasPrefix(home + "/") else { return false }
         if !inTemp {

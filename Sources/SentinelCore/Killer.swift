@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public enum KillOutcome: Equatable, Sendable {
     /// Gone after SIGTERM.
@@ -46,7 +47,9 @@ public enum Killer {
     /// SIGKILL straight away: cannot be caught or ignored, and the process gets no chance to
     /// save or clean up. Root and protected processes go through the admin prompt. pid 0 and 1
     /// and this app stay refused.
-    public static func forceKill(_ s: ProcessSample) -> KillOutcome {
+    public static func forceKill(_ s: ProcessSample) -> KillOutcome { logged("force kill", s, forceKillUnlogged(s)) }
+
+    static func forceKillUnlogged(_ s: ProcessSample) -> KillOutcome {
         guard s.pid > 1, s.pid != getpid() else { return .refused("\(s.name) cannot be killed") }
         guard !Safety.isCompanyAgent(s) else { return .refused(companyAgent(s)) }
         guard !Safety.processControlOff else { return .refused("Stopping processes is turned off by your organisation.") }
@@ -92,7 +95,9 @@ public enum Killer {
     }
 
     /// Kills a process owned by this user. Blocks for up to `grace` seconds.
-    public static func kill(_ s: ProcessSample, grace: TimeInterval = 5) -> KillOutcome {
+    public static func kill(_ s: ProcessSample, grace: TimeInterval = 5) -> KillOutcome { logged("kill", s, killUnlogged(s, grace: grace)) }
+
+    static func killUnlogged(_ s: ProcessSample, grace: TimeInterval) -> KillOutcome {
         guard !Safety.isCompanyAgent(s) else { return .refused(companyAgent(s)) }
         guard !Safety.processControlOff else { return .refused("Stopping processes is turned off by your organisation.") }
         guard Safety.canKillManually(s) else { return .refused("\(s.name) is protected") }
@@ -115,7 +120,9 @@ public enum Killer {
     /// The deliberate override for a protected process: admin prompt, after the UI has said
     /// what will happen (WindowServer logs the owner out). pid 0 and 1 and this app stay
     /// refused: there is no outcome of killing those that anyone wants.
-    public static func killProtectedAsAdmin(_ s: ProcessSample) -> KillOutcome {
+    public static func killProtectedAsAdmin(_ s: ProcessSample) -> KillOutcome { logged("protected kill", s, killProtectedUnlogged(s)) }
+
+    static func killProtectedUnlogged(_ s: ProcessSample) -> KillOutcome {
         guard s.pid > 1, s.pid != getpid() else { return .refused("\(s.name) cannot be killed") }
         guard !Safety.isCompanyAgent(s) else { return .refused(companyAgent(s)) }
         guard !Safety.processControlOff else { return .refused("Stopping processes is turned off by your organisation.") }
@@ -168,6 +175,21 @@ public enum Killer {
     public static func rootKill(_ pid: Int32, signal: String, stamp: String? = nil) -> String? {
         guard ["TERM", "KILL"].contains(signal), let st = stamp ?? startStamp(pid) else { return nil }
         return "[ \"$(echo $(LC_ALL=C /bin/ps -o lstart= -p \(pid)))\" = \"\(st)\" ] && /bin/kill -\(signal) \(pid)"
+    }
+
+    /// Every kill, by a person or a rule, to the unified log with its outcome: pid, uid and the
+    /// outcome are public, the program's name private.
+    static func logged(_ action: String, _ s: ProcessSample, _ o: KillOutcome) -> KillOutcome {
+        let outcome: String
+        switch o {
+        case .terminated: outcome = "terminated"
+        case .forceKilled: outcome = "force killed"
+        case .alreadyGone: outcome = "already gone"
+        case .refused: outcome = "refused"
+        case .failed: outcome = "failed"
+        }
+        Log.process.notice("\(action, privacy: .public) pid \(s.pid, privacy: .public) uid \(s.uid, privacy: .public) \(s.name, privacy: .private): \(outcome, privacy: .public)")
+        return o
     }
 
     static func waitForExit(_ pid: Int32, timeout: TimeInterval) -> Bool {

@@ -267,7 +267,18 @@ public enum ProcessTracer {
     public static var docker: String? {
         ["/opt/homebrew/bin/docker", "/usr/local/bin/docker", NSHomeDirectory() + "/.docker/bin/docker",
          "/Applications/Docker.app/Contents/Resources/bin/docker", NSHomeDirectory() + "/.orbstack/bin/docker",
-         NSHomeDirectory() + "/.rd/bin/docker"].first { FileManager.default.isExecutableFile(atPath: $0) }
+         NSHomeDirectory() + "/.rd/bin/docker"].first { isTrustedExecutable($0) }
+    }
+
+    /// A program outside the system folders this app may run as the user: executable, and the
+    /// file it really is (links followed) owned by root or by this user and writable by no one
+    /// else. /usr/local and /opt/homebrew can belong to another admin on the Mac, who could
+    /// otherwise leave a "docker" there that runs as whoever opens System Sentinel.
+    public static func isTrustedExecutable(_ path: String, uid: uid_t = getuid()) -> Bool {
+        guard FileManager.default.isExecutableFile(atPath: path) else { return false }
+        var st = stat()
+        guard stat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return false }
+        return (st.st_uid == 0 || st.st_uid == uid) && (st.st_mode & (S_IWGRP | S_IWOTH)) == 0
     }
 
     public static func containers() -> [ProcessOrigin.Container]? {

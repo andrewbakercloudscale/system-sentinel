@@ -1,5 +1,5 @@
-import CryptoKit
 import Foundation
+import os
 import Security
 import SentinelCore
 
@@ -19,24 +19,8 @@ let tcpdump = "/usr/sbin/tcpdump"
 let workDir = "/private/var/run/sentinel-capture"
 
 /// Only the app, signed like this helper: same Developer ID team, else the same certificate.
-func callerRequirement() -> String? {
-    var me: SecCode?
-    var stat: SecStaticCode?
-    var info: CFDictionary?
-    guard SecCodeCopySelf([], &me) == errSecSuccess, let me,
-          SecCodeCopyStaticCode(me, [], &stat) == errSecSuccess, let stat,
-          SecCodeCopySigningInformation(stat, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-          let d = info as? [String: Any] else { return nil }
-    let app = #"identifier "consulting.cloudscale.systemsentinel""#
-    if let team = d[kSecCodeInfoTeamIdentifier as String] as? String, !team.isEmpty {
-        return #"\#(app) and anchor apple generic and certificate leaf[subject.OU] = "\#(team)""#
-    }
-    if let certs = d[kSecCodeInfoCertificates as String] as? [SecCertificate], let leaf = certs.first {
-        let hash = Insecure.SHA1.hash(data: SecCertificateCopyData(leaf) as Data).map { String(format: "%02X", $0) }.joined()
-        return #"\#(app) and certificate leaf = H"\#(hash)""#
-    }
-    return nil   // ad-hoc: no way to tell the app from anything else, so answer nobody
-}
+/// nil when this helper is ad-hoc signed: no way to tell the app from anything else, so answer nobody.
+func callerRequirement() -> String? { CodeSigning.peerRequirement(identifier: "consulting.cloudscale.systemsentinel") }
 
 final class Service: NSObject, CaptureService {
     static let lock = NSLock()
@@ -58,7 +42,16 @@ final class Service: NSObject, CaptureService {
             Self.lock.lock(); Self.busy = false; Self.lock.unlock()
             Idle.touch()
         }
-        do { reply(try Self.run(seconds: NetCapture.allowed(seconds)), nil) } catch { reply(nil, "\(error)") }
+        let length = NetCapture.allowed(seconds)
+        Log.capture.notice("capture started: \(length, privacy: .public) s (asked \(seconds, privacy: .public))")
+        do {
+            let data = try Self.run(seconds: length)
+            Log.capture.notice("capture finished: \(data.count, privacy: .public) bytes")
+            reply(data, nil)
+        } catch {
+            Log.capture.error("capture failed: \(String(describing: error), privacy: .private)")
+            reply(nil, "\(error)")
+        }
     }
 
     struct Failure: Error, CustomStringConvertible { let description: String }
@@ -125,7 +118,10 @@ final class Listener: NSObject, NSXPCListenerDelegate {
     init(requirement: String?) { self.requirement = requirement }
 
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection c: NSXPCConnection) -> Bool {
-        guard let requirement else { return false }
+        guard let requirement else {
+            Log.capture.error("connection refused from pid \(c.processIdentifier, privacy: .public): this helper is not signed, so no caller can be checked")
+            return false
+        }
         c.setCodeSigningRequirement(requirement)
         c.exportedInterface = NSXPCInterface(with: CaptureService.self)
         c.exportedObject = Service()

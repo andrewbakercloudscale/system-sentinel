@@ -1,4 +1,5 @@
 import AppKit
+import os
 import ServiceManagement
 import SentinelCore
 import SwiftUI
@@ -57,8 +58,16 @@ final class NetWatchStore: ObservableObject {
     /// MDM's word on the helper (PacketCapture), at launch: set it up, or take it away.
     func applyPolicy() {
         switch Managed.packetCapture {
-        case true?: if Self.service.status != .enabled { try? Self.service.register() }
-        case false?: if Self.service.status != .notRegistered { try? Self.service.unregister() }
+        case true?:
+            if Self.service.status != .enabled {
+                do { try Self.service.register(); Log.capture.notice("helper registered by policy") }
+                catch { Log.capture.error("helper registration by policy failed: \(error.localizedDescription, privacy: .public)") }
+            }
+        case false?:
+            if Self.service.status != .notRegistered {
+                do { try Self.service.unregister(); Log.capture.notice("helper removed by policy") }
+                catch { Log.capture.error("helper removal by policy failed: \(error.localizedDescription, privacy: .public)") }
+            }
         case nil: break
         }
         refreshHelper()
@@ -69,7 +78,8 @@ final class NetWatchStore: ObservableObject {
 
     /// Asks macOS to add the helper; an admin then allows it in Login Items (MDM can pre-approve).
     func installHelper() {
-        do { try Self.service.register() } catch {
+        do { try Self.service.register(); Log.capture.notice("helper registered by the user") } catch {
+            Log.capture.notice("helper registration: \(error.localizedDescription, privacy: .public)")
             // requiresApproval is reported as an error too: the job is added, waiting for an admin.
             if Self.service.status != .requiresApproval && Self.service.status != .enabled { captureNote = "Could not add the capture helper: \(error.localizedDescription)" }
         }
@@ -78,7 +88,8 @@ final class NetWatchStore: ObservableObject {
     }
 
     func removeHelper() {
-        try? Self.service.unregister()
+        do { try Self.service.unregister(); Log.capture.notice("helper removed by the user") }
+        catch { Log.capture.error("helper removal failed: \(error.localizedDescription, privacy: .public)") }
         refreshHelper()
     }
 
@@ -266,18 +277,25 @@ final class NetWatchStore: ObservableObject {
 
     /// Asks the helper to end its capture now; it then replies to `runCapture` with what it has.
     nonisolated static func stopCapture() {
-        let c = NSXPCConnection(machServiceName: NetCapture.machService, options: .privileged)
-        c.remoteObjectInterface = NSXPCInterface(with: CaptureService.self)
+        let c = helperConnection()
         c.resume()
         (c.remoteObjectProxyWithErrorHandler { _ in c.invalidate() } as? CaptureService)?.stop()
         DispatchQueue.global().asyncAfter(deadline: .now() + 5) { c.invalidate() }
     }
 
+    /// The helper's XPC connection. `.privileged` already means only a root launchd job can hold
+    /// the name; the requirement also makes the app talk only to our own signed helper.
+    nonisolated static func helperConnection() -> NSXPCConnection {
+        let c = NSXPCConnection(machServiceName: NetCapture.machService, options: .privileged)
+        c.remoteObjectInterface = NSXPCInterface(with: CaptureService.self)
+        if let req = CodeSigning.peerRequirement(identifier: NetCapture.machService) { c.setCodeSigningRequirement(req) }
+        return c
+    }
+
     /// Calls the helper daemon. Only the length is ours to choose; the capture itself is fixed.
     nonisolated static func runCapture(seconds: Int) async -> (Data?, String?) {
         await withCheckedContinuation { (k: CheckedContinuation<(Data?, String?), Never>) in
-            let c = NSXPCConnection(machServiceName: NetCapture.machService, options: .privileged)
-            c.remoteObjectInterface = NSXPCInterface(with: CaptureService.self)
+            let c = helperConnection()
             let once = Once()
             c.resume()
             let proxy = c.remoteObjectProxyWithErrorHandler { e in

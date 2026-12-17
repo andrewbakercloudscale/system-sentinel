@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SentinelCore
 import SwiftUI
 import UserNotifications
@@ -20,6 +21,7 @@ extension Model {
                 if self?.autoUpdateCheck == true { self?.checkForUpdates(manual: false) }
             }
         }
+        updateTimer?.tolerance = 600
     }
 
     /// `manual` reports the outcome on screen, in the window named by `surface`; the automatic
@@ -124,6 +126,11 @@ extension Model {
     func installUpdate(_ release: Updates.Release? = nil) {
         if Managed.noSelfUpdate { return showToast(Toast(ok: false, title: "Updates come from IT", detail: Managed.off)) }
         guard let rel = release ?? update, updateState != .installing else { return }
+        // Never older than this copy, whichever way the install was reached.
+        if Updates.isNewer(Model.appVersion, than: rel.version) {
+            Log.update.error("refused to install \(rel.version, privacy: .public): older than this copy \(Model.appVersion, privacy: .public)")
+            return showToast(Toast(ok: false, title: "Not installed", detail: "\(rel.version) is older than this copy (\(Model.appVersion))."))
+        }
         let installed = Bundle.main.bundlePath
         guard installed.hasSuffix(".app") else {
             showToast(Toast(ok: false, title: "Not running from an app bundle", detail: "Download it from the release page instead."))
@@ -135,10 +142,12 @@ extension Model {
             await MainActor.run {
                 switch result {
                 case .failure(let e):
+                    Log.update.error("download of \(rel.version, privacy: .public) failed: \(e.text, privacy: .public)")
                     self.updateState = .failed(e.text)
                     self.showToast(Toast(ok: false, title: "Update not installed", detail: e.text))
                 case .success(let app):
                     if let why = Updates.verify(app, version: rel.version, bundleID: Bundle.main.bundleIdentifier ?? "") {
+                        Log.update.error("download of \(rel.version, privacy: .public) refused: \(why, privacy: .public)")
                         self.updateState = .failed(why)
                         self.showToast(Toast(ok: false, title: "Update not installed", detail: why + " Download it from the release page instead."))
                         return
@@ -164,6 +173,7 @@ extension Model {
                         self.showToast(Toast(ok: false, title: "Update not installed", detail: "Could not start the installer: \(error.localizedDescription)"))
                         return
                     }
+                    Log.update.notice("installing \(rel.version, privacy: .public) over \(Model.appVersion, privacy: .public): signature checked, relaunching")
                     FileManager.default.createFile(atPath: Model.updateMarker.path, contents: Data(rel.version.utf8))
                     let note = UNMutableNotificationContent()
                     note.title = "System Sentinel"

@@ -1,6 +1,7 @@
 import Foundation
 import IOKit
 import Network
+import os
 import Security
 import SentinelCore
 
@@ -39,7 +40,9 @@ final class FleetUploader: ObservableObject {
         c.httpCookieStorage = nil
         c.timeoutIntervalForRequest = 30
         c.waitsForConnectivity = false
-        return URLSession(configuration: c)
+        // No redirects: a signed request (and its session token) goes only to the host it was
+        // signed for, never on to wherever an answer points.
+        return URLSession(configuration: c, delegate: NoRedirects(), delegateQueue: nil)
     }()
 
     init(dir: URL) {
@@ -121,6 +124,7 @@ final class FleetUploader: ObservableObject {
             } catch {
                 failures += 1
                 lastError = (error as? AWSDeviceAuth.Failure)?.description ?? error.localizedDescription
+                Self.logFailure("upload", error, failures: failures)
             }
         }
     }
@@ -159,9 +163,22 @@ final class FleetUploader: ObservableObject {
                     reportError = nil
                 } catch {
                     reportError = (error as? AWSDeviceAuth.Failure)?.description ?? error.localizedDescription
+                    Self.logFailure("network report upload", error, failures: 1)
                     break
                 }
             }
+        }
+    }
+
+    /// A failed send, to the unified log: the step and HTTP status are public; the server's
+    /// answer and other errors are private. Only the first failure in a run and every tenth after,
+    /// so a Mac offline for a week does not log every 2 minutes.
+    nonisolated static func logFailure(_ what: String, _ error: Error, failures: Int) {
+        guard failures == 1 || failures % 10 == 0 else { return }
+        if case let AWSDeviceAuth.Failure.http(step, status, _)? = error as? AWSDeviceAuth.Failure {
+            Log.fleet.error("\(what, privacy: .public) failed (\(failures, privacy: .public) in a row): \(step, privacy: .public) answered HTTP \(status, privacy: .public)")
+        } else {
+            Log.fleet.error("\(what, privacy: .public) failed (\(failures, privacy: .public) in a row): \(String(describing: error), privacy: .private)")
         }
     }
 
@@ -197,5 +214,14 @@ final class FleetUploader: ObservableObject {
         credentials = c
         credentialsFor = setup
         return c
+    }
+}
+
+/// Refuses every HTTP redirect for the uploader's session: the redirect's answer is returned
+/// as is (a 3xx), which the uploader treats as a failure.
+private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }

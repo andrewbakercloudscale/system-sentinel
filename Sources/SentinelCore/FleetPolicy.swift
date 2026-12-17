@@ -74,4 +74,16 @@ public struct FleetPolicy: Equatable, Sendable {
     /// goes as it is made. Otherwise 30 seconds short, because a report is sealed a few seconds
     /// either side of its window's end, so a 10 minute setting does not slip to 12.
     public var uploadEvery: TimeInterval { uploadMinutes <= 2 ? 0 : TimeInterval(uploadMinutes * 60 - 30) }
+
+    /// MetricsBucket as S3 names buckets: 3 to 63 lower-case letters, digits, dots and hyphens,
+    /// starting and ending with a letter or digit. It goes into a host name, so anything else
+    /// (a slash, "@", "#", a port) could point the signed upload at another server.
+    public static func isValidBucket(_ s: String) -> Bool {
+        s.range(of: #"\A[a-z0-9][a-z0-9.\-]{1,61}[a-z0-9]\z"#, options: .regularExpression) != nil && !s.contains("..")
+    }
+
+    /// MetricsRegion as AWS names regions (af-south-1, us-gov-west-1): it too goes into host names.
+    public static func isValidRegion(_ s: String) -> Bool {
+        s.range(of: #"\A[a-z]{2}(-[a-z]+)+-[0-9]{1,2}\z"#, options: .regularExpression) != nil
+    }
 }

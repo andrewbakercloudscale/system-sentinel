@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SentinelCore
 
 /// Settings an organisation sets with a configuration profile (MDM) for the domain
@@ -157,7 +158,10 @@ enum Managed {
     static var metricsSetup: (setup: MetricsSetup?, missing: [String]) {
         let keys = ["MetricsBucket", "MetricsRegion", "MetricsTrustAnchorARN", "MetricsProfileARN", "MetricsRoleARN", "MetricsCertificateIssuer"]
         let v = keys.map(string)
-        let missing = zip(keys, v).filter { $0.1 == nil }.map(\.0)
+        var missing = zip(keys, v).filter { $0.1 == nil }.map(\.0)
+        // Bucket and region become part of host names: a value that is not one is not used.
+        if let b = v[0], !FleetPolicy.isValidBucket(b) { missing.append("MetricsBucket (not a valid bucket name)") }
+        if let r = v[1], !FleetPolicy.isValidRegion(r) { missing.append("MetricsRegion (not a valid region)") }
         guard missing.isEmpty else { return (nil, missing) }
         return (MetricsSetup(bucket: v[0]!, region: v[1]!, trustAnchor: v[2]!, profile: v[3]!, role: v[4]!, issuer: v[5]!), [])
     }
@@ -194,6 +198,14 @@ enum Managed {
     static func apply() {
         Safety.processControlOff = noProcessControl
         Safety.adminActionsOff = noAdminActions
+        if isManaged {
+            Log.policy.notice("managed settings applied: processControl \(noProcessControl ? "off" : "on", privacy: .public), adminActions \(noAdminActions ? "off" : "on", privacy: .public), selfUpdate \(noSelfUpdate ? "off" : "on", privacy: .public), packetCapture \(packetCapture.map { $0 ? "on" : "off" } ?? "unset", privacy: .public), fleet \(fleetStatus, privacy: .private)")
+            if updateURLInvalid { Log.policy.error("UpdateURL is set but is not an https folder URL; updates come from GitHub") }
+            let missing = metricsSetup.missing
+            if metricsConfigured, !missing.isEmpty {
+                Log.policy.error("fleet metrics incomplete: \(missing.joined(separator: ", "), privacy: .public)")
+            }
+        }
         Task { @MainActor in NetWatchStore.shared.applyPolicy() }
     }
 

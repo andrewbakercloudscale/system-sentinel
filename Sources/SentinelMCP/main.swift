@@ -142,7 +142,8 @@ func events(days: Int) -> [String: Any] {
         counts[k] = (c.n + 1, kind, max(c.last, d), max(c.cpu, cpu))
     }
     let rows = counts.sorted { $0.value.n > $1.value.n }.prefix(30).map { k, v -> [String: Any] in
-        ["process": String(k.split(separator: "|", maxSplits: 1)[1]), "kind": v.kind, "times": v.n,
+        // The key is "kind|name"; a name can be empty, so not split (it would have no second part).
+        ["process": String(k.dropFirst(v.kind.count + 1)), "kind": v.kind, "times": v.n,
          "highest_cpu_percent_of_one_core": r1(v.cpu), "last": fmt.string(from: Date(timeIntervalSinceReferenceDate: v.last))]
     }
     return ["days": days, "note": "flagged: used a lot of CPU for a long time; killed / killFailed: stopped by you or a rule.", "events": rows]
@@ -173,7 +174,13 @@ func run(_ path: String, _ args: [String], timeout: TimeInterval = 10) -> String
     p.standardOutput = pipe
     p.standardError = pipe
     guard (try? p.run()) != nil else { return "" }
-    let timer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+    let timer = DispatchWorkItem {
+        guard p.isRunning else { return }
+        p.terminate()
+        // A tool that ignores SIGTERM would otherwise hold this call (and the assistant) for good.
+        let pid = p.processIdentifier
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { if p.isRunning { kill(pid, SIGKILL) } }
+    }
     DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     p.waitOffMain()

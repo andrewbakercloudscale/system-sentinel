@@ -89,4 +89,16 @@ final class FleetPolicyTests: XCTestCase {
         XCTAssertEqual(FleetPolicy.unspoken(spoken.lowercased().replacingOccurrences(of: " ", with: "-")), a)
         XCTAssertEqual(FleetPolicy.spoken("C02XK1ABJG5H"), "C02XK1ABJG5H")  // a serial stays as it is
     }
+
+    /// Bucket and region go into host names: nothing that could point the upload elsewhere passes.
+    func testBucketAndRegionMustBeNamesNotHosts() {
+        for ok in ["capitec-fleet-metrics", "a.b-c", "abc"] { XCTAssertTrue(FleetPolicy.isValidBucket(ok), ok) }
+        for bad in ["evil.com/x", "a@b", "b#", "b:443", "Caps", "-lead", "trail-", "a..b", "ab", "", "x y"] {
+            XCTAssertFalse(FleetPolicy.isValidBucket(bad), bad)
+        }
+        for ok in ["af-south-1", "us-gov-west-1", "eu-central-2"] { XCTAssertTrue(FleetPolicy.isValidRegion(ok), ok) }
+        for bad in ["evil.com#", "af-south-1.evil.com", "af-south-1/", "AF-SOUTH-1", "", "local"] {
+            XCTAssertFalse(FleetPolicy.isValidRegion(bad), bad)
+        }
+    }
 }

@@ -95,7 +95,7 @@ public enum Updates {
         let tag = "v" + version
         guard isVersionTag(tag) else { return nil }
         let path = "repos/\(repo)/compare/\(tag)...main"
-        let r = run("/usr/bin/curl", ["-fsSL", "--proto", "=https", "--max-time", "15", "https://api.github.com/" + path])
+        let r = run("/usr/bin/curl", ["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "15", "--max-filesize", "5000000", "https://api.github.com/" + path])
         return r.status == 0 ? parseChanges(r.out) : nil
     }
 
@@ -237,7 +237,7 @@ public enum Updates {
             let why = reason(r.err)
             return .failure(.message("Could not reach \(source.name)" + (why.isEmpty ? "" : " (\(why))") + "."))
         }
-        let r = run("/usr/bin/curl", ["-fsSL", "--proto", "=https", "--max-time", "15", "https://api.github.com/repos/\(repo)/releases/latest"])
+        let r = run("/usr/bin/curl", ["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "15", "--max-filesize", "5000000", "https://api.github.com/repos/\(repo)/releases/latest"])
         if r.status == 0, let rel = parse(r.out) { return .success(rel) }
         if r.status == 0 { return .failure(.message("GitHub answered, but not with a release.")) }
         let why = reason(r.err)
@@ -251,7 +251,9 @@ public enum Updates {
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         var ok = false
         if let z = rel.zip {
-            ok = run("/usr/bin/curl", ["-fsSL", "--proto", "=https", "--max-time", "120", "-o", tmp.appendingPathComponent("app.zip").path, z.absoluteString]).status == 0
+            // Redirects stay on https (GitHub sends its downloads to its CDN); a release is tens of
+            // MB, so anything past 500 MB is not one and is not written to disk.
+            ok = run("/usr/bin/curl", ["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "120", "--max-filesize", "500000000", "-o", tmp.appendingPathComponent("app.zip").path, z.absoluteString]).status == 0
         }
         // A manifest names the zip's hash: anything else is not the release IT published.
         if ok, let want = rel.sha256, sha256(of: tmp.appendingPathComponent("app.zip")) != want {
