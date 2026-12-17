@@ -495,9 +495,9 @@ async function powerView() {
   const share = {}; for (const g of groups) { const k = powerBy === "gen" ? g.gen : g[powerBy]; share[k] = share[k] || { wh: 0, aw: 0, macs: new Set() }; share[k].wh += g.wh; share[k].aw += g.aw; }
   const byGroup = Object.entries(share).map(([k, v]) => ({ name: k, wh: v.wh, w: v.aw ? v.wh * 60 / v.aw : null })).sort((a, b) => b.wh - a.wh);
   view().innerHTML = pageHead("Power Management", `Energy the fleet's Macs used while in use, from the power each Mac reports every 2 minutes. Asleep and switched-off time is not counted. Times in ${esc(tz())}.`,
-    segBtns([[1, "1 day"], [7, "7 days"], [30, "30 days"], [90, "3 months"], [182, "6 months"], [365, "12 months"]], powerRange, "pr")) + `
+    segBtns([...PERIODS, [182, "6 months"], [365, "12 months"]], powerRange, "pr")) + `
     <div class="grid g4">
-      <div class="card kpi tone-accent"><div class="l">Fleet total</div><div class="v">${fmtE(total)}</div><div class="s">${nMacs} Macs over ${powerRange === 1 ? "the last day" : `the last ${powerRange} days`}</div></div>
+      <div class="card kpi tone-accent"><div class="l">Fleet total</div><div class="v">${fmtE(total)}</div><div class="s">${nMacs} Macs over ${powerRange === 1 ? "the last 24 hours" : `the last ${powerRange} days`}</div></div>
       <div class="card kpi"><div class="l">Per Mac a day</div><div class="v">${fmtE(perMacDay || 0)}</div><div class="s">Average on the days each Mac was used</div></div>
       <div class="card kpi"><div class="l">Average draw</div><div class="v">${f1(avgW)}<small> W</small></div><div class="s">While in use</div></div>
       <div class="card kpi"><div class="l">A year at this rate</div><div class="v">${yearWh == null ? "–" : f0(kwh(yearWh))}<small> kWh</small></div><div class="s">≈ ${f0(kwh(yearWh || 0) * tariff)} at <input id="tariff" class="mini-in" type="number" step="0.1" min="0" value="${tariff}" aria-label="Price per kWh"> a kWh · ${f0(kwh(yearWh || 0) * co2)} kg CO₂ at <input id="co2" class="mini-in" type="number" step="0.05" min="0" value="${co2}" aria-label="kg CO2 per kWh"> kg/kWh</div></div>

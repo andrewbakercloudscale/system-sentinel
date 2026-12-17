@@ -15,14 +15,6 @@ const ndSource = s => s === "assistant" ? "AI assistant" : s === "app" ? "The pe
 const ndWho = r => r.person || r.mac_name || r.serial;
 const ndHref = r => `#netdiag/${encodeURIComponent(r.serial)}/${encodeURIComponent(r.stamp)}`;
 const ndSize = b => b == null ? "" : b >= 1048576 ? `${f1(b / 1048576)} MB` : `${f0(Math.max(1, b / 1024))} KB`;
-const ND_RANGES = [[7, "7 days"], [30, "30 days"], [90, "90 days"]];
-let ndRange = 30;
-try { ndRange = +(localStorage.getItem("ndRange") || 30) || 30; } catch { }
-const ndRangeSeg = () => `<div class="seg period" role="group" aria-label="Period">${ND_RANGES.map(([d, l]) => `<button data-ndrange="${d}" class="${ndRange === d ? "on" : ""}">${l}</button>`).join("")}</div>`;
-document.addEventListener("click", e => {
-  const b = e.target.closest("[data-ndrange]");
-  if (b && !b.classList.contains("on")) { ndRange = +b.dataset.ndrange; try { localStorage.setItem("ndRange", ndRange); } catch { } route(); }
-});
 
 // A link that downloads the report or the capture: asked for when clicked, so it is never stale
 // (the API signs it for 5 minutes; answers kept in the browser would outlive it).
@@ -55,14 +47,14 @@ const ndCols = (withWho = true) => [
 ];
 
 async function netdiagView(filter = "") {
-  const j = await api("netdiag", { range: ndRange });
+  const j = await api("netdiag", { range: state.days });
   const all = j.checks || [];
   const f = filter.toLowerCase();
   const rows = f ? all.filter(r => [r.person, r.mac_name, r.serial, r.headline, r.network].some(x => String(x || "").toLowerCase().includes(f))) : all;
   const macs = new Set(all.map(r => r.serial)).size, full = all.filter(r => r.has_capture).length, asst = all.filter(r => r.source === "assistant").length;
   const cut = j.meta && j.meta.total > j.meta.shown ? ` The newest ${f0(j.meta.shown)} of ${f0(j.meta.total)} are listed.` : "";
   view().innerHTML = pageHead(`Network diagnostics ${count(all.length)}`,
-    `Checks people ran with <b>Diagnose my network</b> in System Sentinel, in the last ${ndRange} days, newest first.${cut}`, ndRangeSeg()) +
+    `Checks people ran with <b>Diagnose my network</b> in System Sentinel, in ${periodText()}, newest first.${cut}`) +
     `<div class="card">${explain(`Each row is one check from one Mac: which app's connections were in trouble, to where, and how (no answer, reset, slow, data sent again). A <b>Light</b> check watches each app's connections and needs no admin rights. A <b>Full</b> check also records packet headers (never their contents) for a closer look, and can be downloaded for Wireshark. <b>Run by</b> says whether the person ran it, or their AI assistant did on their request. Click a row for the whole check.`,
       "When someone says \"Teams keeps dropping\" or \"the VPN is slow\", this is what their Mac saw at that moment: the app, the server and the kind of failure, so the call starts with evidence instead of questions.")}
       <div class="nd-kpis facts">

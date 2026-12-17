@@ -431,6 +431,13 @@ function setDays(d) {
   $("#days").value = d; route();
 }
 document.addEventListener("click", e => { const b = e.target.closest("[data-days]"); if (b && !b.classList.contains("on")) { b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); setDays(+b.dataset.days); } });
+// Menu groups: open on click (and on hover with a mouse); a click elsewhere or Escape closes them.
+document.addEventListener("click", e => {
+  const btn = e.target.closest("#tabs .tg-btn");
+  document.querySelectorAll("#tabs .tg.open").forEach(g => { if (!btn || g !== btn.parentElement) { g.classList.remove("open"); g.querySelector(".tg-btn").setAttribute("aria-expanded", "false"); } });
+  if (btn) { const g = btn.parentElement, o = g.classList.toggle("open"); btn.setAttribute("aria-expanded", String(o)); }
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") document.querySelectorAll("#tabs .tg.open").forEach(g => g.classList.remove("open")); });
 // Every page can be saved as a PDF of what it shows (report.js).
 const pdfBtn = `<details class="pdf-menu"><summary class="report-btn">Export to PDF <span aria-hidden="true">▾</span></summary><div class="menu-body">
   <button data-pdf="page"><b>This page</b><span>What this page shows, in full</span></button>
@@ -1420,6 +1427,12 @@ async function route(quiet = false) {
   DRILL.clear();   // the drill-downs of the page being left: drawn again with the new page
   const h = location.hash.slice(1) || "overview";
   document.querySelectorAll("#tabs a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + h.split("/")[0] || (h.startsWith("mac/") && a.getAttribute("href") === "#macs")));
+  // A group lights up, and names the page, when one of its pages is open.
+  document.querySelectorAll("#tabs .tg").forEach(g => {
+    const on = g.querySelector(".tg-body a.on"), btn = g.querySelector(".tg-btn");
+    g.classList.toggle("on", !!on); g.classList.remove("open"); btn.setAttribute("aria-expanded", "false");
+    btn.firstChild.textContent = (btn.dataset.name || (btn.dataset.name = btn.firstChild.textContent.trim())) + (on ? `: ${on.textContent}` : "") + " ";
+  });
   if (!quiet) view().innerHTML = loader();
   try {
     if (h === "overview") await overview();

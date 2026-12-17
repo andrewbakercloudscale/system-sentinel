@@ -13,19 +13,34 @@
   <nav id="tabs">
     <a href="#overview">Overview</a>
     <a href="#urgent" class="urgent-tab">Urgent Attention</a>
-    <a href="#calls">Call list</a>
-    <a href="#refresh" class="gs">Inventory &amp; ordering</a>
-    <a href="#issues">Issues</a>
-    <a href="#heat" class="gs">Heat map</a>
-    <a href="#network">Network</a>
-    <a href="#netdiag">Network checks</a>
-    <a href="#apps">Apps</a>
-    <a href="#processes">Processes</a>
-    <a href="#security">Security</a>
-    <a href="#power">Power</a>
-    <a href="#hardware">Mac types</a>
+    <div class="tg">
+      <button type="button" class="tg-btn" aria-haspopup="true" aria-expanded="false">Support <span class="caret" aria-hidden="true">▾</span></button>
+      <div class="tg-body" role="menu">
+        <a href="#calls">Call list</a>
+        <a href="#issues">Issues</a>
+        <a href="#macs">Investigate a person</a>
+      </div>
+    </div>
+    <div class="tg">
+      <button type="button" class="tg-btn" aria-haspopup="true" aria-expanded="false">Experience <span class="caret" aria-hidden="true">▾</span></button>
+      <div class="tg-body" role="menu">
+        <a href="#heat">Heat map</a>
+        <a href="#network">Network</a>
+        <a href="#netdiag">Network checks</a>
+        <a href="#apps">Apps</a>
+        <a href="#processes">Processes</a>
+      </div>
+    </div>
+    <div class="tg">
+      <button type="button" class="tg-btn" aria-haspopup="true" aria-expanded="false">Estate <span class="caret" aria-hidden="true">▾</span></button>
+      <div class="tg-body" role="menu">
+        <a href="#refresh">Inventory &amp; ordering</a>
+        <a href="#hardware">Mac types</a>
+        <a href="#security">Security</a>
+        <a href="#power">Power</a>
+      </div>
+    </div>
     <a href="#insights">Insights</a>
-    <a href="#macs" class="gs">Investigate a person</a>
   </nav>
   <div class="controls">
     <input id="search" type="search" placeholder="Find a person or serial" title="A name, a serial number or a support code" autocomplete="off" list="people">
