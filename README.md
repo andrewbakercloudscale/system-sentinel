@@ -135,6 +135,8 @@ straight to a bucket you own; nothing about your Macs is sent to anyone else.
 
 **Step-by-step setup guide: [cloudscale.consulting/system-sentinel/enterprise/](https://cloudscale.consulting/system-sentinel/enterprise/)**
 
+**Full rollout guide (AWS, MDM, security review, pilot checks): [web page](https://andrewbakercloudscale.github.io/system-sentinel/rollout-guide/), [PDF](https://andrewbakercloudscale.github.io/system-sentinel/rollout-guide/System-Sentinel-Rollout-Guide.pdf) and a [one-page MDM checklist](https://andrewbakercloudscale.github.io/system-sentinel/rollout-guide/checklist.html).**
+
 In short:
 
 1. **Deploy the console** with `metrics/setup-aws.sh --region R --ca-cert issuing-ca.pem`
