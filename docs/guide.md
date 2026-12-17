@@ -446,7 +446,7 @@ Is the connection healthy, and which app is using it.
 - **Wi-Fi test: strength and consistency:** pick 1, 5 or 15 minutes and **Start test** beside it. Once a
   second it reads the signal, noise and link speed and pings the router (the Wi-Fi alone, not
   the internet line); then it scans the networks around. You get **No problem** or
-  **Problem**, graphs of the signal and the router delay (drops and lost pings in red), a table
+  **Problem**, graphs of the signal and the router delay on green, amber and red bands with the limits marked and each reading coloured by its band (drops and lost pings as red lines), a table
   of strength, noise margin, steadiness, link speed, drops, roaming, delay, jitter and loss,
   the nearby networks by channel, and what to do. **Copy report** copies it as text.
 - **Route test (mtr):** for 1 minute up to an hour, loss, delay and jitter at every hop, a

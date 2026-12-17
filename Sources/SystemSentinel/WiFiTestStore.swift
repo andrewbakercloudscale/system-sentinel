@@ -198,57 +198,91 @@ struct WiFiTestCard: View {
     private func clock(_ s: Int) -> String { String(format: "%d:%02d", s / 60, s % 60) }
 }
 
-/// Signal and router delay, second by second; lost pings and drops in red. Also drawn in the PDF.
+/// Signal and router delay, second by second, on red, amber and green bands with the limits
+/// marked, each reading coloured by its band; drops and lost pings as red lines. Also in the PDF.
 struct WiFiTestCharts: View {
     let test: WiFiTest
     var printable = false
-    private let tint = Tab.network.color
+
+    static let green = Color(hex: "#16a34a")
+    static let amber = Color(hex: "#d97706")
+    static let red = Color(hex: "#dc2626")
+
+    static func signalColor(_ dBm: Int) -> Color { dBm >= -67 ? green : dBm >= -75 ? amber : red }
+    static func delayColor(_ ms: Double) -> Color { ms < 10 ? green : ms < 50 ? amber : red }
 
     var body: some View {
         let t = test
         let titleFont: Font = printable ? .system(size: 9, weight: .semibold) : .callout.weight(.semibold)
         let axisFont: Font = printable ? .system(size: 7) : .caption
+        let h: CGFloat = printable ? 110 : 130
+        let top = max(25, (t.samples.compactMap(\.routerMs).max() ?? 0) * 1.15)
         VStack(alignment: .leading, spacing: 6) {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Signal (dBm), higher is better").font(titleFont)
-                Chart {
-                    RectangleMark(yStart: .value("", -67), yEnd: .value("", -30)).foregroundStyle(Color(hex: "#16a34a").opacity(0.10))
-                    RectangleMark(yStart: .value("", -75), yEnd: .value("", -67)).foregroundStyle(Color(hex: "#d97706").opacity(0.10))
-                    RectangleMark(yStart: .value("", -95), yEnd: .value("", -75)).foregroundStyle(Color(hex: "#dc2626").opacity(0.10))
-                    ForEach(Array(t.samples.enumerated()), id: \.offset) { _, s in
-                        if let r = s.rssi {
-                            LineMark(x: .value("s", s.t), y: .value("dBm", r)).foregroundStyle(tint)
-                        } else {
-                            RuleMark(x: .value("s", s.t)).foregroundStyle(Color(hex: "#dc2626"))
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Signal strength (dBm)").font(titleFont)
+                    Chart {
+                        RectangleMark(yStart: .value("", -67), yEnd: .value("", -30)).foregroundStyle(Self.green.opacity(0.16))
+                        RectangleMark(yStart: .value("", -75), yEnd: .value("", -67)).foregroundStyle(Self.amber.opacity(0.18))
+                        RectangleMark(yStart: .value("", -95), yEnd: .value("", -75)).foregroundStyle(Self.red.opacity(0.16))
+                        RuleMark(y: .value("", -67)).foregroundStyle(Self.green).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        RuleMark(y: .value("", -75)).foregroundStyle(Self.red).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        ForEach(Array(t.samples.enumerated()), id: \.offset) { _, s in
+                            if let r = s.rssi {
+                                LineMark(x: .value("s", s.t), y: .value("dBm", r)).foregroundStyle(Color.primary.opacity(0.35))
+                                PointMark(x: .value("s", s.t), y: .value("dBm", r)).foregroundStyle(Self.signalColor(r)).symbolSize(printable ? 10 : 18)
+                            } else {
+                                RuleMark(x: .value("s", s.t)).foregroundStyle(Self.red).lineStyle(StrokeStyle(lineWidth: 2))
+                            }
                         }
                     }
+                    .chartYScale(domain: -95 ... -30)
+                    .chartXAxis { AxisMarks { AxisValueLabel().font(axisFont) } }
+                    .chartYAxis { AxisMarks(values: [-90, -75, -67, -50, -40]) { AxisGridLine(); AxisValueLabel().font(axisFont) } }
+                    .frame(height: h)
+                    legend([(Self.green, "Good: -67 dBm or stronger"), (Self.amber, "Fair: -75 to -67"), (Self.red, "Weak: below -75, or dropped")])
                 }
-                .chartYScale(domain: -95 ... -30)
-                .chartXAxis { AxisMarks { AxisValueLabel().font(axisFont) } }
-                .chartYAxis { AxisMarks(values: [-90, -75, -67, -55, -40]) { AxisGridLine(); AxisValueLabel().font(axisFont) } }
-                .frame(height: printable ? 110 : 120)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Delay to the router (ms), lower is better").font(titleFont)
-                let top = max(20, (t.samples.compactMap(\.routerMs).max() ?? 20) * 1.1)
-                Chart {
-                    ForEach(Array(t.samples.enumerated()), id: \.offset) { _, s in
-                        if let ms = s.routerMs {
-                            BarMark(x: .value("s", s.t), y: .value("ms", ms), width: 2).foregroundStyle(ms >= 100 ? Color(hex: "#d97706") : tint)
-                        } else if t.router != nil {
-                            RuleMark(x: .value("s", s.t)).foregroundStyle(Color(hex: "#dc2626"))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Delay to the router (ms)").font(titleFont)
+                    Chart {
+                        RectangleMark(yStart: .value("", 0), yEnd: .value("", 10)).foregroundStyle(Self.green.opacity(0.16))
+                        RectangleMark(yStart: .value("", 10), yEnd: .value("", min(50, top))).foregroundStyle(Self.amber.opacity(0.18))
+                        RuleMark(y: .value("", 10)).foregroundStyle(Self.green).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        if top > 50 {
+                            RectangleMark(yStart: .value("", 50), yEnd: .value("", top)).foregroundStyle(Self.red.opacity(0.16))
+                            RuleMark(y: .value("", 50)).foregroundStyle(Self.red).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        }
+                        ForEach(Array(t.samples.enumerated()), id: \.offset) { _, s in
+                            if let ms = s.routerMs {
+                                BarMark(x: .value("s", s.t), y: .value("ms", ms), width: 2).foregroundStyle(Self.delayColor(ms))
+                            } else if t.router != nil {
+                                RuleMark(x: .value("s", s.t)).foregroundStyle(Self.red).lineStyle(StrokeStyle(lineWidth: 2))
+                            }
                         }
                     }
+                    .chartYScale(domain: 0...top)
+                    .chartXAxis { AxisMarks { AxisValueLabel().font(axisFont) } }
+                    .chartYAxis { AxisMarks(values: [0, 10, 20, 50, 100, 200, 500].filter { $0 <= top }) { AxisGridLine(); AxisValueLabel().font(axisFont) } }
+                    .frame(height: h)
+                    legend([(Self.green, "Quick: under 10 ms"), (Self.amber, "Slow at times: 10 to 50"), (Self.red, "Slow: 50+, or lost")])
                 }
-                .chartYScale(domain: 0...top)
-                .chartXAxis { AxisMarks { AxisValueLabel().font(axisFont) } }
-                .chartYAxis { AxisMarks { AxisGridLine(); AxisValueLabel().font(axisFont) } }
-                .frame(height: printable ? 110 : 120)
             }
+            Text("Seconds along the bottom. Each reading is coloured by its band; a full-height red line means the Wi-Fi dropped or a ping to the router was lost.")
+                .font(printable ? .system(size: 8.5) : .callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        Text("Seconds along the bottom. Green band: good signal; red lines: Wi-Fi dropped or a ping was lost.")
-            .font(printable ? .system(size: 8.5) : .callout).foregroundStyle(.secondary)
+    }
+
+    private func legend(_ items: [(Color, String)]) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { ForEach(Array(items.enumerated()), id: \.offset) { _, i in key(i.0, i.1) } }
+            VStack(alignment: .leading, spacing: 2) { ForEach(Array(items.enumerated()), id: \.offset) { _, i in key(i.0, i.1) } }
+        }
+    }
+
+    private func key(_ c: Color, _ s: String) -> some View {
+        HStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 2).fill(c).frame(width: 10, height: 10)
+            Text(s).font(printable ? .system(size: 8, weight: .medium) : .callout.weight(.medium)).fixedSize()
         }
     }
 }
