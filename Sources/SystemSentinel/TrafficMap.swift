@@ -242,7 +242,7 @@ struct ContactsPanel: View {
                             Circle().fill(TrafficMap.color(Contacts.MapKind(d))).frame(width: 9, height: 9)
                             Text(apps(d)).font(.callout.weight(.semibold))
                             Image(systemName: "arrow.right").font(.callout.weight(.bold)).foregroundStyle(.secondary)
-                            Text(names[d.ip].map { "\($0) (\(d.ip))" } ?? d.ip).font(.callout.monospaced()).textSelection(.enabled)
+                            Text(label(d.ip)).font(.callout.monospaced()).textSelection(.enabled)
                         }
                         Text(d.reasons.joined(separator: " · ")).font(.callout.weight(.semibold)).foregroundStyle(TrafficMap.color(Contacts.MapKind(d)))
                         Text("\(GeoIP.countryName(d.place?.country)) · \(d.place?.asn.map { "AS\($0) " } ?? "")\(d.place?.network ?? "unknown owner") · \(ReportDocument.bytes(d.bytes))"
@@ -346,6 +346,20 @@ struct ContactsPanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// The address with its name. The Network tab's names already end in "(address)", and an
+    /// address without a name is stored as "".
+    private func label(_ ip: String) -> String {
+        guard let n = names[ip]?.trimmingCharacters(in: .whitespaces), !n.isEmpty else { return ip }
+        return n.contains(ip) ? n : "\(n) (\(ip))"
+    }
+
+    /// The Network tab counts data per minute, not connections: say when the address was used instead.
+    private func seen(_ d: Contacts.Destination) -> String {
+        let f = DateFormatter(); f.dateFormat = "HH:mm"
+        let a = f.string(from: d.first), b = f.string(from: d.last)
+        return a == b ? "used at \(a)" : "used \(a)–\(b)"
+    }
+
     /// Under an opened row: each address, its name, the apps that used it, ports and data.
     private func addressList(_ list: [Contacts.Destination], tint: Color) -> some View {
         let shown = list.sorted { $0.bytes > $1.bytes }
@@ -354,14 +368,14 @@ struct ContactsPanel: View {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
                         if d.concern { Circle().fill(TrafficMap.color(Contacts.MapKind(d))).frame(width: 7, height: 7) }
-                        Text(names[d.ip].map { "\($0) (\(d.ip))" } ?? d.ip)
+                        Text(label(d.ip))
                             .font(.callout.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 4)
                         Text(d.bytes == 0 ? "none" : ReportDocument.bytes(d.bytes)).font(.callout.weight(.semibold)).monospacedDigit()
                     }
                     Text([apps(d).isEmpty ? nil : apps(d),
                           d.ports.isEmpty ? nil : "port\(d.ports.count == 1 ? "" : "s") \(d.ports.prefix(4).map(String.init).joined(separator: ", "))",
-                          "\(d.connections) connection\(d.connections == 1 ? "" : "s")",
+                          d.connections > 0 ? "\(d.connections) connection\(d.connections == 1 ? "" : "s")" : seen(d),
                           d.failed > 0 ? "\(d.failed) no answer" : nil,
                           d.place?.network].compactMap { $0 }.joined(separator: " · "))
                         .font(.callout).foregroundStyle(.secondary).lineLimit(2)

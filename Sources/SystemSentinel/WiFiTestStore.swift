@@ -19,6 +19,14 @@ final class WiFiTestStore: ObservableObject {
     @Published private(set) var failed: String?
     @AppStorage("wifiTestDuration.v2") var duration = "2 min"
     private var generation = 0
+    /// The always-on graph: the last two minutes, read once a second while the Wi-Fi card is on
+    /// screen and no test runs. Not recorded: a test, or Run All Tests, records into the report.
+    @Published private(set) var live = WiFiTest()
+    private var liveViewers = 0
+    private var liveGen = 0
+    static let liveWindow = 120.0
+    /// Live readings count seconds from here, so a pause (a test, the tab closed) leaves a gap.
+    private let liveEpoch = Date()
 
     static let durations = ["1 min", "2 min", "5 min", "15 min"]
     static func seconds(_ d: String) -> Int { d == "1 min" ? 60 : d == "5 min" ? 300 : d == "15 min" ? 900 : 120 }
@@ -63,20 +71,7 @@ final class WiFiTestStore: ObservableObject {
         for n in 0..<seconds {
             guard await MainActor.run(body: { self.generation == gen }) else { return }
             let tick = Date()
-            async let ping: Double? = gateway.flatMap { g in
-                let p = CheckParse.ping(sh("/sbin/ping", ["-c", "1", "-t", "1", g], timeout: 2))
-                return (p?.loss ?? 100) < 100 ? p?.avg : nil
-            }
-            let i = CWWiFiClient.shared().interface(withName: iface)
-            let on = i.map { $0.powerOn() && $0.rssiValue() != 0 } ?? false
-            let ch = on ? i?.wlanChannel() : nil
-            let band: Double? = {
-                switch ch?.channelBand { case .band2GHz: 2.4; case .band5GHz: 5; case .band6GHz: 6; default: nil }
-            }()
-            let ms = await ping
-            let s = WiFiSample(t: Date().timeIntervalSince(t0), rssi: on ? i?.rssiValue() : nil, noise: on ? i?.noiseMeasurement() : nil,
-                               txRate: on ? i?.transmitRate() : nil, channel: ch?.channelNumber, band: band,
-                               bssid: on ? i?.bssid() : nil, routerMs: ms)
+            let s = await Self.sample(iface: iface, gateway: gateway, since: t0)
             let more = await MainActor.run { () -> Bool in
                 guard self.generation == gen else { return false }
                 self.test?.samples.append(s)
@@ -90,6 +85,57 @@ final class WiFiTestStore: ObservableObject {
             guard self.generation == gen else { return }
             self.running = false
             self.scan(gen: gen)
+        }
+    }
+
+    /// One second's reading: the radio from CoreWLAN and one ping to the router.
+    private nonisolated static func sample(iface: String, gateway: String?, since t0: Date) async -> WiFiSample {
+        async let ping: Double? = gateway.flatMap { g in
+            let p = CheckParse.ping(sh("/sbin/ping", ["-c", "1", "-t", "1", g], timeout: 2))
+            return (p?.loss ?? 100) < 100 ? p?.avg : nil
+        }
+        let i = CWWiFiClient.shared().interface(withName: iface)
+        let on = i.map { $0.powerOn() && $0.rssiValue() != 0 } ?? false
+        let ch = on ? i?.wlanChannel() : nil
+        let band: Double? = {
+            switch ch?.channelBand { case .band2GHz: 2.4; case .band5GHz: 5; case .band6GHz: 6; default: nil }
+        }()
+        let ms = await ping
+        return WiFiSample(t: Date().timeIntervalSince(t0), rssi: on ? i?.rssiValue() : nil, noise: on ? i?.noiseMeasurement() : nil,
+                          txRate: on ? i?.transmitRate() : nil, channel: ch?.channelNumber, band: band,
+                          bssid: on ? i?.bssid() : nil, routerMs: ms)
+    }
+
+    /// The card came on screen or went away: the live graph reads only while someone looks.
+    func watchLive(_ on: Bool) {
+        liveViewers = max(0, liveViewers + (on ? 1 : -1))
+        liveGen += 1
+        guard liveViewers > 0, let w = NetworkStore.readWiFi() else { return }
+        let gen = liveGen
+        let iface = w.interface
+        if live.ssid != w.info.ssid { live = WiFiTest(ssid: w.info.ssid, router: nil, width: w.info.width) }
+        Task.detached(priority: .utility) { await self.liveLoop(iface: iface, gen: gen) }
+    }
+
+    private nonisolated func liveLoop(iface: String, gen: Int) async {
+        let router = sh("/usr/sbin/ipconfig", ["getoption", iface, "router"], timeout: 3).trimmingCharacters(in: .whitespacesAndNewlines)
+        let gateway = router.isEmpty || router.contains(" ") ? nil : router
+        await MainActor.run { if self.liveGen == gen { self.live.router = gateway } }
+        let t0 = await MainActor.run { self.liveEpoch }
+        while await MainActor.run(body: { self.liveGen == gen }) {
+            let tick = Date()
+            // A test reads the same radio once a second already: the live graph waits.
+            if await MainActor.run(body: { !self.running }) {
+                let s = await Self.sample(iface: iface, gateway: gateway, since: t0)
+                await MainActor.run {
+                    guard self.liveGen == gen else { return }
+                    self.live.samples.append(s)
+                    let cut = s.t - Self.liveWindow
+                    if let f = self.live.samples.first, f.t < cut { self.live.samples.removeAll { $0.t < cut } }
+                }
+            }
+            let wait = 1 - Date().timeIntervalSince(tick)
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
         }
     }
 
@@ -139,6 +185,7 @@ struct WiFiTestCard: View {
                 Label("Wait until the test is complete: the report is ready when it finishes.", systemImage: "hourglass")
                     .font(.callout.weight(.semibold)).foregroundStyle(Color(hex: "#d97706"))
             }
+            if !store.running { liveGraph }
             if let t = store.test, !t.samples.isEmpty {
                 if store.running {
                     Text("Measuring once a second: stay where you normally work and use the Mac as usual.")
@@ -147,7 +194,12 @@ struct WiFiTestCard: View {
                     let v = t.verdict()
                     InsightVerdictView(ok: v.ok, text: v.text)
                 }
-                WiFiTestCharts(test: t)
+                if store.running {
+                    WiFiTestCharts(test: t, xRange: 0 ... Double(store.planned))
+                } else {
+                    Text("Last test\(store.started.map { ", " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "")").font(.callout.weight(.bold))
+                    WiFiTestCharts(test: t)
+                }
                 ForEach(Array(t.tables().enumerated()), id: \.offset) { _, tb in InsightTableView(table: tb) }
                 if store.scanning {
                     Label("Scanning the networks around…", systemImage: "antenna.radiowaves.left.and.right").font(.callout).foregroundStyle(.secondary)
@@ -166,6 +218,31 @@ struct WiFiTestCard: View {
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    /// Always on: the signal now, the last two minutes. Run a test to record it into the report.
+    @ViewBuilder
+    private var liveGraph: some View {
+        let l = store.live
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Circle().fill(WiFiTestCharts.green).frame(width: 8, height: 8)
+                Text("Live now\(l.ssid.map { " on \($0)" } ?? ""): the last 2 minutes").font(.callout.weight(.bold))
+                if let r = l.samples.last?.rssi {
+                    Text("\(r) dBm").font(.callout.weight(.bold)).monospacedDigit().foregroundStyle(WiFiTestCharts.signalColor(r))
+                }
+            }
+            if l.samples.isEmpty {
+                Text("Reading the Wi-Fi…").font(.callout).foregroundStyle(.secondary)
+            } else {
+                let end = max(l.samples.last?.t ?? 0, WiFiTestStore.liveWindow)
+                WiFiTestCharts(test: l, xRange: end - WiFiTestStore.liveWindow ... end, agoFrom: end)
+            }
+            Text("Shown, not recorded. Start test, or Run All Tests, records the Wi-Fi into the report.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+        .onAppear { store.watchLive(true) }
+        .onDisappear { store.watchLive(false) }
     }
 
     @ViewBuilder
@@ -207,6 +284,11 @@ struct WiFiTestCard: View {
 /// marked, each reading coloured by its band; drops and lost pings as red lines. Also in the PDF.
 struct WiFiTestCharts: View {
     let test: WiFiTest
+    /// While a test runs (or before one), the whole planned length along the bottom, so the
+    /// graph fills in from left to right instead of stretching.
+    var xRange: ClosedRange<Double>? = nil
+    /// The live graph: seconds before now along the bottom, instead of seconds since the start.
+    var agoFrom: Double? = nil
     var printable = false
 
     static let green = Color(hex: "#16a34a")
@@ -221,6 +303,7 @@ struct WiFiTestCharts: View {
         let titleFont: Font = printable ? .system(size: 9, weight: .semibold) : .callout.weight(.semibold)
         let axisFont: Font = printable ? .system(size: 7) : .caption
         let h: CGFloat = printable ? 110 : 130
+        let xr = xRange ?? 0 ... max(t.samples.last?.t ?? 0, 10)
         let top = max(25, (t.samples.compactMap(\.routerMs).max() ?? 0) * 1.15)
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 12) {
@@ -242,7 +325,8 @@ struct WiFiTestCharts: View {
                         }
                     }
                     .chartYScale(domain: -95 ... -30)
-                    .chartXAxis { AxisMarks { AxisValueLabel().font(axisFont) } }
+                    .chartXScale(domain: xr)
+                    .chartXAxis { xAxis(axisFont) }
                     .chartYAxis { AxisMarks(values: [-90, -75, -67, -50, -40]) { AxisGridLine(); AxisValueLabel().font(axisFont) } }
                     .frame(height: h)
                     legend([(Self.green, "Good: -67 dBm or stronger"), (Self.amber, "Fair: -75 to -67"), (Self.red, "Weak: below -75, or dropped")])
@@ -266,7 +350,8 @@ struct WiFiTestCharts: View {
                         }
                     }
                     .chartYScale(domain: 0...top)
-                    .chartXAxis { AxisMarks { AxisValueLabel().font(axisFont) } }
+                    .chartXScale(domain: xr)
+                    .chartXAxis { xAxis(axisFont) }
                     .chartYAxis { AxisMarks(values: [0, 10, 20, 50, 100, 200, 500].filter { $0 <= top }) { AxisGridLine(); AxisValueLabel().font(axisFont) } }
                     .frame(height: h)
                     legend([(Self.green, "Quick: under 10 ms"), (Self.amber, "Slow at times: 10 to 50"), (Self.red, "Slow: 50+, or lost")])
@@ -274,6 +359,19 @@ struct WiFiTestCharts: View {
             }
             Text("Seconds along the bottom. Each reading is coloured by its band; a full-height red line means the Wi-Fi dropped or a ping to the router was lost.")
                 .font(printable ? .system(size: 8.5) : .callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func xAxis(_ font: Font) -> some AxisContent {
+        AxisMarks { v in
+            AxisValueLabel {
+                if let end = agoFrom, let x = v.as(Double.self) {
+                    let ago = Int((end - x).rounded())
+                    Text(ago <= 0 ? "now" : "-\(ago)s").font(font)
+                } else if let x = v.as(Double.self) {
+                    Text("\(Int(x))").font(font)
+                }
+            }
         }
     }
 

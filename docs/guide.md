@@ -486,8 +486,10 @@ Is the connection healthy, and which app is using it.
   provider or network rewriting failed lookups); a sign-in page in the way (hotel and airport
   Wi-Fi); and the **Work name to check** from Settings, which only resolves on the office
   network or VPN. **Map a name…** opens the [DNS map](#dns-map).
-- **Wi-Fi test: strength and consistency:** pick 1, 2, 5 or 15 minutes (2 by default) and **Start test** on the
-  right. Once a second it reads the signal, noise and link speed and pings the router (the
+- **Wi-Fi test: strength and consistency:** a **Live now** graph of the signal and the router
+  delay over the last 2 minutes is always shown while the card is on screen; it is not recorded.
+  To record the Wi-Fi into the report, pick 1, 2, 5 or 15 minutes (2 by default) and **Start test** on the
+  right, or use **Run All Tests**. Once a second it reads the signal, noise and link speed and pings the router (the
   Wi-Fi alone, not the internet line); then it scans the networks around. You get **No
   problem** or **Problem**, graphs of the signal and the router delay on green, amber and red
   bands with the limits marked and each reading coloured by its band (drops and lost pings as
