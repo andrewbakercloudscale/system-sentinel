@@ -124,6 +124,7 @@ struct WiFiTestCard: View {
                 ChipPicker(options: WiFiTestStore.durations, selection: $store.duration, color: tint)
                     .disabled(store.running)
                     .tip("Longer tests catch drops and swings that come and go. Stay where you normally work.")
+                startStop
                 Spacer()
             }
             if let f = store.failed {
@@ -173,13 +174,18 @@ struct WiFiTestCard: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
             }
             .tip("Copy the results as text, for IT or whoever set up the Wi-Fi")
-            if store.running {
-                RowButton(title: "Stop  \(clock(store.elapsed)) / \(clock(store.planned))", symbol: "stop.fill", color: Theme.heat(100), filled: true) { store.stop() }
-                    .tip("Stop now and judge what was measured")
-            } else {
-                RowButton(title: store.test == nil ? "Start" : "Run again", symbol: "play.fill", color: tint, filled: true) { store.start() }
-                    .tip("Measure the Wi-Fi once a second for \(store.duration)")
-            }
+        }
+    }
+
+    /// Start, or Stop with the time run: beside the duration it runs for.
+    @ViewBuilder
+    private var startStop: some View {
+        if store.running {
+            RowButton(title: "Stop  \(clock(store.elapsed)) / \(clock(store.planned))", symbol: "stop.fill", color: Theme.heat(100), filled: true) { store.stop() }
+                .tip("Stop now and judge what was measured")
+        } else {
+            RowButton(title: store.test == nil ? "Start test" : "Run again", symbol: "play.fill", color: tint, filled: true) { store.start() }
+                .tip("Measure the Wi-Fi once a second for \(store.duration)")
         }
     }
 

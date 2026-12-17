@@ -443,7 +443,7 @@ Is the connection healthy, and which app is using it.
 - **DNS doctor** (every 10 minutes): whether names resolve, how fast, a sign-in page in the
   way (hotel and airport Wi-Fi), and the **Work name to check** from Settings, which only
   resolves on the office network or VPN. **DNS map** shows where a name really goes.
-- **Wi-Fi test: strength and consistency:** pick 1, 5 or 15 minutes and **Start**. Once a
+- **Wi-Fi test: strength and consistency:** pick 1, 5 or 15 minutes and **Start test** beside it. Once a
   second it reads the signal, noise and link speed and pings the router (the Wi-Fi alone, not
   the internet line); then it scans the networks around. You get **No problem** or
   **Problem**, graphs of the signal and the router delay (drops and lost pings in red), a table
