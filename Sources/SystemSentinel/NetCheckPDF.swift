@@ -33,12 +33,13 @@ enum NetCheckPDF {
 
     static func write(_ store: NetWatchStore, network: NetworkStore? = nil, title heading: String = "Network fault report", to url: URL) throws {
         let parsed = ReportParser.parse(store.report)
-        // The flowing part: findings, routes, capture, then each graph's table.
-        var blocks: [AnyView] = parsed.blocks.map { AnyView(BlockView(block: $0)) }
+        // The summary and the short sections first (with the Network tab: findings at a glance, what
+        // to do, Wi-Fi test, findings, DNS, speed, HTTPS); then the check's problems and routes;
+        // the long connection tables last.
+        var blocks: [AnyView] = network.map { NetworkHealthPDF.Content.blocks($0, check: store) } ?? []
+        blocks += parsed.blocks.map { AnyView(BlockView(block: $0)) }
         blocks.append(AnyView(SectionHeading(title: "Connections behind each graph", note: "The same tables as clicking each graph in the app, most relevant first.")))
         for m in NetWatch.Metric.allCases { blocks += ConnTable.blocks(store, m) }
-        // The rest of the Network tab: findings, Wi-Fi and the Wi-Fi test, DNS, speed, HTTPS.
-        if let network { blocks += NetworkHealthPDF.Content.blocks(network, withCheck: true) }
 
         // Pack the blocks into pages by their measured height.
         var pages: [[AnyView]] = [[]]
@@ -415,7 +416,7 @@ enum ReportParser {
                 while i < lines.count, let first = lines[i].trimmingCharacters(in: .whitespaces).first, first.isNumber {
                     var cols = lines[i].split(separator: " ", omittingEmptySubsequences: true).map(String.init)
                     // A host with spaces in it: fold the extra words back into the host column.
-                    while cols.count > head.count { cols[1] += " " + cols.remove(at: 2) }
+                    while cols.count > max(head.count, 2) { cols[1] += " " + cols.remove(at: 2) }
                     rows.append(cols)
                     i += 1
                 }

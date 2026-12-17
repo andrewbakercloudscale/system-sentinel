@@ -285,9 +285,68 @@ enum NetworkHealthPDF {
             return InsightTable(title: "At a glance", columns: ["Check", "Result", "Verdict"], rows: rows)
         }
 
-        /// `withCheck`: added to a network check's report, which already has its route tests and
-        /// connections, so those are left out here and the cover's summary comes first.
-        static func blocks(_ store: NetworkStore, withCheck: Bool = false) -> [AnyView] {
+        /// With `check`: the network check's report, which already has its route tests and
+        /// connections (they follow, at the end), so those are left out here.
+        static func mark(_ t: Insight.Tone) -> String {
+            switch t { case .critical: "✗ Problem"; case .warning: "! Check"; case .info: "✓ Note"; case .good: "✓ Good" }
+        }
+
+        /// One line per area: Wi-Fi test, Wi-Fi now, the check's connections, every finding, DNS,
+        /// speed and secure traffic; problems first.
+        static func summaryTable(_ store: NetworkStore, check: NetWatchStore?) -> InsightTable {
+            var rows: [(rank: Int, row: [String])] = []
+            let wifi = WiFiTestStore.shared
+            if let t = wifi.test, !t.samples.isEmpty, !wifi.running {
+                let v = t.verdict()
+                rows.append((v.ok ? 0 : 2, ["Wi-Fi test (\(t.samples.count) s)", v.text, v.ok ? "✓ No problem" : "✗ Problem"]))
+            } else if let w = store.link.wifi {
+                let q = w.quality
+                rows.append((q >= .good ? 0 : q == .fair ? 1 : 2, ["Wi-Fi now", "\(q.label) signal: \(w.rssi) dBm, \(w.snr) dB above the noise", (q >= .good ? "✓ " : q == .fair ? "! " : "✗ ") + q.label]))
+            }
+            if let c = check, c.phase == .done {
+                let tr = c.watch.troubles
+                var apps: [String] = []
+                for t in tr where !apps.contains(t.process) { apps.append(t.process) }
+                let shown = apps.prefix(4).joined(separator: ", ") + (apps.count > 4 ? " and \(apps.count - 4) more" : "")
+                rows.append((tr.isEmpty ? 0 : 1, ["Connections during the check",
+                    tr.isEmpty ? "Every connection behaved normally" : "\(tr.count) app-to-server connection\(tr.count == 1 ? "" : "s") had trouble: \(shown)",
+                    tr.isEmpty ? "✓ None" : "! \(tr.count) to review"]))
+            }
+            for i in store.insights {
+                rows.append((i.tone == .critical ? 2 : i.tone == .warning ? 1 : 0, [i.title, i.verdict?.text ?? i.detail, mark(i.tone)]))
+            }
+            if let d = store.dns {
+                let bad = d.main.filter { !$0.ok }.map(\.address)
+                let slow = d.main.filter { $0.ok && ($0.ms ?? 0) >= 300 }.map(\.address)
+                let fails = store.dnsHistory.failures(since: Date().addingTimeInterval(-86_400))
+                let text = !bad.isEmpty ? "Not answering: " + bad.joined(separator: ", ")
+                    : !slow.isEmpty ? "Slow: " + slow.joined(separator: ", ") : "All \(d.main.count) server\(d.main.count == 1 ? "" : "s") answer quickly"
+                rows.append((!bad.isEmpty ? 2 : (!slow.isEmpty || fails > 0) ? 1 : 0,
+                             ["Name lookups (DNS)", text + (fails > 0 ? "; \(fails) failed lookup\(fails == 1 ? "" : "s") in 24 hours" : ""),
+                              !bad.isEmpty ? "✗ Problem" : (!slow.isEmpty || fails > 0) ? "! Check" : "✓ Good"]))
+            }
+            if let s = store.speed {
+                rows.append((0, ["Speed test", "\(SpeedResult.mbps(s.down)) down, \(SpeedResult.mbps(s.up)) up", "✓ Measured"]))
+            }
+            if let i = store.inspection {
+                rows.append((i.intercepted ? 1 : 0, ["Secure traffic (HTTPS)", i.intercepted ? "Re-signed by \(i.root)" : "Not inspected", i.intercepted ? "! Inspected" : "✓ Private"]))
+            }
+            let ordered = rows.enumerated().sorted { ($0.element.rank, -$0.offset) > ($1.element.rank, -$1.offset) }.map(\.element.row)
+            return InsightTable(title: "Findings at a glance", columns: ["Area", "What was found", "Verdict"], rows: ordered)
+        }
+
+        /// What to do, from the Wi-Fi test and every warning, without repeats; at most 6.
+        static func summarySteps(_ store: NetworkStore) -> [String] {
+            var out: [String] = []
+            let wifi = WiFiTestStore.shared
+            if let t = wifi.test, !t.samples.isEmpty, !wifi.running { out += t.verdict().steps }
+            for i in store.insights.filter({ $0.tone >= .warning }).sorted(by: { $0.tone > $1.tone }) { out += i.steps.prefix(2) }
+            var seen = Set<String>()
+            return Array(out.filter { seen.insert($0).inserted }.prefix(6))
+        }
+
+        static func blocks(_ store: NetworkStore, check: NetWatchStore? = nil) -> [AnyView] {
+            let withCheck = check != nil
             var b: [AnyView] = []
             func head(_ t: String, _ note: String? = nil) { b.append(AnyView(P.SectionHeading(title: t, note: note))) }
             func table(_ t: InsightTable) {
@@ -301,20 +360,12 @@ enum NetworkHealthPDF {
                 }
             }
 
-            if withCheck {
-                head("Network health", "The rest of the Network tab when the report was made: the at-a-glance checks, every finding, Wi-Fi, DNS, speed and secure traffic.")
-                table(connection(store))
-                table(glance(store))
-            }
-            // Findings
-            let sorted = store.insights.sorted { $0.tone > $1.tone }
-            head("Findings", sorted.isEmpty ? "Nothing to report: every check on the connection passed." : "Everything the Network tab found, most serious first, with the figures behind it and what to do.")
-            for i in sorted {
-                b.append(AnyView(Finding(insight: i)))
-                if let v = i.verdict { b.append(AnyView(Verdict(ok: v.ok, text: v.text))) }
-                for t in i.tables { table(t) }
-                if !i.steps.isEmpty { b.append(AnyView(Steps(steps: i.steps))) }
-            }
+            // Summary first: every finding in one table and what to do, then the detail behind it.
+            head("Summary of findings", "Each check in one line, worst first. The detail behind each follows; the long connection tables are at the end.")
+            table(summaryTable(store, check: check))
+            let todo = summarySteps(store)
+            if !todo.isEmpty { b.append(AnyView(Steps(steps: todo))) }
+            table(glance(store))
 
             // Wi-Fi
             let wifi = WiFiTestStore.shared
@@ -339,6 +390,16 @@ enum NetworkHealthPDF {
                 if !v.steps.isEmpty { b.append(AnyView(Steps(steps: v.steps))) }
             } else {
                 b.append(AnyView(Para(text: "No Wi-Fi test was run. For strength and consistency over time, run one on the Network tab (Wi-Fi test: strength and consistency) and export again.", muted: true)))
+            }
+
+            // Findings
+            let sorted = store.insights.sorted { $0.tone > $1.tone }
+            head("Network findings", sorted.isEmpty ? "Nothing to report: every check on the connection passed." : "Everything the Network tab found, most serious first, with the figures behind it and what to do.")
+            for i in sorted {
+                b.append(AnyView(Finding(insight: i)))
+                if let v = i.verdict { b.append(AnyView(Verdict(ok: v.ok, text: v.text))) }
+                for t in i.tables { table(t) }
+                if !i.steps.isEmpty { b.append(AnyView(Steps(steps: i.steps))) }
             }
 
             // DNS
