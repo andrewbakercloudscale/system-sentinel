@@ -200,7 +200,10 @@ private struct NetworkHero: View {
                     .font(.system(size: 30, weight: .semibold)).foregroundStyle(.white).frame(width: 56)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verdict(tone)).font(.title3.weight(.bold)).foregroundStyle(.white)
-                    Text(summary).font(.callout).foregroundStyle(.white.opacity(0.92)).lineLimit(2)
+                    Text(summary).font(.callout).foregroundStyle(.white.opacity(0.92))
+                        // Always two lines tall: the connection count changes each refresh, and a
+                        // summary rewrapping from one line to two moved the page while scrolling.
+                        .lineLimit(2, reservesSpace: true)
                 }
                 Spacer()
                 HStack(spacing: 14) {
@@ -420,6 +423,7 @@ private struct AppDataChart: View {
     @ObservedObject var store: NetworkStore
     @AppStorage("network.appData.way") private var way = "Download"
     @AppStorage("network.appData.scope") private var scope = "Internet"
+    @State private var legendRows = 0
 
     /// The title says exactly what the bars are: which network, which direction.
     var title: String {
@@ -483,6 +487,11 @@ private struct AppDataChart: View {
                     }
                 }
                 .font(.caption)
+                // Rows only grow while the tab is open: an app dropping out of the top 10 every
+                // 10 s shrank the card by a line and moved the page under the reader's scroll.
+                .frame(minHeight: CGFloat(legendRows) * 18, alignment: .top)
+                .onAppear { legendRows = max(legendRows, (keys.count + 1) / 2) }
+                .onChange(of: keys.count) { _, n in legendRows = max(legendRows, (n + 1) / 2) }
                 Text("Per minute, \(way == "Upload" ? "sent" : way == "Both" ? "received and sent" : "received") by each app\(scope == "Local" ? " over local connections" : scope == "Internet" ? " over the internet" : ""). Local means this Mac, virtual machines and private addresses (home or office network, VPN). Read every 10 s, also while this tab is closed.")
                     .font(.caption).foregroundStyle(.secondary)
             }

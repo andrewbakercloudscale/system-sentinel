@@ -157,6 +157,9 @@ struct MenuView: View {
     /// True for a frame after a tab click: the tab lights up at once and its page, which can
     /// take a moment to build, follows on the next frame.
     @State private var switching = false
+    @State private var headerTwoRows = false
+    @State private var headerNeeds: CGFloat = 0
+    @State private var headerHas: CGFloat = 0
 
     static let width: CGFloat = 660
 
@@ -278,15 +281,35 @@ struct MenuView: View {
     }
 
     /// One row when everything fits; otherwise the figures move to a second row, so nothing
-    /// is squeezed or wrapped.
+    /// is squeezed or wrapped. The choice is sticky: the figures change width every second, and a
+    /// header flipping between one and two rows moved the page under the reader's scroll.
     private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { titleBlock; Spacer(minLength: 8); status; figures }
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) { titleBlock; Spacer(minLength: 8); status }
-                HStack(spacing: 8) { Spacer(minLength: 0); figures }
+        Group {
+            if headerTwoRows {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) { titleBlock; Spacer(minLength: 8); status }
+                    HStack(spacing: 8) { Spacer(minLength: 0); figures }
+                }
+            } else {
+                HStack(spacing: 10) { titleBlock; Spacer(minLength: 8); status; figures }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // The width one row needs, measured off screen, against the width there is.
+        .background(alignment: .topLeading) {
+            HStack(spacing: 10) { titleBlock; Spacer().frame(width: 8); status; figures }
+                .fixedSize().hidden().allowsHitTesting(false).accessibilityHidden(true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { headerNeeds = $0; placeHeader() }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { headerHas = $0; placeHeader() }
+    }
+
+    /// Two rows as soon as one would not fit; back to one only with room to spare (60 pt), so a
+    /// figure growing by a digit never flips it back and forth.
+    private func placeHeader() {
+        guard headerHas > 0, headerNeeds > 0 else { return }
+        if !headerTwoRows, headerNeeds > headerHas { headerTwoRows = true }
+        else if headerTwoRows, headerNeeds < headerHas - 60 { headerTwoRows = false }
     }
 
     private var titleBlock: some View {
@@ -1156,6 +1179,7 @@ enum IconWatch {
 
     static func start() {
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in Task { @MainActor in check() } }
+        timer?.tolerance = 5
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { check() }
         // Clicking the icon while the window is open brings the window to the front instead
         // of opening a second copy under the icon.
