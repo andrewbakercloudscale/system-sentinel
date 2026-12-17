@@ -242,6 +242,9 @@ spctl -a -vvv "/Applications/System Sentinel.app"        # expect "accepted", "N
       <tr><td><code>DisableExplain</code></td><td>Removes "Explain with ChatGPT"</td><td class="rec"><code>true</code></td><td>No process details go to an outside AI service</td></tr>
       <tr><td><code>DisablePublicDNSLookups</code></td><td>The DNS map asks only the Mac's own DNS servers: no 1.1.1.1, 8.8.8.8, DNS over HTTPS or root walk</td><td class="rec"><code>true</code></td><td>Internal names never go to public resolvers</td></tr>
       <tr><td><code>DisableISPLookup</code> (app 1.0.28+)</td><td><code>true</code> stops the internet provider lookup (ip.zscaler.com, 1.1.1.1, Team Cymru): no provider, AS number or public IP is sent. Other network rows still go</td><td class="rec"><code>false</code> (recommended)</td><td>Keeps the ISP performance page</td></tr>
+      <tr><td><code>DisableThreatListDownload</code> (app 1.0.30+)</td><td><code>true</code>: no daily threat list download (Tor relays, abuse.ch, Emerging Threats, Spamhaus DROP). The traffic map uses the lists built into the app</td><td class="rec"><code>false</code> (recommended)</td><td>Fresh lists daily. Only lists come in; no address the Mac talks to is ever sent out</td></tr>
+      <tr><td><code>ThreatListURL</code> (app 1.0.30+)</td><td>An <code>https://</code> plain text list of your own IPs or CIDR ranges, one per line. A match shows as "On your organisation's list"</td><td class="rec">Leave out <span class="tag dec">Your decision</span></td><td>Point it at your threat intel team's block list if they publish one</td></tr>
+      <tr><td><code>WatchCountries</code> (app 1.0.30+)</td><td>Two-letter country codes the traffic map marks as "Watched country". Default: BY, CU, IR, KP, RU, SY</td><td class="rec">Leave out <span class="tag dec">Your decision</span></td><td>Set your own list to match your security policy</td></tr>
       <tr><td><code>InternalDomains</code></td><td>Names under these domains are never sent to public DNS, on or off the VPN</td><td class="rec">Your internal DNS suffixes <span class="tag dec">Your decision</span></td><td>Belt and braces with the key above. Placeholders: <code>corp.example</code>, <code>example.internal</code></td></tr>
       <tr><td><code>DisableProcessControl</code></td><td>No Kill, Kill many, Force kill, Auto-kill, memory quit rules or lowering priority. Monitoring and alerts stay</td><td class="rec"><code>false</code> <span class="tag dec">Your decision</span></td><td>People can quit their own runaway apps. Set <code>true</code> for a read-only app</td></tr>
       <tr><td><code>DisableAdminActions</code></td><td>Nothing asks for the admin password: no root kills, purge, Low Power Mode, Checkup admin fixes, removing system startup items or sudo kill</td><td class="rec"><code>true</code></td><td>No privileged actions from the app</td></tr>
@@ -258,6 +261,7 @@ spctl -a -vvv "/Applications/System Sentinel.app"        # expect "accepted", "N
 &lt;key&gt;DisableExplain&lt;/key&gt;&lt;true/&gt;
 &lt;key&gt;DisablePublicDNSLookups&lt;/key&gt;&lt;true/&gt;
 &lt;key&gt;DisableISPLookup&lt;/key&gt;&lt;false/&gt;          &lt;!-- true: no provider or public IP sent --&gt;
+&lt;key&gt;DisableThreatListDownload&lt;/key&gt;&lt;false/&gt; &lt;!-- true: built-in threat lists only (1.0.30+) --&gt;
 &lt;key&gt;DisableAdminActions&lt;/key&gt;&lt;true/&gt;
 &lt;key&gt;DisableProcessControl&lt;/key&gt;&lt;false/&gt;
 &lt;key&gt;PacketCapture&lt;/key&gt;&lt;false/&gt;
@@ -310,6 +314,19 @@ spctl -a -vvv "/Applications/System Sentinel.app"        # expect "accepted", "N
   <ul>
     <li><b>Where it shows when blocked.</b> The console's ISP performance page has a card "Why a Mac may have no provider": the rules above, how many Macs sent network readings but no provider, the likely reason for each (app too old, or the lookup blocked) and a list of those Macs. The fleet MCP's <code>isp_performance</code> answer carries the same list. On the Mac, Settings → Fleet metrics and "See what is sent" say which step failed and which rule to add (app 1.0.29+).</li>
     <li>Behind Zscaler, a Mac whose ip.zscaler.com page names only Zscaler's own address sends no provider for that network. That is by design.</li>
+  </ul>
+  <h3>Network rules for the threat lists (app 1.0.30+)</h3>
+  <table>
+    <thead><tr><th style="width:38%">Allow (HTTPS, once a day)</th><th style="width:32%">Why</th><th style="width:30%">If blocked</th></tr></thead>
+    <tbody>
+      <tr><td><code>https://onionoo.torproject.org</code></td><td>The list of Tor relays</td><td rowspan="4">The traffic map uses the copies built into the app, as old as the release. Nothing breaks</td></tr>
+      <tr><td><code>https://feodotracker.abuse.ch</code></td><td>Known botnet servers</td></tr>
+      <tr><td><code>https://rules.emergingthreats.net</code></td><td>Known compromised hosts</td></tr>
+      <tr><td><code>https://www.spamhaus.org</code> (<code>drop_v4.json</code>, <code>drop_v6.json</code>)</td><td>Hijacked and criminal address ranges</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li>Downloads only. The Mac matches its own traffic against these lists locally; no address it talks to is sent anywhere. Country and network owner come from DB-IP Lite inside the app, with no lookup at all.</li>
   </ul>
 
   <h2>A7. Pilot, then waves</h2>
@@ -751,6 +768,7 @@ python3 fleet_mcp.py --profile PROFILE --region af-south-1 --call isp_performanc
     <thead><tr><th style="width:30%">Destination</th><th style="width:28%">When</th><th style="width:24%">What is sent</th><th style="width:18%">With your profile</th></tr></thead>
     <tbody>
       <tr><td><code>api.github.com</code> (update check); github.com downloads</td><td>30 s after launch, then every 6 hours; downloads only when installing</td><td>An ordinary HTTPS request; nothing about the Mac</td><td><span class="tag off">Off</span> with MDM updates (<code>DisableSelfUpdate</code>); your bucket instead if the Macs update themselves</td></tr>
+      <tr><td><code>onionoo.torproject.org</code>, <code>feodotracker.abuse.ch</code>, <code>rules.emergingthreats.net</code>, <code>www.spamhaus.org</code>, and your <code>ThreatListURL</code></td><td>Once a day while the app runs (1.0.30+)</td><td>Ordinary HTTPS downloads of the threat lists; nothing about the Mac, and none of its traffic</td><td><span class="tag on">On</span>; <span class="tag off">Off</span> with <code>DisableThreatListDownload</code></td></tr>
       <tr><td>1.1.1.1 (8 pings) and the router</td><td>Every 3 minutes; every 2 minutes while fleet metrics send, on mains power; once at launch</td><td>Nothing about the Mac</td><td><span class="tag on">On</span></td></tr>
       <tr><td>1.1.1.1, then 8.8.8.8, then 17.253.144.10 (Apple): TCP 443 handshakes</td><td>With that test, only when pings get no answer (Zscaler drops them)</td><td>A connection opened and closed, no data</td><td><span class="tag on">On</span></td></tr>
       <tr><td>1.1.1.1, 8.8.8.8, 9.9.9.9 (growing pings); www.apple.com, 1.1.1.1, www.netflix.com (TCP 443 handshake); the Zscaler tunnel's own server</td><td>Packet size checks: at most every 30 minutes, and when the tunnel changes</td><td>Nothing about the Mac</td><td><span class="tag on">On</span></td></tr>
@@ -935,6 +953,9 @@ python3 fleet_mcp.py --profile PROFILE --region af-south-1 --call isp_performanc
       <tr><td><code>DisableExplain</code></td><td>boolean</td><td>false</td><td>true</td><td>S</td><td></td></tr>
       <tr><td><code>DisablePublicDNSLookups</code></td><td>boolean</td><td>false</td><td>true</td><td>S</td><td></td></tr>
       <tr><td><code>DisableISPLookup</code></td><td>boolean</td><td>false</td><td>false</td><td>S</td><td>1.0.28+</td></tr>
+      <tr><td><code>DisableThreatListDownload</code></td><td>boolean</td><td>false</td><td>false</td><td>S</td><td>1.0.30+</td></tr>
+      <tr><td><code>ThreatListURL</code></td><td>string (https)</td><td>not set</td><td>Your own list, if any</td><td>S</td><td><span class="tag dec">Yours</span> 1.0.30+</td></tr>
+      <tr><td><code>WatchCountries</code></td><td>array of strings</td><td>BY, CU, IR, KP, RU, SY</td><td>leave out, or your list</td><td>S</td><td><span class="tag dec">Yours</span> 1.0.30+</td></tr>
       <tr><td><code>InternalDomains</code></td><td>array of strings</td><td>not set</td><td>Internal DNS suffixes</td><td>S</td><td><span class="tag dec">Yours</span></td></tr>
       <tr><td><code>DisableProcessControl</code></td><td>boolean</td><td>false</td><td>false</td><td>S</td><td><span class="tag dec">Yours</span></td></tr>
       <tr><td><code>DisableAdminActions</code></td><td>boolean</td><td>false</td><td>true</td><td>S</td><td></td></tr>
@@ -997,6 +1018,7 @@ aws logs tail "/aws/lambda/MERGE-FUNCTION" --since 30m --profile PROFILE --regio
       <tr><td><b>1.0.27</b></td><td>Fleet card wording on what is sent; documentation reviewed.</td></tr>
       <tr><td><b>1.0.28</b></td><td>New key <code>DisableISPLookup</code>; Download the DMG uses the bank's own update folder.</td></tr>
       <tr><td><b>1.0.29</b></td><td>Current release; the version this guide is written for. When the internet provider lookup fails, Settings → Fleet metrics says which step failed and what the network must allow.</td></tr>
+      <tr><td><b>1.0.30</b></td><td>Being released now; use it once it is on the releases page. Traffic map: the countries and networks (AS numbers) each Mac talks to, flagging Tor relays, addresses on public threat lists and watched countries, on the Network tab, in network checks and in the console. New keys <code>DisableThreatListDownload</code>, <code>ThreatListURL</code>, <code>WatchCountries</code>; four daily download sites (A6).</td></tr>
     </tbody>
   </table>
 

@@ -7,7 +7,7 @@
 @page { size: A4; margin: 10mm 11mm 9mm; }
 * { box-sizing: border-box; }
 html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-body { font-family: -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 9.2pt; line-height: 1.26; color: #111827; margin: 0; }
+body { font-family: -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 9.2pt; line-height: 1.22; color: #111827; margin: 0; }
 @media screen { body { max-width: 188mm; margin: 0 auto; padding: 10mm 0; } }
 header { background: #0b2545; color: #fff; padding: 3mm 4mm; display: flex; justify-content: space-between; align-items: flex-end; }
 header h1 { margin: 0; font-size: 15pt; }
@@ -43,7 +43,7 @@ footer { margin-top: 1mm; font-size: 9pt; color: #1f2937; border-top: 1px solid 
 <div class="item"><span class="cb"></span><span><code>OrganizationName</code> = your organisation; <code>SupportContact</code> = service desk address.</span></div>
 <div class="item"><span class="cb"></span><span><b>Updates</b> <span class="dec">decision</span>: MDM installs them → <code>DisableSelfUpdate</code> true; Macs update themselves → false plus <code>UpdateURL</code> = your bucket.</span></div>
 <div class="item"><span class="cb"></span><span><b>true:</b> <code>DisableExplain</code>, <code>DisablePublicDNSLookups</code>, <code>DisableAdminActions</code>.</span></div>
-<div class="item"><span class="cb"></span><span><b>false:</b> <code>DisableProcessControl</code>, <code>PacketCapture</code>, <code>DisableISPLookup</code>.</span></div>
+<div class="item"><span class="cb"></span><span><b>false:</b> <code>DisableProcessControl</code>, <code>PacketCapture</code>, <code>DisableISPLookup</code>, <code>DisableThreatListDownload</code>.</span></div>
 <div class="item"><span class="cb"></span><span><code>InternalDomains</code> = your internal DNS suffixes (replace <code>corp.example.com</code>).</span></div>
 <div class="item"><span class="cb"></span><span><b>Delete every <code>Metrics…</code> key</b> from this profile: they live in the fleet metrics profile only.</span></div>
 <div class="item"><span class="cb"></span><span>Keep the login item payload (app and capture helper rules).</span></div>
@@ -83,6 +83,7 @@ footer { margin-top: 1mm; font-size: 9pt; color: #1f2937; border-top: 1px solid 
 <div class="item"><span class="cb"></span><span>No EDR or Zscaler alerts (else allow-list bundle id <code>consulting.cloudscale.systemsentinel</code>, Team ID <code>6FFVAKTKNB</code>).</span></div>
 <div class="item"><span class="cb"></span><span>Settings → Fleet metrics: no error, recent send. Mac appears in the console under its person.</span></div>
 <div class="item"><span class="cb"></span><span>Network allows <code>ip.zscaler.com</code>, <code>1.1.1.1/cdn-cgi/trace</code>, DNS TXT <code>*.asn.cymru.com</code>. After a day: ISP page lists real providers; its "no provider" card is empty.</span></div>
+<div class="item"><span class="cb"></span><span>Network allows HTTPS to <code>onionoo.torproject.org</code>, <code>feodotracker.abuse.ch</code>, <code>rules.emergingthreats.net</code>, <code>www.spamhaus.org</code> (daily threat lists, 1.0.30+). Optional keys: <code>ThreatListURL</code>, <code>WatchCountries</code>.</span></div>
 <div class="item"><span class="cb"></span><span>Battery life unchanged; no service desk complaints.</span></div>
 </div>
 
