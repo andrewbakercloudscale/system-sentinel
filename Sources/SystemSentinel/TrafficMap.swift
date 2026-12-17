@@ -13,13 +13,14 @@ struct TrafficMap: View {
 
     static func color(_ k: Contacts.MapKind) -> Color {
         switch k {
-        case .normal: Color(hex: "#2563eb")
-        case .watchedCountry: Color(hex: "#ea580c")
-        case .tor: Color(hex: "#7c3aed")
+        // Five hues far apart (green, gold, purple, red, grey), so no two read as the same.
+        case .normal: Color(hex: "#16a34a")
+        case .watchedCountry: Color(hex: "#eab308")
+        case .tor: Color(hex: "#9333ea")
         case .threat: Color(hex: "#dc2626")
         }
     }
-    static let failedRing = Color(hex: "#7c2d12")
+    static let failedRing = Color(hex: "#6b7280")
     static let ocean = Color(hex: "#b9d7e3")
     static let land = Color(hex: "#f3f1ea")
     static let coast = Color(hex: "#cfcabd")
@@ -56,13 +57,15 @@ struct TrafficMap: View {
                 else { Circle().fill(color.opacity(0.75)); Circle().strokeBorder(color, lineWidth: 1.5) }
             }
             .frame(width: printable ? 10 : 13, height: printable ? 10 : 13)
-            Text(text).font(printable ? .system(size: 8.5, weight: .semibold) : .callout.weight(.semibold))
+            Group {
+                Text(text).font(printable ? .system(size: 8.5, weight: .semibold) : .callout.weight(.semibold))
+            }
+            .opacity(dim ? 0.6 : 1)   // the dot keeps its full colour, so the key stays readable when empty
             Text(value).font(printable ? .system(size: 8.5) : .callout).foregroundStyle(printable ? NetCheckPDF.muted : .secondary).monospacedDigit()
         }
         .foregroundStyle(printable ? NetCheckPDF.ink : .primary)
         .padding(.horizontal, 9).padding(.vertical, printable ? 3 : 5)
         .background(Capsule().strokeBorder(printable ? NetCheckPDF.rule : Color.secondary.opacity(0.35)))
-        .opacity(dim ? 0.55 : 1)
     }
 
     // MARK: Map
@@ -198,17 +201,23 @@ struct ContactsPanel: View {
     var rows = 8
     /// False under the network check: the Traffic map card already draws the map on the same tab.
     var showMap = true
+    /// Rows opened to list their addresses: "c:ZA", "n:16509".
+    @State private var open: Set<String> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if showMap { TrafficMap(summary: summary, world: intel.world) }
             concerns
-            HStack(alignment: .top, spacing: 16) {
-                table("Countries", summary.countries.prefix(rows).map { c in
-                    (c.name + (c.watched ? " (watched)" : ""), ReportDocument.bytes(c.bytes), "\(c.addresses) addr", c.watched ? TrafficMap.color(.watchedCountry) : nil)
+            VStack(alignment: .leading, spacing: 12) {
+                table("Countries", symbol: "flag.fill", tint: Color(hex: "#0891b2"), summary.countries.prefix(rows).map { c in
+                    Row(key: "c:\(c.code ?? "?")", lead: Self.flag(c.code), name: c.name + (c.watched ? " (watched)" : ""), bytes: c.bytes, addresses: c.addresses,
+                        alert: c.watched ? TrafficMap.color(.watchedCountry) : nil,
+                        members: summary.destinations.filter { $0.place?.country == c.code })
                 })
-                table("Networks (AS numbers)", summary.networks.prefix(rows).map { n in
-                    ("\(n.label) \(n.name)", ReportDocument.bytes(n.bytes), "\(n.addresses) addr", n.flagged > 0 ? TrafficMap.color(.threat) : nil)
+                table("Networks (AS numbers)", symbol: "server.rack", tint: Color(hex: "#6366f1"), summary.networks.prefix(rows).map { n in
+                    Row(key: "n:\(n.asn.map(String.init) ?? "?")", lead: n.label, name: n.name, bytes: n.bytes, addresses: n.addresses,
+                        alert: n.flagged > 0 ? TrafficMap.color(.threat) : nil,
+                        members: summary.destinations.filter { $0.place?.asn == n.asn })
                 })
             }
             sources
@@ -256,20 +265,117 @@ struct ContactsPanel: View {
         return Array(NSOrderedSet(array: named.isEmpty ? d.processes : named)).compactMap { $0 as? String }.prefix(3).joined(separator: ", ")
     }
 
-    private func table(_ title: String, _ rows: [(String, String, String, Color?)]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.callout.weight(.bold))
-            if rows.isEmpty { Text("None yet").font(.callout).foregroundStyle(.secondary) }
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
-                HStack(spacing: 6) {
-                    Text(r.0).font(.callout).foregroundStyle(r.3 ?? .primary).lineLimit(1).truncationMode(.tail)
+    struct Row {
+        let key: String
+        /// A flag for a country, "AS16509" for a network.
+        let lead: String
+        let name: String
+        let bytes: UInt64
+        let addresses: Int
+        /// Watched country or flagged network: the row is drawn in this colour.
+        let alert: Color?
+        /// The addresses behind the row, shown when it is clicked.
+        let members: [Contacts.Destination]
+    }
+
+    /// "🇿🇦" from "ZA"; a globe when the country is unknown.
+    static func flag(_ code: String?) -> String {
+        guard let code, code.count == 2 else { return "🌐" }
+        return String(String.UnicodeScalarView(code.uppercased().unicodeScalars.compactMap { UnicodeScalar(127397 + $0.value) }))
+    }
+
+    /// A coloured card: header with the column names, then each row with a bar for its share of
+    /// the data, so the big ones stand out at a glance.
+    private func table(_ title: String, symbol: String, tint: Color, _ rows: [Row]) -> some View {
+        let most = max(1, rows.map(\.bytes).max() ?? 1)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).foregroundStyle(tint)
+                Text(title).font(.callout.weight(.bold)).foregroundStyle(tint)
+                Spacer()
+                Text("Share of data").frame(width: 110, alignment: .leading)
+                Text("Data").frame(width: 78, alignment: .trailing)
+                Text("Addresses").frame(width: 84, alignment: .trailing)
+            }
+            .font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(tint.opacity(0.16))
+            if rows.isEmpty {
+                Text("None yet").font(.callout).foregroundStyle(.secondary).padding(10)
+            }
+            ForEach(Array(rows.enumerated()), id: \.offset) { i, r in
+                let share = Double(r.bytes) / Double(most)
+                let isOpen = open.contains(r.key)
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(tint)
+                        .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    Text(r.lead)
+                        .font(r.lead.hasPrefix("AS") ? .caption.weight(.bold).monospacedDigit() : .callout)
+                        .lineLimit(1).fixedSize()
+                        .foregroundStyle(r.lead.hasPrefix("AS") ? .white : .primary)
+                        .padding(.horizontal, r.lead.hasPrefix("AS") ? 6 : 0).padding(.vertical, 2)
+                        .background(Capsule().fill(r.lead.hasPrefix("AS") ? (r.alert ?? tint) : .clear))
+                    if let a = r.alert { Circle().fill(a).frame(width: 8, height: 8) }
+                    Text(r.name).font(.callout.weight(r.alert == nil ? .regular : .semibold))
+                        .foregroundStyle(r.alert ?? .primary).lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: 4)
-                    Text(r.1).font(.callout.weight(.semibold)).monospacedDigit()
-                    Text(r.2).font(.callout).foregroundStyle(.secondary).monospacedDigit().frame(width: 62, alignment: .trailing)
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.secondary.opacity(0.18))
+                        Capsule().fill(r.alert ?? tint).frame(width: r.bytes == 0 ? 0 : max(4, 110 * share))
+                    }
+                    .frame(width: 110, height: 8)
+                    Text(r.bytes == 0 ? "none" : ReportDocument.bytes(r.bytes))
+                        .font(.callout.weight(.semibold)).monospacedDigit()
+                        .foregroundStyle(r.bytes == 0 ? .secondary : .primary)
+                        .frame(width: 78, alignment: .trailing)
+                    Text("\(r.addresses)").font(.callout.weight(.semibold)).monospacedDigit()
+                        .padding(.horizontal, 8).padding(.vertical, 1)
+                        .background(Capsule().fill(tint.opacity(0.2)))
+                        .frame(width: 84, alignment: .trailing)
                 }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(i.isMultiple(of: 2) ? Color.primary.opacity(0.03) : .clear)
+                .contentShape(Rectangle())
+                .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { if isOpen { open.remove(r.key) } else { open.insert(r.key) } } }
+                .help(isOpen ? "Click to hide the addresses" : "Click to see the \(r.addresses) address\(r.addresses == 1 ? "" : "es")")
+                if isOpen { addressList(r.members, tint: r.alert ?? tint) }
             }
         }
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(tint.opacity(0.45), lineWidth: 1.2))
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Under an opened row: each address, its name, the apps that used it, ports and data.
+    private func addressList(_ list: [Contacts.Destination], tint: Color) -> some View {
+        let shown = list.sorted { $0.bytes > $1.bytes }
+        return VStack(alignment: .leading, spacing: 6) {
+            ForEach(shown.prefix(40)) { d in
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
+                        if d.concern { Circle().fill(TrafficMap.color(Contacts.MapKind(d))).frame(width: 7, height: 7) }
+                        Text(names[d.ip].map { "\($0) (\(d.ip))" } ?? d.ip)
+                            .font(.callout.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        Text(d.bytes == 0 ? "none" : ReportDocument.bytes(d.bytes)).font(.callout.weight(.semibold)).monospacedDigit()
+                    }
+                    Text([apps(d).isEmpty ? nil : apps(d),
+                          d.ports.isEmpty ? nil : "port\(d.ports.count == 1 ? "" : "s") \(d.ports.prefix(4).map(String.init).joined(separator: ", "))",
+                          "\(d.connections) connection\(d.connections == 1 ? "" : "s")",
+                          d.failed > 0 ? "\(d.failed) no answer" : nil,
+                          d.place?.network].compactMap { $0 }.joined(separator: " · "))
+                        .font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                    if d.concern {
+                        Text(d.reasons.joined(separator: " · ")).font(.callout.weight(.semibold)).foregroundStyle(TrafficMap.color(Contacts.MapKind(d)))
+                    }
+                }
+            }
+            if shown.count > 40 { Text("and \(shown.count - 40) more").font(.callout).foregroundStyle(.secondary) }
+        }
+        .padding(.leading, 30).padding(.trailing, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(tint.opacity(0.07))
+        .overlay(alignment: .leading) { Rectangle().fill(tint).frame(width: 3) }
     }
 
     private var sources: some View {
