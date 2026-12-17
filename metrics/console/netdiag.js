@@ -52,7 +52,7 @@ const ndCols = (withWho = true) => [
 const ND_LIST = { botnet: "Botnet server (abuse.ch)", drop: "Spamhaus DROP", compromised: "Compromised host (Emerging Threats)",
   organisation: "Your organisation's list", tor: "Tor relay", watched: "Watched country" };
 const ND_SHORT = { botnet: "Botnet server", drop: "Spamhaus DROP", compromised: "Compromised host", organisation: "Your list", tor: "Tor relay", watched: "Watched country" };
-const ND_COLOR = { normal: "#2563eb", watched: "#ea580c", tor: "#7c3aed", threat: "#dc2626" };
+const ND_COLOR = { normal: "#16a34a", watched: "#eab308", tor: "#9333ea", threat: "#dc2626" };
 const ndConcernKind = x => (x.lists || []).some(k => k !== "tor") ? "threat" : (x.lists || []).includes("tor") ? "tor" : "watched";
 const ndBytes = b => !b ? "none" : b >= 1073741824 ? `${f1(b / 1073741824)} GB` : b >= 1048576 ? `${f0(b / 1048576)} MB` : b >= 1024 ? `${f0(b / 1024)} KB` : `${f0(b)} bytes`;
 function ndFlagCell(c) {
