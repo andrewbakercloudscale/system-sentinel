@@ -150,7 +150,7 @@ struct DeviceRecommenderView: View {
                             .font(.callout)
                     }
                 }
-                Text("Based on the last \(Int(min(w.days, 30).rounded())) days this Mac was in use (Settings › History keeps up to 28). Prices are Apple's US list prices before tax, \(DeviceAdvisor.lineUpDate); memory and SSD upgrades are estimated from Apple's usual steps. Memory and SSD cannot be added to a MacBook later, so order what it will need.")
+                Text("Based on the last \(Int(min(w.days, 30).rounded())) days this Mac was in use (Settings › History keeps up to 90). Prices are Apple's US list prices before tax, \(DeviceAdvisor.lineUpDate); memory and SSD upgrades are estimated from Apple's usual steps. Memory and SSD cannot be added to a MacBook later, so order what it will need.")
                     .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             } else {

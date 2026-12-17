@@ -200,7 +200,7 @@ struct FleetView: View {
 
     private var neverSent: some View {
         Card(title: "Never sent", symbol: "eye.slash.fill", tint: tint) {
-            Text("Web addresses, window titles, file names and paths, command lines, the Wi-Fi network's name, IP addresses, who is signed in, and the names of programs kept in your home folder (sent as \u{201C}\(Fleet.ownProgram)\u{201D}).")
+            Text("Web addresses, window titles, file names and paths, command lines, the Wi-Fi network's name, this Mac's own (local) IP address, who is signed in, and the names of programs kept in your home folder (sent as \u{201C}\(Fleet.ownProgram)\u{201D}). The internet line\u{2019}s public address and provider are sent, the address every website already sees, so IT can compare providers.")
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
         }
     }

@@ -88,7 +88,7 @@ struct AboutView: View {
                 }
                 .buttonStyle(.borderedProminent).tint(tint)
                 .disabled(model.updateState == .checking || model.updateState == .installing)
-                .tip("Ask GitHub whether a newer release is out")
+                .tip(Managed.updateURL == nil ? "Ask GitHub whether a newer release is out" : "Ask your organisation's update address whether a newer release is out")
             }
             if case .failed(let why) = model.updateState {
                 HStack(spacing: 10) {
