@@ -135,11 +135,12 @@ public final class DailyUsage {
         coverage[h, default: 0] += step
         for s in samples where s.cpu >= floor {
             let key = Self.key(for: s)
-            var e = entries[key] ?? Entry(name: Self.label(for: s), hours: [:], peaks: [:])
-            e.hours[h, default: 0] += s.cpu / 100 * step
+            // Changed in place: a copy taken out and put back duplicated both dictionaries
+            // (up to 2,160 hours each) for every busy process on every tick.
+            if entries[key] == nil { entries[key] = Entry(name: Self.label(for: s), hours: [:], peaks: [:]) }
+            entries[key]!.hours[h, default: 0] += s.cpu / 100 * step
             totals[h, default: 0] += s.cpu / 100 * step
-            e.peaks[h] = max(e.peaks[h] ?? 0, s.cpu)
-            entries[key] = e
+            entries[key]!.peaks[h] = max(entries[key]!.peaks[h] ?? 0, s.cpu)
         }
         if lastPrunedHour != h {
             prune(now)

@@ -57,17 +57,35 @@ public struct ChipTemperature: Equatable, Sendable {
         return t.die == nil ? nil : t
     }
 
+    /// The HID client and its sensors with their names, made once: a new event-system client on
+    /// every read (every 5 s) is a known slow leak in Mac monitoring tools.
+    private static let hidLock = NSLock()
+    nonisolated(unsafe) private static var hid: (client: AnyObject, sensors: [(service: AnyObject, name: String)])?
+
+    private static func sensors() -> [(service: AnyObject, name: String)]? {
+        hidLock.withLock {
+            if let h = hid { return h.sensors }
+            guard let client = IOHIDEventSystemClientCreate(kCFAllocatorDefault)?.takeRetainedValue() else { return nil }
+            // Apple's vendor page, temperature sensors.
+            _ = IOHIDEventSystemClientSetMatching(client, ["PrimaryUsagePage": 0xff00, "PrimaryUsage": 5] as CFDictionary)
+            guard let services = IOHIDEventSystemClientCopyServices(client)?.takeRetainedValue() as? [AnyObject] else { return nil }
+            let named = services.compactMap { s -> (service: AnyObject, name: String)? in
+                (IOHIDServiceClientCopyProperty(s, "Product" as CFString)?.takeRetainedValue() as? String).map { (s, $0) }
+            }
+            hid = (client, named)
+            return named
+        }
+    }
+
     static func readHID() -> ChipTemperature? {
-        guard let client = IOHIDEventSystemClientCreate(kCFAllocatorDefault)?.takeRetainedValue() else { return nil }
-        // Apple's vendor page, temperature sensors.
-        _ = IOHIDEventSystemClientSetMatching(client, ["PrimaryUsagePage": 0xff00, "PrimaryUsage": 5] as CFDictionary)
-        guard let services = IOHIDEventSystemClientCopyServices(client)?.takeRetainedValue() as? [AnyObject] else { return nil }
+        guard let list = sensors() else { return nil }
         var readings: [(name: String, celsius: Double)] = []
         let temperature: Int64 = 15
-        for s in services {
-            guard let name = IOHIDServiceClientCopyProperty(s, "Product" as CFString)?.takeRetainedValue() as? String,
-                  let e = IOHIDServiceClientCopyEvent(s, temperature, 0, 0)?.takeRetainedValue() else { continue }
-            readings.append((name, IOHIDEventGetFloatValue(e, Int32(temperature << 16))))
+        autoreleasepool {
+            for s in list {
+                guard let e = IOHIDServiceClientCopyEvent(s.service, temperature, 0, 0)?.takeRetainedValue() else { continue }
+                readings.append((s.name, IOHIDEventGetFloatValue(e, Int32(temperature << 16))))
+            }
         }
         let t = of(readings)
         return t.die == nil ? nil : t

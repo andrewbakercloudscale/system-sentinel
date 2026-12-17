@@ -46,13 +46,14 @@ public final class CPUHistory {
         }
         totals.append((now, total))
         if let i = totals.firstIndex(where: { $0.0 >= cutoff }), i > 0 { totals.removeFirst(i) }
-        for (pid, points) in series {
-            // Points are in time order, so the expired ones are a prefix: cheap to find and
-            // drop, which matters with 6 hours of history.
-            var kept = points
-            if let i = kept.firstIndex(where: { $0.0 >= cutoff }) { if i > 0 { kept.removeFirst(i) } } else { kept = [] }
+        for pid in Array(series.keys) {
             // A dead pid is dropped, so a reused pid does not inherit its history.
-            series[pid] = (kept.isEmpty || !live.contains(pid)) ? nil : kept
+            guard live.contains(pid), let first = series[pid]?.first else { series[pid] = nil; continue }
+            // Points are in time order, so the expired ones are a prefix. Trimmed in place, and
+            // only when there is something to trim: copying every pid's 6 hours each tick
+            // churned megabytes of memory every 5 s.
+            if first.0 >= cutoff { continue }
+            if let i = series[pid]!.firstIndex(where: { $0.0 >= cutoff }) { series[pid]!.removeFirst(i) } else { series[pid] = nil }
         }
         paths = paths.filter { series[$0.key] != nil }
     }

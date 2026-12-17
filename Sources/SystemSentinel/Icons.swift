@@ -17,6 +17,7 @@ enum ProcessIcon {
 final class IconCache {
     static let shared = IconCache()
     private var cache: [String: ProcessIcon] = [:]
+    private var bundleIcons: [String: NSImage] = [:]
 
     /// Command line tools and VMs that belong to a desktop app, by binary name.
     private let knownApps: [String: [String]] = [
@@ -55,13 +56,21 @@ final class IconCache {
     func icon(for s: ProcessSample) -> ProcessIcon {
         if let hit = cache[s.path] { return hit }
         let resolved = resolve(s)
+        // Paths change with every app update and temporary build: start over past a few hundred
+        // rather than keep an icon for every path seen since launch.
+        if cache.count >= 400 { cache.removeAll(keepingCapacity: true) }
         cache[s.path] = resolved
         return resolved
     }
 
     private func resolve(_ s: ProcessSample) -> ProcessIcon {
         if let bundle = AppIdentity.bundlePath(of: s.path) {
-            return .image(NSWorkspace.shared.icon(forFile: bundle))
+            // One image per app: its helpers share it.
+            if let img = bundleIcons[bundle] { return .image(img) }
+            let img = NSWorkspace.shared.icon(forFile: bundle)
+            if bundleIcons.count >= 300 { bundleIcons.removeAll(keepingCapacity: true) }
+            bundleIcons[bundle] = img
+            return .image(img)
         }
         if let candidates = knownApps[s.name],
            let app = candidates.first(where: { FileManager.default.fileExists(atPath: $0) }) {
