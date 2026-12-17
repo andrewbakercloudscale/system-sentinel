@@ -112,6 +112,12 @@ extension Model {
         v.bluetooth = p.bluetooth
         v.displaySetup = p.displays
         v.panic = p.panic
+        v.sensorUse = sensorUse
+        v.recordingHistory = recordingHistory
+        for u in (sensorUse ?? []) where u.kind == .screen {
+            let pids = NSRunningApplication.runningApplications(withBundleIdentifier: u.bundleID).map(\.processIdentifier)
+            if !pids.isEmpty { v.recorderPIDs[u.bundleID] = pids }
+        }
         let all = sentinel.latest
         func cpu(_ names: Set<String>) -> Double {
             all.filter { names.contains(URL(fileURLWithPath: $0.path).lastPathComponent) }.reduce(0) { $0 + average($1, 60) }

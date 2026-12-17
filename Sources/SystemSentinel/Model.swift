@@ -51,6 +51,10 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     }
     /// Processes keeping the Mac awake, refreshed with the energy readings.
     @Published var blockers: [SleepBlocker] = []
+    /// Apps using the screen, microphone or camera now (nil until read, or if it cannot be), and
+    /// who recorded the screen over the last day. Kept by ScreenRecordingWatch.
+    @Published var sensorUse: [SensorUse]?
+    @Published var recordingHistory: [RecordingSpell] = []
     /// Energy Impact and wakeups by app, from the latest `top` reading.
     @Published var energy: [EnergyRow] = []
     @Published var energyAt: Date?

@@ -12,6 +12,7 @@ public enum Symptom: String, CaseIterable, Sendable, Identifiable {
     case appWontOpen = "App crashes or won't open"
     case bluetooth = "Bluetooth"
     case display = "Display or dock"
+    case blackVideo = "Video goes black"
     case icloud = "iCloud stuck"
     case restarts = "Restarted by itself"
 
@@ -28,6 +29,7 @@ public enum Symptom: String, CaseIterable, Sendable, Identifiable {
         case .appWontOpen: return "xmark.app.fill"
         case .bluetooth: return "dot.radiowaves.left.and.right"
         case .display: return "display.2"
+        case .blackVideo: return "record.circle"
         case .icloud: return "icloud.slash.fill"
         case .restarts: return "restart.circle.fill"
         }
@@ -45,6 +47,7 @@ public enum Symptom: String, CaseIterable, Sendable, Identifiable {
         case .appWontOpen: return "Is an app crashing, or being blocked?"
         case .bluetooth: return "Is Bluetooth working?"
         case .display: return "Is a display or dock not working?"
+        case .blackVideo: return "Is an app recording the screen?"
         case .icloud: return "Is iCloud syncing?"
         case .restarts: return "Why did the Mac restart?"
         }
@@ -143,6 +146,13 @@ public struct Vitals: Sendable {
     public var crashChecks: [Check] = []
     /// The newest kernel panic in plain words, when there is one this month.
     public var panic: String?
+    /// Apps using the screen, microphone or camera now, as the menu bar's privacy indicator
+    /// shows them. Nil when it could not be read.
+    public var sensorUse: [SensorUse]?
+    /// Who recorded the screen over the last day.
+    public var recordingHistory: [RecordingSpell] = []
+    /// Running processes of each recording app, by bundle id, so it can be quit from here.
+    public var recorderPIDs: [String: [Int32]] = [:]
 
     public init() {}
 }
@@ -179,6 +189,7 @@ public enum Diagnose {
         case .appWontOpen: list = appWontOpen(v)
         case .bluetooth: list = bluetooth(v)
         case .display: list = display(v)
+        case .blackVideo: list = blackVideo(v)
         case .icloud: list = icloud(v)
         case .restarts: list = restarts(v)
         }
@@ -483,6 +494,61 @@ public enum Diagnose {
                                      "Update the dock's firmware, and macOS.", "Restart the Mac with the display connected."],
                              fixes: [.settings(label: "Open Displays settings", url: "x-apple.systempreferences:com.apple.Displays-Settings.extension")],
                              items: (v.displaySetup?.devices ?? []).map { "Plugged in: \($0)" }))
+        }
+        return out
+    }
+
+    // MARK: Video goes black
+
+    static func blackVideo(_ v: Vitals) -> [Check] {
+        var out: [Check] = []
+        let settings = Check.Fix.settings(label: "Open Screen Recording settings",
+                                          url: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+        guard let uses = v.sensorUse else {
+            return [check(.blackVideo, "unknown", "Cannot see the screen recording indicator", .info,
+                          "macOS did not let System Sentinel read which apps are recording. Look for the purple dot or the recording icon in the menu bar instead: click it to see which app it is.",
+                          why: ScreenRecording.why, steps: ["Click the purple dot or the screen icon at the top right of the menu bar: it names the app.",
+                                                            "Quit that app while you watch."], fixes: [settings])]
+        }
+        let now = uses.filter { $0.kind == .screen && !$0.isScreenshot }
+        let ago = { (d: Date) -> String in
+            let m = Int(Date().timeIntervalSince(d) / 60)
+            return m < 2 ? "just now" : m < 120 ? "\(m) min ago" : "\(m / 60) h ago"
+        }
+        if !now.isEmpty {
+            let names = now.map(\.name)
+            let who = names.count == 1 ? names[0] : names.dropLast().joined(separator: ", ") + " and " + names.last!
+            out.append(check(.blackVideo, "now", "\(who) \(names.count == 1 ? "is" : "are") recording your screen", .warning,
+                             "While \(names.count == 1 ? "it records" : "they record"), DStv, Netflix and other copy-protected video show a black picture. Quit \(names.count == 1 ? "it" : "them") while you watch, then open \(names.count == 1 ? "it" : "them") again.",
+                             why: ScreenRecording.why,
+                             steps: ["Quit \(who) with Cmd-Q (closing the window is often not enough), then reload the video.",
+                                     "If it should not record at all, switch it off in System Settings > Privacy & Security > Screen & System Audio Recording.",
+                                     "AI assistants that can see your screen (Codex, ChatGPT, Claude) keep recording while they are open: quit them before you watch."],
+                             fixes: [settings],
+                             actions: now.compactMap { u in v.recorderPIDs[u.bundleID].map { FixAction.quit(pids: $0, name: u.name) } },
+                             items: now.map { "Recording now: \($0.name) (\($0.bundleID))" }))
+        }
+        let nowIDs = Set(now.map(\.bundleID))
+        let earlier = v.recordingHistory.filter { !nowIDs.contains($0.bundleID) }
+        if !earlier.isEmpty || !v.recordingHistory.isEmpty {
+            let f = DateFormatter(); f.dateFormat = "EEE HH:mm"
+            out.append(check(.blackVideo, "history", "Apps that recorded the screen in the last day", .info,
+                             earlier.isEmpty ? "Only the app\(now.count == 1 ? "" : "s") above." : "If video was black earlier, the app recording at that time is the likely cause.",
+                             why: ScreenRecording.why,
+                             items: v.recordingHistory.map { s in
+                                 let end = nowIDs.contains(s.bundleID) ? "still recording" : "last \(ago(s.to))"
+                                 return "\(s.name): \(f.string(from: s.from)) to \(f.string(from: s.to)), \(end), turned on \(s.times) time\(s.times == 1 ? "" : "s")"
+                             }))
+        }
+        if now.isEmpty {
+            out.append(check(.blackVideo, "ok", "Nothing is recording the screen now", .ok,
+                             "So copy protection is not what blanks the video right now. The other usual causes are below.",
+                             why: ScreenRecording.why,
+                             steps: ["Screen sharing in Teams, Zoom or Meet counts as recording: stop sharing.",
+                                     "On an external display, the cable, adapter or dock must support HDCP: try the Mac's own screen. Cheap HDMI adapters and DisplayLink docks often do not.",
+                                     "AirPlay or mirroring to a TV can block it too: stop mirroring and try again.",
+                                     "Try another browser (Safari plays protected video most reliably), and update macOS."],
+                             fixes: [settings]))
         }
         return out
     }

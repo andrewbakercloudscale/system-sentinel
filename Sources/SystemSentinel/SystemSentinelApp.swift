@@ -1086,7 +1086,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         #endif
-        if Model.snapshotDir == nil { IconWatch.start(); HotKey.start(); HangWatch.start() }
+        if Model.snapshotDir == nil { IconWatch.start(); HotKey.start(); HangWatch.start(); ScreenRecordingWatch.start() }
         DispatchQueue.global(qos: .utility).async { IOSampler.killOrphanedNettop() }
         if Model.snapshotDir == nil {
             SingleInstance.listen()
