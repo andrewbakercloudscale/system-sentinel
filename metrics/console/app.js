@@ -14,6 +14,15 @@ const CK = Object.keys(CAUSES);
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = v => (v === null || v === undefined || v === "" ? null : Number(v));
+// A view whose answer arrives after the person has moved on must not draw over the new page; a request
+// refused for an ended session must not draw an error over the sign-in form. Both are dropped quietly.
+class Stale extends Error { constructor() { super("This page was left before it loaded."); this.name = "Stale"; } }
+class SignedOut extends Error { constructor() { super("Your session ended. Sign in again."); this.name = "SignedOut"; } }
+const quietErr = e => e && (e.name === "Stale" || e.name === "SignedOut");
+// A fallback for an optional answer that still lets "left the page" and "signed out" through.
+const orElse = (p, fallback) => p.catch(e => { if (quietErr(e)) throw e; return fallback; });
+const sleep = ms => new Promise(ok => setTimeout(ok, ms));
+let routeSeq = 0;
 const f0 = v => (v == null || isNaN(v) ? "–" : Math.round(v).toLocaleString());
 const f1 = v => (v == null || isNaN(v) ? "–" : (Math.round(v * 10) / 10).toLocaleString());
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -38,9 +47,12 @@ const FOLDER_NAMES = { unusedapps: "Unused apps", photofolders: "Photo folders",
 const folder = k => FOLDER_NAMES[k] || (k.charAt(0).toUpperCase() + k.slice(1));
 
 async function auth(path, body) {
-  const r = await fetch(`/auth/${path}`, body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  let r;
+  try { r = await fetch(`/auth/${path}`, body === undefined ? { credentials: "same-origin" } : { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); }
+  catch { throw new Error("Could not reach the server. Check the network connection and try again."); }
+  const j = await r.json().catch(() => null);
+  if (!r.ok) throw new Error((r.status < 500 && j && j.error) || httpMessage(r.status));
+  if (!j) throw new Error(httpMessage(0));
   return j;
 }
 const hasPasskeys = () => !!(window.PublicKeyCredential && navigator.credentials);
@@ -135,6 +147,7 @@ async function ensureSignedIn() {
 const state = { days: 7, by: "office", cache: new Map(), meta: null, fleet: null };
 // Answers are kept in this browser (IndexedDB) for 12 hours. A page draws at once from the kept
 // answer while a fresh one is fetched; if the fresh one differs, the page redraws quietly.
+// They hold names and serials, so they go when the session ends or the person signs out.
 const SAVED_MS = 12 * 3600 * 1000;
 const idb = (() => {
   let db;
@@ -144,6 +157,8 @@ const idb = (() => {
     get: k => tx("readonly", st => st.get(k)).catch(() => null),
     set: (k, v) => tx("readwrite", st => st.put(v, k)).catch(() => null),
     clear: () => tx("readwrite", st => st.clear()).catch(() => null),
+    // Answers past their 12 hours are never read again: remove them rather than keep them on disk.
+    prune: () => tx("readwrite", st => { const c = st.openCursor(); c.onsuccess = () => { const cur = c.result; if (!cur) return; if (!(Date.now() - (cur.value?.at || 0) < SAVED_MS)) cur.delete(); cur.continue(); }; }).catch(() => null),
   };
 })();
 const sameData = (a, b) => { const { meta: _a, ...x } = a || {}; const { meta: _b, ...y } = b || {}; return JSON.stringify(x) === JSON.stringify(y); };
@@ -152,31 +167,103 @@ function quietRedraw() {
   clearTimeout(redrawT);
   redrawT = setTimeout(() => { if (document.querySelector(".report-veil")) return; const y = scrollY; route(true).then(() => scrollTo(0, y)); }, 250);
 }
+// What to tell the person for an HTTP status the server gave no words for.
+function httpMessage(status) {
+  if (status === 401) return "Your session ended. Sign in again.";
+  if (status === 403) return "The server refused this request (403). Sign out and in again; if it keeps happening, ask IT whether this network may reach the console.";
+  if (status === 404) return "The server does not know this page (404). Reload the console.";
+  if (status === 429) return "Too many requests at once. Wait a minute and try again.";
+  if (status >= 500) return `The server had a problem (HTTP ${status}). Try again in a minute.`;
+  return status ? `Unexpected answer from the server (HTTP ${status}).` : "The server sent an answer the console could not read. Reload the page.";
+}
+// One GET: a dropped connection, 429 and 5xx are tried again twice (a GET changes nothing), then
+// the answer is read as JSON (j is null when the body is not JSON, such as an error page).
+async function getJSON(url) {
+  for (let attempt = 0; ; attempt++) {
+    let r;
+    try { r = await fetch(url, { credentials: "same-origin", headers: { accept: "application/json" } }); }
+    catch {
+      if (attempt < 2) { await sleep(1000 * (attempt + 1)); continue; }
+      throw new Error("Could not reach the server. Check the network connection and try again.");
+    }
+    if ((r.status === 429 || r.status === 500 || r.status === 502 || r.status === 503 || r.status === 504) && attempt < 2) {
+      const wait = Math.min(10, +r.headers.get("retry-after") || 0) * 1000;
+      await sleep(wait || 1500 * (attempt + 1)); continue;
+    }
+    const j = await r.json().catch(() => null);
+    return { r, j };
+  }
+}
+// The session ended: forget the kept answers and show the sign-in page once.
+function sessionEnded() {
+  state.cache.clear(); idb.clear();
+  if (!document.body.classList.contains("signed-out")) signInPage("Your session ended. Sign in again.");
+  throw new SignedOut();
+}
+// A good JSON answer, or an error worded for the person. 4xx words come from the API; a 5xx shows
+// only the API's reference number, never the server's own text.
+function answer(r, j) {
+  if (r.status === 401 && !config.local) sessionEnded();
+  if (!r.ok) {
+    if (r.status < 500) throw new Error((j && typeof j.error === "string" && j.error) || httpMessage(r.status));
+    // The API's own 500s end "(ref <request id>)": pass the reference on for support, nothing else.
+    const ref = j && typeof j.error === "string" && (j.error.match(/\(ref ([\w-]{1,64})\)$/) || [])[1];
+    throw new Error(httpMessage(r.status) + (ref ? ` Reference for support: ${ref}.` : ""));
+  }
+  if (!j || typeof j !== "object") throw new Error(httpMessage(0));
+  return j;
+}
 // The API answers 202 while a page's queries are still running (ask again), and sends a big answer
-// (a large fleet's one row per Mac) as {url}: a file of its own to fetch.
+// (a large fleet's one row per Mac) as {url}: a file of its own on this site to fetch.
 async function apiGet(url) {
   for (let i = 0; ; i++) {
-    const r = await fetch(url);
-    if (r.status === 202 && i < 150) { await new Promise(ok => setTimeout(ok, i < 10 ? 1000 : 2000)); continue; }
-    const j = await r.json().catch(() => ({}));
-    if (r.ok && j.url) {
-      const big = await fetch(j.url);
-      if (!big.ok) throw new Error(`HTTP ${big.status}`);
-      return { r, j: { ...(await big.json()), meta: j.meta } };
+    const { r, j } = await getJSON(url);
+    if (r.status === 202) {
+      if (i < 150) { await sleep(i < 10 ? 1000 : 2000); continue; }
+      throw new Error("This page is still being worked out after 5 minutes. Try again shortly.");
+    }
+    if (r.ok && j && typeof j.url === "string") {
+      if (!/^\/r\/[A-Za-z0-9._\/-]+$/.test(j.url) || j.url.includes("..")) throw new Error(httpMessage(0));
+      const big = await getJSON(j.url);
+      if (!big.r.ok) throw new Error(httpMessage(big.r.status));
+      if (!big.j) throw new Error(httpMessage(0));
+      return { r, j: { ...big.j, meta: j.meta } };
     }
     return { r, j };
   }
 }
+// Answers kept in memory: shared while in flight (two views asking at once make one request), for
+// 10 minutes after (then the kept copy draws and a fresh one is fetched), at most 80 of them.
+const CACHE_MS = 10 * 60 * 1000, CACHE_MAX = 80;
+function cacheGet(key) {
+  const e = state.cache.get(key);
+  if (!e) return null;
+  state.cache.delete(key);
+  if (!e.p || Date.now() - e.at > CACHE_MS) return null;
+  state.cache.set(key, e);   // most recently used last
+  return e.p;
+}
+function cacheSet(key, p) {
+  state.cache.set(key, { p, at: Date.now() });
+  while (state.cache.size > CACHE_MAX) state.cache.delete(state.cache.keys().next().value);
+}
+// A view's answer: refused as Stale if the person moved to another page while it was on its way.
 async function api(path, params = {}) {
+  const seq = routeSeq;
+  const j = await apiShared(path, params);
+  if (seq !== routeSeq) throw new Stale();
+  return j;
+}
+function apiShared(path, params) {
   const q = new URLSearchParams({ days: state.days, by: state.by, ...params });
   const key = `${path}?${q}`;
-  if (state.cache.has(key)) return state.cache.get(key);
+  const hit = cacheGet(key);
+  if (hit) return hit;
   const net = (async () => {
     const { r, j } = await apiGet(`/api/${key}`);
-    if (r.status === 401 && !config.local) { signInPage("Your session ended. Sign in again."); throw new Error("signed out"); }
-    if (!r.ok) throw new Error(j.error || j.message || `HTTP ${r.status}`);
-    idb.set(key, { at: Date.now(), j });
-    return j;
+    const a = answer(r, j);
+    idb.set(key, { at: Date.now(), j: a });
+    return a;
   })();
   const p = (async () => {
     // A PDF export waits for the server: it must not print a saved answer that is hours old.
@@ -184,7 +271,7 @@ async function api(path, params = {}) {
     if (kept && Date.now() - kept.at < SAVED_MS) {
       const hash = location.hash;
       net.then(j => {
-        state.cache.set(key, Promise.resolve(j));
+        cacheSet(key, Promise.resolve(j));
         if (!sameData(j, kept.j) && location.hash === hash) quietRedraw();
       }).catch(() => { });
       state.meta = kept.j.meta;
@@ -194,8 +281,8 @@ async function api(path, params = {}) {
     state.meta = j.meta;
     return j;
   })();
-  state.cache.set(key, p);
-  p.catch(() => state.cache.delete(key));
+  cacheSet(key, p);
+  p.catch(() => { if (state.cache.get(key)?.p === p) state.cache.delete(key); });
   return p;
 }
 // After the first page, fetch the other pages' answers one by one while the browser is idle,
@@ -431,7 +518,7 @@ function incidents(heat) {
   }).sort((a, b) => b.to.localeCompare(a.to));
 }
 const hourDiff = (a, b) => (Date.parse(b.replace(" ", "T") + ":00Z") - Date.parse(a.replace(" ", "T") + ":00Z")) / 3600000;
-const hourLabel = h => { const [d, hh] = h.split(" "); const dt = new Date(d + "T12:00:00Z"); return `${dt.toLocaleDateString(undefined, { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" })} ${hh}:00`; };
+const hourLabel = h => { const [d, hh] = String(h).split(" "); const dt = new Date(d + "T12:00:00Z"); return `${dt.toLocaleDateString(undefined, { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" })} ${/^\d\d$/.test(hh) ? hh : "??"}:00`; };
 const incidentRow = i => `<div class="incident ${i.worst >= 65 ? "warn" : ""}"><div class="why"><b>${esc(i.grp)}</b> <span class="when">· ${hourLabel(i.from)}${i.hours > 1 ? ` to ${hourLabel(i.to).split(" ").pop()}` : ""} · ${i.hours} h · up to ${i.macs} Macs</span>
   <p>Mostly ${causeTag(i.cause)}${i.cause === "net" || i.cause === "lan" ? `: internet ${f0(i.lat)} ms, ${f1(i.loss)}% loss at worst` : ""}. ${CAUSES[i.cause].what}</p></div>${badge(i.worst)}</div>`;
 
@@ -560,7 +647,7 @@ async function issuesView() {
     <div class="meter fat"><i style="width:${(o.hit.length / Math.max(1, macs.length) * 100).toFixed(1)}%;background:var(${o.color})"></i></div>
     ${o.hours.length ? `<p class="muted">${o.hours.length} ${gw()}-hours when a whole ${gw()} was slow.</p>` : ""}
     ${o.hit.length ? `<div class="callout">${o.fleetWide ? o.fleet : o.wide.length ? o.group : o.people}</div>
-      ${o.wide.length ? `<h4>Shared by ${state.by === "office" ? "an office" : "a department"} ${count(o.shared.length)}</h4><ul class="list">${o.wide.map(g => `<li class="pickrow" ${drill(`${o.name} in ${g}`, o.shared.filter(m => (m[state.by] || "Unassigned") === g), o.val, `${g}: Macs with a weak ${o.name.toLowerCase()} score.`)}><span><b>${esc(g)}</b></span><b>${o.per[g]} of ${totals[g]}</b></li>`).join("")}</ul>` : ""}
+      ${o.wide.length ? `<h4>Shared by ${state.by === "office" ? "an office" : "a department"} ${count(o.shared.length)}</h4><ul class="list">${o.wide.map(g => `<li class="pickrow" ${drill(`${o.name} in ${g}`, o.shared.filter(m => (m[state.by] || "Unassigned") === g), o.val, `${esc(g)}: Macs with a weak ${o.name.toLowerCase()} score.`)}><span><b>${esc(g)}</b></span><b>${o.per[g]} of ${totals[g]}</b></li>`).join("")}</ul>` : ""}
       ${o.alone.length ? `<h4>On their own ${count(o.alone.length)}</h4><ul class="people" data-n="5">${o.alone.sort((a, b) => a.score - b.score).map(m => personRow(m, o.val(m))).join("")}</ul>` : ""}` : `<p class="good" style="font-weight:650">No Mac is weak here.</p>`}</div>`;
   const share = (n, t, wide) => { const p = t ? n / t : 0; const s = !n ? 0 : wide ? 3 : p >= 0.15 ? 2 : 1; return `<span class="share s${s}">${n ? `${n} of ${t}` : "–"}</span>`; };
   view().innerHTML = pageHead("Issues", `Is a problem everyone's, one ${gw()}'s, or a few people's? ${periodText().replace(/^t/, "T")}.`) + `
@@ -664,7 +751,7 @@ async function heatView() {
       const rows = cells.get(g + "|" + c);
       const v = rows ? avg(rows, m.get) : null;
       const col = heatColor(v, m);
-      html += `<div class="cell ${col ? "" : "none"}" ${col ? `style="background:${col}"` : ""} data-g="${esc(g)}" data-c="${c}"></div>`;
+      html += `<div class="cell ${col ? "" : "none"}" ${col ? `style="background:${col}"` : ""} data-g="${esc(g)}" data-c="${esc(c)}"></div>`;
     }
   }
   html += "</div>";
@@ -693,7 +780,7 @@ async function heatView() {
       const parts = Object.fromEntries(CK.map(k => [k, avg(rows, r => num(r["p_" + k]))]));
       const c = CK.reduce((a, k) => (parts[k] > parts[a] ? k : a), CK[0]);
       const sc = avg(rows, r => num(r.score));
-      showTip(e, `<b>${esc(el.dataset.g)} · ${daily ? el.dataset.c : hourLabel(el.dataset.c)}</b>
+      showTip(e, `<b>${esc(el.dataset.g)} · ${esc(daily ? el.dataset.c : hourLabel(el.dataset.c))}</b>
         ${Math.max(...rows.map(r => num(r.macs)))} Macs · experience <span class="${scoreClass(sc)}" style="font-weight:700">${f0(sc)}</span>
         <br>${RK.map(k => `${RES[k].name} <span class="${scoreClass(resScore(parts, k))}" style="font-weight:700">${f0(resScore(parts, k))}</span>`).join(" · ")}
         <br>Internet ${f0(avg(rows, r => num(r.lat)))} ms, ${f1(avg(rows, r => num(r.loss)))}% loss, ${f1(avg(rows, r => num(r.down)))} Mbps
@@ -1043,7 +1130,13 @@ async function drawImpact(el, app, apps, onPick, title = "Change impact") {
   const wire = () => { const s = $(".iapp", el); if (s) s.onchange = e => go(e.target.value); el.querySelectorAll("[data-qa]").forEach(b => b.onclick = () => go(b.dataset.qa)); };
   wire();
   if (!app) { el.innerHTML = head + `<p class="empty">No app to compare in this period.</p>`; wire(); return; }
-  const imp = await api("impact", { app });
+  let imp;
+  try { imp = await api("impact", { app }); }
+  catch (e) {
+    if (!quietErr(e) && el.isConnected) { el.innerHTML = head + `<p class="error">Could not load ${esc(app)}: ${esc(e.message)}</p>`; wire(); }
+    return;
+  }
+  if (!el.isConnected) return;
   const hours = imp.hours.map(numRow);
   const first = Object.fromEntries(imp.first.map(r => [r.version, r.first_seen]));
   const versions = [...new Set(hours.map(r => r.version))].sort(vcmp);
@@ -1060,7 +1153,7 @@ async function drawImpact(el, app, apps, onPick, title = "Change impact") {
   const verdict = A && B ? (() => {
     const bad = [worse(A.cpu, B.cpu, 2, .05) && "Mac processor", worse(A.mem, B.mem, 2, .03) && "memory", worse(A.swap_h, B.swap_h, 20, .2) && "swap",
       worse(A.watts, B.watts, 1, .05) && "power", B.drain != null && A.drain != null && B.drain - A.drain > A.drain * 0.1 && "battery life",
-      A.score - B.score > 2 && "experience", worse(A.appcpu, B.appcpu, 2, .1) && `${app}'s own processor`, worse(A.appmem, B.appmem, 100, .15) && `${app}'s memory`,
+      A.score - B.score > 2 && "experience", worse(A.appcpu, B.appcpu, 2, .1) && `${esc(app)}'s own processor`, worse(A.appmem, B.appmem, 100, .15) && `${esc(app)}'s memory`,
       worse(A.appgpu, B.appgpu, 2, .2) && "graphics", worse(A.apppagein_h, B.apppagein_h, 20, .2) && "disk reads", worse(A.appnet_h, B.appnet_h, 5, .2) && "network data",
       worse(A.lat, B.lat, 5, .1) && "internet latency"].filter(Boolean);
     const better = [A.score - B.score < -2 && "experience", worse(B.appcpu, A.appcpu, 2, .1) && "its processor", worse(B.appmem, A.appmem, 100, .15) && "its memory"].filter(Boolean);
@@ -1161,7 +1254,7 @@ function foldTiles(scans, kind, n) {
 }
 
 async function macView(serial) {
-  const [j, care] = await Promise.all([api("device", { serial }), careData().catch(() => ({ macs: [], ctx: {} }))]);
+  const [j, care] = await Promise.all([api("device", { serial }), orElse(careData(), { macs: [], ctx: {} })]);
   const macs = care.macs;
   const i = j.info[0] || {};
   if (!i.last_seen) { view().innerHTML = pageHead(esc(serial), "No reports from this Mac in the period.", `<a href="#macs">All Macs</a>`) + ndMacSlot(); ndFillMac(serial); return; }
@@ -1261,7 +1354,7 @@ async function macView(serial) {
       <div class="card">${cardHead("Crashes", "Apps that crashed, and macOS closing apps for lack of memory.")}<div id="crashes"></div></div>
       <div class="card">${cardHead("Time away", "When reports stopped and why.")}<div id="away"></div></div>
     </div>
-    ${scan ? `<div class="card">${cardHead("Storage scan, each folder over time", `${scans.length > 1 ? `${scans.length} scans in ${periodText()}, the latest` : "One scan in this period,"} ${esc(when(scan.at))}${scan.fulldiskaccess ? "" : ", without Full Disk Access, so some folders are missing"}. ${scan.localsnapshots ? `${scan.localsnapshots} local Time Machine snapshots.` : ""}`)}
+    ${scan ? `<div class="card">${cardHead("Storage scan, each folder over time", `${scans.length > 1 ? `${scans.length} scans in ${periodText()}, the latest` : "One scan in this period,"} ${esc(when(scan.at))}${scan.fulldiskaccess ? "" : ", without Full Disk Access, so some folders are missing"}. ${num(scan.localsnapshots) ? `${f0(num(scan.localsnapshots))} local Time Machine snapshots.` : ""}`)}
       ${explain("Each chart is one folder's size at each scan (the Mac scans every few hours). The figure is its size now; the change is since the first scan in the period.", "A folder that keeps growing is what fills the disk: Docker images, Xcode build files and Downloads are the usual ones. The ones that could be cleaned up show what the person could get back today.")}
       <h3>Biggest folders</h3><div class="folds">${foldTiles(scans, "folders", 12)}</div>
       <h3>Could be cleaned up</h3><div class="folds">${foldTiles(scans, "recoverable", 8) || `<p class="empty">Nothing.</p>`}</div></div>` : ""}`;
@@ -1323,6 +1416,8 @@ function aboutView() {
 
 // ---------------- routing ----------------
 async function route(quiet = false) {
+  const seq = ++routeSeq;
+  DRILL.clear();   // the drill-downs of the page being left: drawn again with the new page
   const h = location.hash.slice(1) || "overview";
   document.querySelectorAll("#tabs a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + h.split("/")[0] || (h.startsWith("mac/") && a.getAttribute("href") === "#macs")));
   if (!quiet) view().innerHTML = loader();
@@ -1346,9 +1441,11 @@ async function route(quiet = false) {
     else if (h === "netdiag") await netdiagView();
     else if (h.startsWith("netdiag/")) await netdiagOne(...h.split("/").slice(1, 3));
     else await overview();
+    if (seq !== routeSeq) return;
     polish();
     warmUp();
   } catch (e) {
+    if (seq !== routeSeq || quietErr(e)) return;
     view().innerHTML = `<p class="error">Could not load this page: ${esc(e.message)}</p>`;
   }
 }
@@ -1367,10 +1464,24 @@ function alertBar(msg) {
   clearTimeout(alertBar.t); alertBar.t = setTimeout(() => { b.hidden = true; }, 6000);
 }
 
+// A promise nobody waited for (a button's redraw, a chart filled in later): say what failed instead of
+// failing silently, except for pages left or sessions ended.
+addEventListener("unhandledrejection", e => {
+  const err = e.reason;
+  e.preventDefault();
+  if (quietErr(err) || err?.name === "NotAllowedError" || err?.name === "AbortError") return;
+  alertBar(`Could not load: ${err?.message || err}`);
+});
+
 async function start() {
   try { config = await (await fetch("config.json", { cache: "no-store" })).json(); }
   catch { view().innerHTML = `<p class="error">The console is not set up yet: config.json is missing. Run metrics/setup-aws.sh.</p>`; return; }
-  try { state.days = +(localStorage.getItem("days") || 7); state.by = localStorage.getItem("by") || "office"; } catch { }
+  try {
+    const d = +localStorage.getItem("days"), b = localStorage.getItem("by");
+    if (PERIODS.some(([x]) => x === d)) state.days = d;
+    if (b === "office" || b === "department") state.by = b;
+  } catch { }
+  idb.prune();
   $("#days").value = state.days; $("#by").value = state.by;
   $("#days").onchange = e => setDays(+e.target.value);
   $("#by").onchange = e => { state.by = e.target.value; try { localStorage.setItem("by", state.by); } catch { } route(); };
@@ -1381,9 +1492,10 @@ async function start() {
   };
   $("#passkey").onclick = e => { e.preventDefault(); e.target.closest("details").open = false;
     addPasskey().then(() => alertBar("Passkey added. Next time, sign in with it."), err => err.name === "NotAllowedError" || alertBar(err.message)); };
-  $("#signout").onclick = async e => { e.preventDefault(); e.target.closest("details").open = false; await auth("logout", {}).catch(() => { }); me = null; state.cache.clear(); await idb.clear(); signInPage(); };
+  $("#signout").onclick = async e => { e.preventDefault(); e.target.closest("details").open = false; routeSeq++; await auth("logout", {}).catch(() => { }); me = null; state.cache.clear(); await idb.clear(); signInPage(); };
   addEventListener("hashchange", () => { if (config.local || (me && !document.body.classList.contains("signed-out"))) route(); });
   if (config.local) { setWho("Local preview"); return route(); }
   try { if (await ensureSignedIn()) signedIn(); } catch (e) { signInPage(e.message); }
 }
-start();
+// After every script has run (estate.js, report.js and netdiag.js load after this one).
+if (document.readyState === "loading") addEventListener("DOMContentLoaded", start); else start();

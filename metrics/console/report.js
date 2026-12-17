@@ -348,7 +348,7 @@ function reportHtml(parts, title = "System Sentinel fleet report", summary = "")
   ul.stand { margin: 4px 0 0; padding-left: 18px; } ul.stand li { margin: 3px 0; }
   @media print { .toolbar { display: none; } body { padding: 0; } header { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
 </style></head><body>
-<div class="toolbar"><button onclick="print()">Save as PDF</button><span>Choose "Save as PDF" as the printer.</span></div>
+<div class="toolbar"><button type="button" id="save-pdf">Save as PDF</button><span>Choose "Save as PDF" as the printer.</span></div>
 <header><h1>${esc(title)}</h1><p>${esc(String(state.meta?.macs ?? ""))}${state.meta?.macs ? " Macs · " : ""}${esc(periodText())}, grouped by ${esc(state.by)} · made ${esc(when)} (${esc(tz())})</p></header>
 ${summary}${sec}</body></html>`;
 }
@@ -370,7 +370,7 @@ async function exportReport() {
     veil.innerHTML = `<div><div class="mark"></div><b>Building the fleet report</b><span>Executive summary</span><i style="--p:100%"></i></div>`;
     let summary = "";
     try {
-      const [{ macs }, tr] = await Promise.all([careData(), api("trends", { months: 12 }).catch(() => ({}))]);
+      const [{ macs }, tr] = await Promise.all([careData(), orElse(api("trends", { months: 12 }), {})]);
       REPORT_N = macs.length;
       summary = execSummary(parts, macs, tr);
     } catch (e) { summary = `<section><h2>Executive summary</h2><p class="err">Could not build: ${esc(e.message)}</p></section>`; }
@@ -410,6 +410,8 @@ function printHtml(html) {
   f.style.cssText = "position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none";
   document.body.append(f);
   const d = f.contentDocument; d.open(); d.write(html); d.close();
+  // Wired here, not with onclick="", so the Content-Security-Policy can forbid inline scripts.
+  d.getElementById("save-pdf")?.addEventListener("click", () => f.contentWindow.print());
   const go = () => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch { alertBar("Could not open the print dialog."); } };
   // Wait for fonts and images so the PDF is not missing pieces.
   Promise.race([Promise.all([d.fonts ? d.fonts.ready : 0, ...[...d.images].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; }))]), new Promise(r => setTimeout(r, 3000))]).then(() => setTimeout(go, 200));

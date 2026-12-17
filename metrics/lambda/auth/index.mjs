@@ -25,7 +25,11 @@ const b64u = b => Buffer.from(b).toString("base64url");
 const unb64u = s => Buffer.from(String(s || ""), "base64url");
 const sha = (...parts) => crypto.createHash("sha256").update(parts.join("\u0000")).digest();
 const now = () => Math.floor(Date.now() / 1000);
-const cleanEmail = e => String(e || "").trim().toLowerCase();
+// Longer than any real address is refused outright: it would only make odd table keys.
+const cleanEmail = e => { const x = String(e || "").trim().toLowerCase(); return x.length <= 254 ? x : ""; };
+const CRED_ID = /^[A-Za-z0-9_-]{16,1400}$/;
+const MAX_CODE_FAILS = 20;          // wrong codes per address per day, across all codes sent
+const today = () => new Date().toISOString().slice(0, 10).replace(/-/g, "");
 class Say extends Error { }  // a message meant for the person signing in
 const S = v => ({ S: String(v) }), N = v => ({ N: String(v) });
 
@@ -37,9 +41,10 @@ async function key() {
   return secret;
 }
 
-// Cookie: base64url({"e":email,"x":expiry}) + "." + HMAC. The API Lambda checks it the same way.
+// Cookie: base64url({"e":email,"x":expiry,"i":issued}) + "." + HMAC. The API Lambda checks it the
+// same way (it reads e and x; i is there so sessions issued before a sign-out can be refused later).
 async function sessionCookie(email) {
-  const body = b64u(JSON.stringify({ e: email, x: now() + SESSION_HOURS * 3600 }));
+  const body = b64u(JSON.stringify({ e: email, x: now() + SESSION_HOURS * 3600, i: now() }));
   const sig = b64u(crypto.createHmac("sha256", await key()).update(body).digest());
   return `${COOKIE}=${body}.${sig}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${SESSION_HOURS * 3600}`;
 }
@@ -51,13 +56,14 @@ async function sessionEmail(event) {
   const want = crypto.createHmac("sha256", await key()).update(body).digest();
   const got = unb64u(sig);
   if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
-  const s = JSON.parse(unb64u(body).toString());
-  return s.x > now() ? s.e : null;
+  let s;
+  try { s = JSON.parse(unb64u(body).toString()); } catch { return null; }
+  return s && typeof s.e === "string" && typeof s.x === "number" && s.x > now() ? s.e : null;
 }
 
 const reply = (status, body, cookies) => ({
   statusCode: status,
-  headers: { "content-type": "application/json", "cache-control": "no-store" },
+  headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" },
   cookies, body: JSON.stringify(body),
 });
 
@@ -77,12 +83,13 @@ function origin(event) {
 }
 
 // ---------------- email codes ----------------
+// Returns what happened, for the log only: the person always gets the same answer.
 async function sendCode(email) {
-  if (!MAIL_FROM) return;
+  if (!MAIL_FROM) return "no-mail";
   const u = await user(email);
-  if (!u) return;  // same answer either way, so the form does not reveal who is invited
+  if (!u) return "not-invited";  // same answer either way, so the form does not reveal who is invited
   const old = await getItem("code#" + email);
-  if (old && +old.sent.N > now() - 30) return;  // one email per 30 seconds
+  if (old && +old.sent.N > now() - 30) return "throttled";  // one email per 30 seconds
   const code = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
   await db.send(new PutItemCommand({ TableName: TABLE, Item: {
     pk: S("code#" + email), hash: S(sha(await key(), email, code).toString("hex")), tries: N(0), sent: N(now()), ttl: N(now() + 600) } }));
@@ -94,10 +101,25 @@ async function sendCode(email) {
       Body: { Text: { Data: `Your System Sentinel sign-in code is ${code}\n\nIt works for 10 minutes. If you did not ask for it, ignore this email.` } },
     } },
   }));
+  return "sent";
 }
 
+// Wrong codes are also counted per address per day, across every code sent: asking for a new code
+// starts a new 5-try count, so without this a guesser gets 5 tries every 30 seconds.
+async function codeFails(email) {
+  const it = await getItem(`fails#${email}#${today()}`);
+  return it ? +it.n.N : 0;
+}
+async function countFail(email) {
+  await db.send(new UpdateItemCommand({ TableName: TABLE, Key: { pk: S(`fails#${email}#${today()}`) },
+    UpdateExpression: "ADD n :one SET #t = :ttl", ExpressionAttributeNames: { "#t": "ttl" },
+    ExpressionAttributeValues: { ":one": N(1), ":ttl": N(now() + 2 * 86400) } }));
+}
+
+// Returns "ok", "wrong" or "locked" (too many wrong codes today).
 async function checkCode(email, code) {
-  if (!/^\d{6}$/.test(code)) return false;
+  if (await codeFails(email) >= MAX_CODE_FAILS) return "locked";
+  if (!/^\d{6}$/.test(code)) return "wrong";
   let it;
   try {
     // Count the try first: 5 wrong codes and it stops working.
@@ -105,11 +127,14 @@ async function checkCode(email, code) {
       UpdateExpression: "SET tries = tries + :one", ConditionExpression: "attribute_exists(pk) AND tries < :max AND #t > :now",
       ExpressionAttributeNames: { "#t": "ttl" }, ExpressionAttributeValues: { ":one": N(1), ":max": N(5), ":now": N(now()) },
       ReturnValues: "ALL_NEW" }))).Attributes;
-  } catch { return false; }
+  } catch (e) {
+    if (e.name === "ConditionalCheckFailedException") return "wrong";   // no code, run out, or 5 tries used
+    throw e;
+  }
   const want = Buffer.from(it.hash.S, "hex"), got = sha(await key(), email, code);
-  if (!crypto.timingSafeEqual(want, got)) return false;
+  if (!crypto.timingSafeEqual(want, got)) { await countFail(email); return "wrong"; }
   await take("code#" + email);
-  return true;
+  return "ok";
 }
 
 // ---------------- passkeys ----------------
@@ -149,8 +174,12 @@ async function register(email, b, org) {
   const count = checkAuthData(unb64u(b.authenticatorData), new URL(org).hostname);
   if (![-7, -257].includes(b.alg)) throw new Say("this passkey type is not supported");
   const spki = unb64u(b.publicKey);
-  crypto.createPublicKey({ key: spki, format: "der", type: "spki" });  // throws if it is not a key
-  if (!/^[A-Za-z0-9_-]{16,1400}$/.test(b.id)) throw new Say("bad passkey ID");
+  let k;
+  try { k = crypto.createPublicKey({ key: spki, format: "der", type: "spki" }); } catch { throw new Say("this passkey type is not supported"); }
+  // The key must be the kind its algorithm says: P-256 for -7 (ES256), RSA for -257 (RS256).
+  const fits = b.alg === -7 ? k.asymmetricKeyType === "ec" && k.asymmetricKeyDetails?.namedCurve === "prime256v1" : k.asymmetricKeyType === "rsa";
+  if (!fits) throw new Say("this passkey type is not supported");
+  if (typeof b.id !== "string" || !CRED_ID.test(b.id)) throw new Say("bad passkey ID");
   await db.send(new PutItemCommand({ TableName: TABLE, ConditionExpression: "attribute_not_exists(pk)", Item: {
     pk: S("cred#" + b.id), email: S(email), spki: { B: spki }, alg: N(b.alg), count: N(count), made: N(now()),
     device: S(String(b.device || "").slice(0, 80) || "passkey") } }));
@@ -163,6 +192,7 @@ async function login(b, org) {
   const c = await take("chal#" + ch);
   if (!c || c.kind.S !== "login") throw new Say("passkey request expired; try again");
   checkClient(b.clientDataJSON, "webauthn.get", ch, org);
+  if (typeof b.id !== "string" || !CRED_ID.test(b.id)) throw new Say("bad passkey ID");
   const cred = await getItem("cred#" + b.id);
   if (!cred) throw new Say("this passkey is not known here; sign in with a code and add it again");
   const email = cred.email.S;
@@ -181,60 +211,103 @@ async function login(b, org) {
 }
 
 // ---------------- routes ----------------
-export async function handler(event) {
-  const method = event.requestContext?.http?.method;
-  const path = (event.rawPath || "").replace(/^\/auth\/?/, "");
-  try {
-    if (method === "GET" && path === "me") {
-      const email = await sessionEmail(event);
-      const u = await user(email);
-      if (!u) return reply(401, { error: "signed out" });
-      return reply(200, { email, passkeys: (u.creds?.SS || []).length, codes: !!MAIL_FROM });
-    }
-    if (method !== "POST") return reply(404, { error: "unknown" });
-    // Every change is a POST from the console's own page.
-    const org = origin(event);
-    if (!org || !(event.headers?.["content-type"] || "").startsWith("application/json")) {
-      console.log("refused", JSON.stringify({ origin: event.headers?.origin || null, type: event.headers?.["content-type"] || null }));
-      return reply(403, { error: "wrong origin" });
-    }
-    const b = JSON.parse(event.isBase64Encoded ? Buffer.from(event.body || "", "base64").toString() : event.body || "{}");
+// One JSON line per request for CloudWatch Logs Insights: route, outcome, status, who (the address,
+// when known), the caller's IP and the time taken. Never codes, tokens, cookies, keys or signatures.
+function logLine(L) {
+  console.log(JSON.stringify({ evt: "auth", ...L }));
+}
 
-    switch (path) {
-      case "code":
-        await sendCode(cleanEmail(b.email));
-        return reply(200, { ok: true, codes: !!MAIL_FROM });
-      case "verify": {
-        const email = cleanEmail(b.email);
-        if (!(await user(email)) || !(await checkCode(email, String(b.code || "").trim()))) return reply(401, { error: "That code is wrong or has run out. Ask for a new one." });
-        return reply(200, { ok: true }, [await sessionCookie(email)]);
-      }
-      case "invite": {
-        const it = await take("invite#" + sha("invite", String(b.token || "")).toString("hex"));
-        if (!it || !(await user(it.email.S))) return reply(401, { error: "This invite link has been used or has run out. Ask for a new one." });
-        return reply(200, { ok: true, email: it.email.S }, [await sessionCookie(it.email.S)]);
-      }
-      case "passkey/options": {
-        const email = b.kind === "register" ? await sessionEmail(event) : null;
-        if (b.kind === "register" && !email) return reply(401, { error: "signed out" });
-        return reply(200, await options(b.kind === "register" ? "register" : "login", email, org));
-      }
-      case "passkey/register": {
-        const email = await sessionEmail(event);
-        if (!email || !(await user(email))) return reply(401, { error: "signed out" });
-        await register(email, b, org);
-        return reply(200, { ok: true });
-      }
-      case "passkey/login": {
-        const email = await login(b, org);
-        return reply(200, { ok: true, email }, [await sessionCookie(email)]);
-      }
-      case "logout":
-        return reply(200, { ok: true }, [`${COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0`]);
-    }
-    return reply(404, { error: "unknown" });
-  } catch (e) {
-    console.log("auth error", path, e.message);
-    return reply(400, { error: e instanceof Say ? e.message : "Sign-in failed. Try again." });
+async function route(event, L) {
+  const method = L.method, path = L.route;
+  if (method === "GET" && path === "me") {
+    const email = await sessionEmail(event);
+    const u = await user(email);
+    L.who = email || null;
+    if (!u) { L.outcome = email ? "removed" : "no-session"; return reply(401, { error: "signed out" }); }
+    L.outcome = "ok";
+    return reply(200, { email, passkeys: (u.creds?.SS || []).length, codes: !!MAIL_FROM });
   }
+  if (method !== "POST") { L.outcome = "unknown-route"; return reply(404, { error: "unknown" }); }
+  // Every change is a POST from the console's own page.
+  const org = origin(event);
+  if (!org || !(event.headers?.["content-type"] || "").startsWith("application/json")) {
+    L.outcome = "wrong-origin"; L.origin = String(event.headers?.origin || "").slice(0, 200) || null;
+    return reply(403, { error: "wrong origin" });
+  }
+  let b;
+  try { b = JSON.parse(event.isBase64Encoded ? Buffer.from(event.body || "", "base64").toString() : event.body || "{}"); } catch { b = null; }
+  if (!b || typeof b !== "object" || Array.isArray(b)) { L.outcome = "bad-body"; return reply(400, { error: "Sign-in failed. Try again." }); }
+
+  switch (path) {
+    case "code": {
+      const email = cleanEmail(b.email);
+      L.who = email || null;
+      L.detail = await sendCode(email);
+      L.outcome = "asked";   // the same answer whether or not the address is invited
+      return reply(200, { ok: true, codes: !!MAIL_FROM });
+    }
+    case "verify": {
+      const email = cleanEmail(b.email);
+      L.who = email || null;
+      const res = (await user(email)) ? await checkCode(email, String(b.code || "").trim()) : "not-invited";
+      if (res !== "ok") { L.outcome = `code-${res}`; return reply(401, { error: "That code is wrong or has run out. Ask for a new one." }); }
+      L.outcome = "signed-in"; L.how = "code";
+      return reply(200, { ok: true }, [await sessionCookie(email)]);
+    }
+    case "invite": {
+      const it = await take("invite#" + sha("invite", String(b.token || "")).toString("hex"));
+      L.who = it?.email?.S || null;
+      if (!it || !(await user(it.email.S))) { L.outcome = "invite-refused"; return reply(401, { error: "This invite link has been used or has run out. Ask for a new one." }); }
+      L.outcome = "signed-in"; L.how = "invite";
+      return reply(200, { ok: true, email: it.email.S }, [await sessionCookie(it.email.S)]);
+    }
+    case "passkey/options": {
+      const reg = b.kind === "register";
+      const email = reg ? await sessionEmail(event) : null;
+      L.who = email; L.kind = reg ? "register" : "login";
+      if (reg && !email) { L.outcome = "no-session"; return reply(401, { error: "signed out" }); }
+      L.outcome = "ok";
+      return reply(200, await options(reg ? "register" : "login", email, org));
+    }
+    case "passkey/register": {
+      const email = await sessionEmail(event);
+      L.who = email;
+      if (!email || !(await user(email))) { L.outcome = "no-session"; return reply(401, { error: "signed out" }); }
+      await register(email, b, org);
+      L.outcome = "passkey-added";
+      return reply(200, { ok: true });
+    }
+    case "passkey/login": {
+      const email = await login(b, org);
+      L.who = email; L.outcome = "signed-in"; L.how = "passkey";
+      return reply(200, { ok: true, email }, [await sessionCookie(email)]);
+    }
+    case "logout":
+      L.who = await sessionEmail(event); L.outcome = "signed-out";
+      return reply(200, { ok: true }, [`${COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0`]);
+  }
+  L.outcome = "unknown-route";
+  return reply(404, { error: "unknown" });
+}
+
+export async function handler(event) {
+  const t0 = Date.now();
+  const L = { method: event.requestContext?.http?.method || null, route: (event.rawPath || "").replace(/^\/auth\/?/, "").slice(0, 60),
+    ip: event.requestContext?.http?.sourceIp || null, req: event.requestContext?.requestId || null, who: null, outcome: null };
+  let res;
+  try {
+    res = await route(event, L);
+  } catch (e) {
+    if (e instanceof Say) { L.outcome = "refused"; L.reason = e.message; res = reply(400, { error: e.message }); }
+    else if (e instanceof SyntaxError) {
+      // Malformed input from the browser (a field missing, or not base64 or JSON): the person's problem, not ours.
+      L.outcome = "bad-request"; L.reason = e.name; res = reply(400, { error: "Sign-in failed. Try again." });
+    } else {
+      // AWS or other failures: logged with the error's name and message (they carry no secrets), not shown.
+      L.outcome = "error"; L.reason = `${e.name}: ${String(e.message).slice(0, 300)}`; res = reply(500, { error: "Sign-in is not working right now. Try again in a minute." });
+    }
+  }
+  L.status = res.statusCode; L.ms = Date.now() - t0;
+  logLine(L);
+  return res;
 }

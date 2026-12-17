@@ -150,8 +150,8 @@ function slowdownAnalysis(j, me, tl) {
     "Under about 10% free, macOS has no room to swap or update and slows down sharply.");
   chk("Since last restart", B.uptime, A?.uptime, v => `${f0(v / 24)} days`, X.uptime >= 24 * 14, "Weeks without a restart leave leaks and stuck helpers running. A restart is the cheapest fix.");
   chk("Internet delay", B.lat, A?.lat, v => `${f0(v)} ms`, X.lat >= 120 || (A && A.lat > B.lat * 2 && A.lat >= 60), "Slow web apps and Teams can feel like a slow Mac.");
-  if (osA && osB && osA !== osB) chk("macOS", 0, 1, v => (v ? osA : osB), true, "A macOS update re-indexes Spotlight and rebuilds caches for a day or two, and can change how security tools hook in.");
-  if (A && vpnA !== vpnB && (vpnA || vpnB)) chk("VPN / zero trust", 0, 1, v => (v ? vpnA || "none" : vpnB || "none"), true, "A change of VPN or Zscaler path changes every connection's route.");
+  if (osA && osB && osA !== osB) chk("macOS", 0, 1, v => esc(v ? osA : osB), true, "A macOS update re-indexes Spotlight and rebuilds caches for a day or two, and can change how security tools hook in.");
+  if (A && vpnA !== vpnB && (vpnA || vpnB)) chk("VPN / zero trust", 0, 1, v => esc(v ? vpnA || "none" : vpnB || "none"), true, "A change of VPN or Zscaler path changes every connection's route.");
 
   return { days, steady, drop: steady ? 0 : best.drop, mb, ma, onsetDay, onsetAt, driver, lost, B, A, suspects, checks, base, after, best };
 }

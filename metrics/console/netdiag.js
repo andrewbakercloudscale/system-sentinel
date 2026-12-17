@@ -31,14 +31,14 @@ async function ndDownload(btn) {
   const was = btn.textContent;
   btn.disabled = true; btn.textContent = "Preparing…";
   try {
-    const r = await fetch(`/api/netdiag-file?${new URLSearchParams({ serial, stamp, file })}`);
-    const j = await r.json().catch(() => ({}));
-    if (r.status === 401 && !config.local) { signInPage("Your session ended. Sign in again."); return; }
-    if (!r.ok || !j.url) throw new Error(j.error || `HTTP ${r.status}`);
+    const { r, j: body } = await getJSON(`/api/netdiag-file?${new URLSearchParams({ serial, stamp, file })}`);
+    const j = answer(r, body);
+    // Only an https link (the API signs one on S3) is followed: never a javascript: or data: URL.
+    if (typeof j.url !== "string" || !/^https:\/\//i.test(j.url)) throw new Error(httpMessage(0));
     const a = document.createElement("a");
     a.href = j.url; a.rel = "noopener"; a.download = j.file || "";
     document.body.appendChild(a); a.click(); a.remove();
-  } catch (e) { alertBar(`Could not download: ${e.message}`); }
+  } catch (e) { if (e.name !== "SignedOut") alertBar(`Could not download: ${e.message}`); }
   finally { btn.disabled = false; btn.textContent = was; }
 }
 document.addEventListener("click", e => { const b = e.target.closest("button[data-nd-file]"); if (b) ndDownload(b); });
@@ -86,6 +86,7 @@ async function netdiagOne(serial, stamp) {
   let j;
   try { j = await api("netdiag-one", { serial, stamp }); }
   catch (e) {
+    if (quietErr(e)) throw e;
     view().innerHTML = pageHead("Network check", esc(e.message), `<a class="btn" href="#netdiag">All network checks</a>`);
     return;
   }
@@ -148,6 +149,6 @@ async function ndFillMac(serial) {
       (rows.length ? `<div id="nd-mac-t"></div>` : `<p class="empty">None. People run one from System Sentinel: Diagnose my network.</p>`);
     if (rows.length) table($("#nd-mac-t"), rows, ndCols(false), { sort: "at", dir: -1, limit: 5, click: r => { location.hash = ndHref(r); } });
   } catch (e) {
-    if (document.body.contains(el)) el.innerHTML = cardHead("Network checks") + `<p class="error nd-err">Could not load them: ${esc(e.message)}</p>`;
+    if (!quietErr(e) && document.body.contains(el)) el.innerHTML = cardHead("Network checks") + `<p class="error nd-err">Could not load them: ${esc(e.message)}</p>`;
   }
 }

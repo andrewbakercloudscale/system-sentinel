@@ -196,7 +196,7 @@ function hardwarePlan(macs) {
 }
 
 async function careData() {
-  const [macs, sec] = await Promise.all([fleet(), api("security").catch(() => null)]);
+  const [macs, sec] = await Promise.all([fleet(), orElse(api("security"), null)]);
   // Findings are worked out once per answer from the server, not on every page.
   if (macs._care && macs._careSec === sec) return macs._care;
   if (sec) attachSecurity(macs, sec);
@@ -206,12 +206,21 @@ async function careData() {
   return macs._care;
 }
 
+// Text that starts with = + - @ (or a tab or return) is a formula to Excel and Sheets: an app or Mac
+// name from a report could otherwise run one on the desk's PC. A leading ' keeps it text; plain
+// numbers (including negative ones) are left alone.
+const unent = s => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" }[e]));
 function csvDownload(name, rows) {
-  const q = v => { const s = String(v ?? "").replace(/<[^>]+>/g, ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const text = rows.map(r => r.map(q).join(",")).join("\n");
+  const q = v => {
+    let s = unent(String(v ?? "").replace(/<[^>]+>/g, ""));
+    if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s;
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const text = rows.map(r => r.map(q).join(",")).join("\r\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
   a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
 
 // ---------------- Call list: the proactive team's worklist ----------------
@@ -258,7 +267,7 @@ async function callsView() {
 
 // ---------------- Refresh: replace, upgrade, repair, reallocate ----------------
 async function refreshView() {
-  const [{ macs }, jn] = await Promise.all([careData(), api("joiners").catch(() => ({ first: [] }))]);
+  const [{ macs }, jn] = await Promise.all([careData(), orElse(api("joiners"), { first: [] })]);
   const first = jn.first || [];
   const { replace, memory, battery } = hardwarePlan(macs);
   const spare = macs.filter(m => m.fs.some(x => /Over-specified/.test(x.title))).sort((a, b) => b.memgb - a.memgb);

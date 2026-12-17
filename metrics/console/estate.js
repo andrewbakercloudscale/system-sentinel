@@ -81,17 +81,18 @@ function wireSecTools(redraw) {
   $("#secsave").addEventListener("click", async () => {
     const b = $("#secsave"); b.disabled = true; msg("Saving…");
     try {
-      const r = await fetch("/api/security-tools", { method: "POST", headers: { "content-type": "application/json", "x-sentinel": "1" }, body: JSON.stringify({ custom: secDraft || [] }) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-      SEC_CUSTOM = j.custom; secDraft = null;
+      let r;
+      try { r = await fetch("/api/security-tools", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json", "x-sentinel": "1" }, body: JSON.stringify({ custom: secDraft || [] }) }); }
+      catch { throw new Error("could not reach the server. Check the network connection and try again."); }
+      const j = answer(r, await r.json().catch(() => null));
+      SEC_CUSTOM = Array.isArray(j.custom) ? j.custom : []; secDraft = null;
       for (const k of [...state.cache.keys()]) if (k.startsWith("security?")) state.cache.delete(k);
       await securityView();
       $("#secmsg") && ($("#secmsg").textContent = "Saved. The page now counts them.");
-    } catch (e) { msg(`Not saved: ${e.message}`); b.disabled = false; }
+    } catch (e) { if (e.name === "SignedOut") return; msg(`Not saved: ${e.message}`); if (b.isConnected) b.disabled = false; }
   });
 }
-const kindTag = k => `<span class="cause"><i style="background:var(${SEC_KINDS[k].color})"></i>${SEC_KINDS[k].name}</span>`;
+const kindTag = k => { const x = SEC_KINDS[k] || SEC_KINDS.mgmt; return `<span class="cause"><i style="background:var(${x.color})"></i>${x.name}</span>`; };
 
 // Each Mac's security tools, with what the same tool costs a typical Mac and whether it runs two scanners.
 function attachSecurity(macs, sec) {
@@ -153,7 +154,8 @@ function countUp(root = document) {
 }
 function polish() { paginate(view()); countUp(view()); }
 const pctOf = (n, d) => (d ? n / d * 100 : 0);
-const segBtns = (items, on, attr) => `<div class="seg">${items.map(([k, l]) => `<button data-${attr}="${k}" class="${String(k) === String(on) ? "on" : ""}">${l}</button>`).join("")}</div>`;
+// k (the value) is escaped here; l (the label, may hold markup) is escaped by the caller.
+const segBtns = (items, on, attr) => `<div class="seg">${items.map(([k, l]) => `<button data-${attr}="${esc(k)}" class="${String(k) === String(on) ? "on" : ""}">${l}</button>`).join("")}</div>`;
 const explain = (what, why) => `<div class="explain"><p><b>What this shows:</b> ${what}</p>${why ? `<p><b>Why it matters:</b> ${why}</p>` : ""}</div>`;
 
 // ---------------- Refresh: when each Mac should be replaced ----------------
@@ -188,9 +190,10 @@ function refreshTimeline(macs) {
 let urgentMin = 60, urgentTimer = null;
 async function urgentView() {
   clearInterval(urgentTimer);
-  const { r, j } = await apiGet(`/api/urgent?minutes=${urgentMin}&days=1&by=${state.by}&t=${Math.floor(Date.now() / 60000)}`);
-  if (r.status === 401 && !config.local) { signInPage("Your session ended. Sign in again."); return; }
-  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  const seq = routeSeq;
+  const got = await apiGet(`/api/urgent?${new URLSearchParams({ minutes: urgentMin, days: 1, by: state.by, t: Math.floor(Date.now() / 60000) })}`);
+  const j = answer(got.r, got.j);
+  if (seq !== routeSeq) throw new Stale();
   state.meta = j.meta || state.meta;
   const usual = new Map((j.usual || []).map(u => [u.serial, { score: num(u.score), slow: num(u.slow_pct), lat: num(u.lat), rate: num(u.start_rate) }]));
   const macs = (j.macs || []).map(x => { const m = { ...x }; for (const k of Object.keys(m)) if (!["serial", "person", "office", "department", "chip", "last_seen", "worst_cause", "starter", "vpn", "link"].includes(k)) m[k] = num(m[k]); m.usual = usual.get(m.serial); m.cause = topCause(m); return m; });
@@ -258,9 +261,11 @@ async function urgentView() {
     b.closest(".seg, div").classList.add("busy");
     const h = view().querySelector(".pagehead p, .hero p, p"); if (h) h.textContent = `Adding up ${b.textContent.toLowerCase()} across the estate…`;
     view().querySelectorAll(".card").forEach(c => c.classList.add("stale"));
-    urgentView().catch(e => { view().innerHTML = `<div class="card error">${esc(e.message)}</div>`; });
+    urgentView().catch(e => { if (!quietErr(e)) view().innerHTML = `<div class="card error">${esc(e.message)}</div>`; });
   });
   polish();
+  // One timer at a time (a redraw clears the last), stopped when the page is left.
+  clearInterval(urgentTimer);
   urgentTimer = setInterval(() => { if (location.hash === "#urgent" && !document.hidden) urgentView().catch(() => { }); else clearInterval(urgentTimer); }, 60000);
 }
 
@@ -327,7 +332,7 @@ const SEC_HEAT = [[0, "#bbf7d0", "Under 2%"], [2, "#fde68a", "2–5%"], [5, "#fb
 const secHeat = v => SEC_HEAT.reduce((c, [lo, col]) => v >= lo ? col : c, SEC_HEAT[0][1]);
 let secMonths = 12, secVerTool = null;
 async function securityView() {
-  const [{ macs }, sec, net] = await Promise.all([careData(), api("security"), api("network").catch(() => ({ paths: [] }))]);
+  const [{ macs }, sec, net] = await Promise.all([careData(), api("security"), orElse(api("network"), { paths: [] })]);
   SEC_CUSTOM = sec.custom || [];
   const total = macs.length || 1;
   const tools = (sec.tools || []).map(t => ({ ...t, ...secTool(t.name), macs: num(t.macs), reports: num(t.reports), versions: num(t.versions), cpu: num(t.cpu), cpu95: num(t.cpu95), cpumax: num(t.cpumax), mem: num(t.mem), pagein_h: num(t.pagein_h), net_h: num(t.net_h), score: num(t.score), maccpu: num(t.maccpu) }));
@@ -404,7 +409,7 @@ async function securityView() {
   wireSecTools(redrawTools);
   if (!secVerTool || !tools.some(t => t.name === secVerTool)) secVerTool = tools[0].name;
   const drawVT = () => api("trends", { months: secMonths }).then(tr => { const el = $("#sec-vt"); if (el) versionBars(el, (tr.sec || []).filter(r => r.name === secVerTool).map(r => ({ t: r.t, v: r.version || "unknown", macs: num(r.macs) }))); })
-    .catch(e => { const el = $("#sec-vt"); if (el) el.innerHTML = `<p class="empty">Could not load: ${esc(e.message)}</p>`; });
+    .catch(e => { if (quietErr(e)) throw e; const el = $("#sec-vt"); if (el) el.innerHTML = `<p class="empty">Could not load: ${esc(e.message)}</p>`; });
   view().querySelectorAll("[data-svt]").forEach(b => b.onclick = () => { secVerTool = b.dataset.svt; b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); drawVT(); });
   view().querySelectorAll("[data-svm]").forEach(b => b.onclick = () => { secMonths = +b.dataset.svm; b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); drawVT(); });
   await drawVT();
@@ -550,7 +555,7 @@ function macType(model, chip) {
 let hwMonths = 12, hwMetric = "score", hwLevel = "sub", hwMix = "family";
 const HW_METRICS = { score: ["Experience", "", f0], cpu: ["Processor", "%", f0], mem: ["Memory used", "%", f0], swap_h: ["Swap", " MB/h", f0], watts: ["Power", " W", f1], gpu: ["Graphics", "%", f0], starts: ["Process starts", "/s", f1] };
 async function hardwareView() {
-  const [{ macs }, h, tr] = await Promise.all([careData(), api("hardware", { months: hwMonths }), api("trends", { months: hwMonths }).catch(() => ({}))]);
+  const [{ macs }, h, tr] = await Promise.all([careData(), api("hardware", { months: hwMonths }), orElse(api("trends", { months: hwMonths }), {})]);
   const perf = (h.perf || []).map(r => ({ ...r, ...macType(r.model, r.chip), memgb: num(r.memgb), macs: num(r.macs), reports: num(r.reports), score: num(r.score), cpu: num(r.cpu), mem: num(r.mem), swap_h: num(r.swap_h), watts: num(r.watts), gpu: num(r.gpu), starts: num(r.starts) }));
   const mix = (h.mix || []).map(r => ({ ...r, ...macType(r.model, r.chip), memgb: num(r.memgb), macs: num(r.macs) }));
   for (const m of macs) Object.assign(m, { type: macType(m.model, m.chip) });
@@ -658,7 +663,7 @@ function insightTiles(macs, parts, ctx) {
   if (parts[top] > 0.3) add(`--${top}`, `${f0(parts[top] / lost * 100)}%`, "of the points lost", `${CAUSES[top].name} is the biggest drag`, `Of every point the fleet lost this period, this share was ${CAUSES[top].name.toLowerCase()}. ${CAUSES[top].what}`, "#issues");
   const grp = new Map(); for (const m of macs) { const g = m[state.by] || m.office; if (!grp.has(g)) grp.set(g, []); grp.get(g).push(m); }
   const gs = [...grp.entries()].filter(([, ms]) => ms.length >= 3).map(([g, ms]) => ({ g, s: fleetScore(ms), n: ms.length })).sort((a, b) => a.s - b.s);
-  if (gs.length >= 2 && gs[gs.length - 1].s - gs[0].s >= 2) add("--net", `−${f0(gs[gs.length - 1].s - gs[0].s)}`, `${gs[0].g} trails`, `scores ${f0(gs[0].s)} against ${f0(gs[gs.length - 1].s)} in ${gs[gs.length - 1].g}, ${gs[0].n} Macs.`, "#heat");
+  if (gs.length >= 2 && gs[gs.length - 1].s - gs[0].s >= 2) add("--net", `−${f0(gs[gs.length - 1].s - gs[0].s)}`, "points", `${gs[0].g} trails`, `${esc(gs[0].g)} scores ${f0(gs[0].s)} against ${f0(gs[gs.length - 1].s)} in ${esc(gs[gs.length - 1].g)}, ${gs[0].n} Macs.`, "#heat");
   const gens = new Map(); for (const m of macs) { const g = chipGen(m.chip); if (!gens.has(g)) gens.set(g, []); gens.get(g).push(m); }
   const gl = [...gens.entries()].filter(([, ms]) => ms.length >= 2).map(([g, ms]) => ({ g, s: fleetScore(ms), n: ms.length })).sort((a, b) => a.s - b.s);
   if (gl.length >= 2 && gl[gl.length - 1].s - gl[0].s >= 3) add("--cpu", `−${f0(gl[gl.length - 1].s - gl[0].s)}`, "points", `${gl[0].g} Macs fall behind`, `${gl[0].n} ${gl[0].g} Macs score ${f0(gl[0].s)}; ${gl[gl.length - 1].g} scores ${f0(gl[gl.length - 1].s)}. That gap is the case for the refresh.`, "#hardware");
