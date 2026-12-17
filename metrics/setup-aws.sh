@@ -1,7 +1,7 @@
 #!/bin/bash
 # Sets up System Sentinel fleet metrics in your own AWS account: the bucket the Macs write to,
 # their certificate sign-in, the merge job, Athena, and the console with its own sign-in
-# (passkeys, 6-digit codes by email, invite links; no Cognito).
+# (passkeys, 6-digit codes by email from the --mail-from address, invite links).
 # Run it again any time to update; it changes only this stack and its site.
 #
 #   bash metrics/setup-aws.sh --aws-profile P --region af-south-1 --stack system-sentinel \
@@ -14,6 +14,7 @@
 #                    for a few Macs without MDM (then metrics/make-setup.sh --pilot SERIAL)
 #   --domain NAME    optional. Asks ACM (us-east-1) for a certificate and prints the two DNS
 #                    records to add: one to prove the name, one to point it at the console.
+#                    Give it again on every run: left out, the console loses that address.
 #   --admin-email E  invite this person with a one-time link, valid 7 days. Emailed to them once the
 #                    --mail-from address is verified in SES; until then printed for you to send yourself
 #   --invite E       the same, for anyone else, any time later
@@ -22,13 +23,14 @@
 #                    domain (Amazon SES). Without it, people sign in with passkeys and invite links.
 #                    SES starts in "sandbox": codes then reach only addresses on that domain,
 #                    which is usually everyone you would invite. Ask AWS for production access if not.
-#   --time-zone TZ   hours on the console (default Africa/Johannesburg)
+#   --time-zone TZ   hours on the console (default Africa/Johannesburg). Give it again on every run:
+#                    left out, it goes back to the default.
 #   --keep-days N    days the merged reports the console reads are kept (default 760: two years for the Mac types and Power views)
 #   --raw-days N     days each Mac's own uploads are kept once merged (default 7). These hold
 #                    the serial number in their names, even from Macs set to MetricsAnonymous.
 #   --netdiag-days N days the network checks people run ("Diagnose my network") are kept (default 90)
 #                    Left out on a later run, these keep the value they had.
-#   --site-only      just upload the console's files
+#   --site-only      just upload the console's files (and do --invite / --remove); no stack update
 #
 # Passkeys belong to the console's address. Moving to a new --domain means each person
 # adds a passkey again there (sign in with a code or an invite link first).
@@ -39,6 +41,7 @@
 # Needs: aws CLI v2, signed in with rights to create IAM roles, S3, Lambda, Glue, Athena,
 # DynamoDB, Secrets Manager, SES, API Gateway, CloudFront, ACM and Roles Anywhere.
 set -euo pipefail
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"   # for --help, after the cd below
 cd "$(dirname "$0")"
 
 AWSP="" REGION="" STACK="system-sentinel" EMAIL="" DOMAIN="" CACERT="" PILOT=0 MAILFROM="" INVITE="" REMOVE="" TZ_="Africa/Johannesburg" SITEONLY=0 KEEPDAYS="" RAWDAYS="" NETDIAGDAYS=""
@@ -60,7 +63,7 @@ while [[ $# -gt 0 ]]; do
         --raw-days) RAWDAYS=$2; shift 2 ;;
         --netdiag-days) NETDIAGDAYS=$2; shift 2 ;;
         --site-only) SITEONLY=1; shift ;;
-        -h|--help) sed -n '2,38p' "$0"; exit 0 ;;
+        -h|--help) awk 'NR > 1 && /^set -euo/ { exit } NR > 1' "$SELF"; exit 0 ;;
         *) die "unknown option $1 (see --help)" ;;
     esac
 done
@@ -126,7 +129,9 @@ if [[ $SITEONLY == 0 ]]; then
     # --- Deploy --------------------------------------------------------------------------
     DEPLOY="system-sentinel-deploy-$ACCOUNT-$REGION"
     if ! aws s3api head-bucket --bucket "$DEPLOY" >/dev/null 2>&1; then
-        aws s3api create-bucket --bucket "$DEPLOY" --create-bucket-configuration "LocationConstraint=$REGION" >/dev/null
+        # us-east-1 refuses a LocationConstraint; every other region needs one.
+        if [[ $REGION == us-east-1 ]]; then aws s3api create-bucket --bucket "$DEPLOY" >/dev/null
+        else aws s3api create-bucket --bucket "$DEPLOY" --create-bucket-configuration "LocationConstraint=$REGION" >/dev/null; fi
         aws s3api put-public-access-block --bucket "$DEPLOY" --public-access-block-configuration \
             BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
         aws s3api put-bucket-lifecycle-configuration --bucket "$DEPLOY" --lifecycle-configuration \
@@ -195,7 +200,10 @@ if [[ -n $DOMAIN ]]; then
     echo "DNS:      CNAME  $DOMAIN  ->  $(out CloudFrontDomain)   (Cloudflare: DNS only, grey cloud)"
 fi
 DKIM=$(out MailDkim 2>/dev/null | grep -v None || true)
-if [[ -n $DKIM ]]; then
+# --site-only skips the stack update, so the address comes from the stack itself.
+[[ -n $MAILFROM ]] || MAILFROM=$( (aws cloudformation describe-stacks --stack-name "$STACK" \
+    --query "Stacks[0].Parameters[?ParameterKey=='MailFrom'].ParameterValue" --output text 2>/dev/null || true) | grep -v None || true)
+if [[ -n $DKIM && -n $MAILFROM ]]; then
     st=$(aws sesv2 get-email-identity --email-identity "${MAILFROM#*@}" --query DkimAttributes.Status --output text 2>/dev/null || echo PENDING)
     if [[ $st != SUCCESS ]]; then
         echo "Mail:     add these 3 CNAME records for ${MAILFROM#*@} (Cloudflare: DNS only, grey cloud) so the codes can be sent:"

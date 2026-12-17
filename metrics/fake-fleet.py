@@ -9,7 +9,8 @@
 Every made-up Mac's ID starts with ZZTEST, so test data is never mixed up with a real Mac.
 --upload sends raw/*/*/ZZTEST*.json.gz, the made-up people to directory/zztest-people.csv, the
 network checks to netdiag/ZZTEST*/, and runs the merge job over those days (it keeps made-up Macs
-in merged/*/HHMM-test.json.gz). --delete removes exactly those four kinds of file and nothing else.
+in merged/*/HHMM-test.json.gz). --delete removes exactly those, plus the made-up Macs'
+Parquet and daily rollups (pq/*/g=test/, roll/*/*/g=test/), and nothing else.
 
 Same format as the app (schema 2, one report every 2 minutes, one JSON object a line, Sources/SentinelCore/FleetMetrics.swift). Built in so the
 console has something to find:
@@ -588,11 +589,14 @@ def main():
     if args.delete:
         aws(args, ["s3", "rm", f"s3://{args.bucket}/raw/", "--recursive", "--only-show-errors", "--exclude", "*", "--include", f"*/{PREFIX}*.json.gz"])
         aws(args, ["s3", "rm", f"s3://{args.bucket}/merged/", "--recursive", "--only-show-errors", "--exclude", "*", "--include", "*-test.json.gz"])
+        # Finished hours and days were compacted (pq/) and rolled up (roll/) into their own g=test folders.
+        for top in ("pq/", "roll/"):
+            aws(args, ["s3", "rm", f"s3://{args.bucket}/{top}", "--recursive", "--only-show-errors", "--exclude", "*", "--include", "*/g=test/*"])
         aws(args, ["s3", "rm", f"s3://{args.bucket}/directory/zztest-people.csv", "--only-show-errors"])
         aws(args, ["s3", "rm", f"s3://{args.bucket}/netdiag/", "--recursive", "--only-show-errors", "--exclude", "*", "--include", f"{PREFIX}*"])
         if os.path.isdir(args.out):
             shutil.rmtree(args.out)
-        print(f"== deleted the made-up Macs from s3://{args.bucket} (raw/ {PREFIX}*, merged/ *-test, directory/zztest-people.csv, netdiag/{PREFIX}*) and {args.out}")
+        print(f"== deleted the made-up Macs from s3://{args.bucket} (raw/ {PREFIX}*, merged/ *-test, pq/ and roll/ g=test, directory/zztest-people.csv, netdiag/{PREFIX}*) and {args.out}")
         return
 
     rnd = random.Random(args.seed)

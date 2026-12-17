@@ -9,6 +9,12 @@ own, and the console runs in the same account. Nothing about your Macs is sent t
 One script, `metrics/setup-aws.sh`, creates and updates everything. A second script,
 `metrics/make-setup.sh`, writes the configuration profiles your MDM pushes to the Macs.
 
+What IT gets: a console with the fleet's experience score and its causes, who to call, apps,
+security tools, hardware planning, power, and **ISP performance**, which compares the home and
+office internet providers your people use, from data every Mac gathers by itself (app 1.0.26 or
+later). The same figures can be asked in plain English from an AI assistant through the
+read-only fleet MCP server ([mcp/README.md](mcp/README.md)). Pages: [CONSOLE.md](CONSOLE.md).
+
 ## Contents
 
 1. [What gets installed](#1-what-gets-installed)
@@ -37,13 +43,13 @@ outside it.
 
 | Part | AWS services | What it does |
 |---|---|---|
-| Data bucket | S3 | `raw/` each Mac's uploads (kept 7 days), `merged/` the reports, a file per minute, `pq/` the same reports as Parquet an hour and then a day at a time, `roll/` each Mac's day (and each app's on it) in a row, for pages that look back weeks or months (all three kept 760 days by default, so the console can show two years), `directory/` the people list, `athena/` query results (7 days). Encrypted, HTTPS only, no public access. Kept if the stack is deleted. |
-| Mac sign-in | IAM Roles Anywhere, IAM | A Mac proves who it is with a certificate your MDM issued (common name = its serial number) and gets one-hour credentials that can **only write its own file**. It cannot read, list or delete anything. |
+| Data bucket | S3 | `raw/` each Mac's uploads (kept 7 days), `merged/` the reports, a file per minute, `pq/` the same reports as Parquet an hour and then a day at a time, `roll/` each Mac's day (and each app's on it) in a row, for pages that look back weeks or months (all three kept 760 days by default, so the console can show two years), `directory/` the people list, `netdiag/` the network checks people run (90 days), `athena/` query results (7 days), `cache/` saved console answers (1 day), `config/` the console's security tools list. Encrypted, HTTPS only, no public access. Kept if the stack is deleted. |
+| Mac sign-in | IAM Roles Anywhere, IAM | A Mac proves who it is with a certificate your MDM issued (common name = its serial number) and gets one-hour credentials that can **only write its own files** (its reports, and its own `netdiag/<serial>/` folder). It cannot read, list or delete anything. |
 | Merge job | Lambda (Python, arm64), EventBridge | Every 5 minutes, joins the uploads into one file per minute, each minute merged by its own invocation side by side (tested with 20,000 Macs). Forces the device ID to the file name, skips files over 2 MB and malformed lines. Then compacts each finished hour and day into `pq/`, and rolls each finished day up into `roll/`. |
 | Query layer | Glue, Athena | `reports` and `directory` tables; a workgroup with a 10 GB scan limit per query. |
-| Console API | API Gateway (HTTP API), Lambda | A fixed set of queries. No SQL is accepted from the browser. Only signed-in people. |
-| Console sign-in | Lambda (Node.js), DynamoDB, Secrets Manager, SES | Invited people only. Passkeys, a one-time invite link, or a 6-digit code by email. No passwords, no Cognito. The DynamoDB table is kept if the stack is deleted. |
-| Console site | S3 (private), CloudFront | The web console, with strict security headers. `/api/*` and `/auth/*` go to the API. |
+| Console API | API Gateway (HTTP API), Lambda | A fixed set of queries. No SQL is accepted from the browser. Only signed-in people. Answers are kept 10 minutes (2 for Urgent Attention). |
+| Console sign-in | Lambda (Node.js), DynamoDB, Secrets Manager, SES | Invited people only. Passkeys, a one-time invite link, or a 6-digit code by email. No passwords. The DynamoDB table is kept if the stack is deleted. |
+| Console site | S3 (private), CloudFront | The web console, with strict security headers. `/api/*` and `/auth/*` go to the API. Big answers are served from `/r/`, only with a valid sign-in cookie (a CloudFront function checks it). |
 
 Outside the stack:
 
@@ -136,7 +142,8 @@ buckets after the stack); change the `system-sentinel` prefixes if you use anoth
       "Effect": "Allow",
       "Action": [
         "events:*", "glue:*", "athena:*", "apigateway:*", "secretsmanager:*", "ses:*",
-        "cloudfront:*", "acm:*", "rolesanywhere:*", "lambda:GetLayerVersion", "logs:DescribeLogGroups"
+        "cloudfront:*", "cloudfront-keyvaluestore:*", "acm:*", "rolesanywhere:*", "lambda:GetLayerVersion",
+        "logs:DescribeLogGroups"
       ],
       "Resource": "*"
     },
@@ -160,7 +167,10 @@ Notes:
 - Organizations SCPs that block a service or region apply too. Check with your cloud team.
 - The day-to-day admin tasks (inviting people, uploading the people list) need only DynamoDB
   on the auth table, S3 on the data and site buckets, `cloudfront:CreateInvalidation`,
-  `cloudformation:DescribeStacks` and, for emailed invites, `ses:SendEmail`.
+  `cloudformation:DescribeStacks`, `secretsmanager:GetSecretValue` on the session secret,
+  `cloudfront-keyvaluestore:DescribeKeyValueStore`, `GetKey` and `PutKey` (every run checks
+  the sign-in secret CloudFront holds) and, for emailed invites, `ses:SendEmail` and
+  `ses:GetEmailIdentity`.
 
 ### Step 3: an AWS CLI profile
 
@@ -188,13 +198,6 @@ aws sts get-caller-identity --profile sentinel-admin
 
 - The console shows hours in `Africa/Johannesburg` by default. Set `--time-zone` (an IANA
   name such as `Europe/London`) to your own.
-- **us-east-1:** `setup-aws.sh` creates its code bucket in a way us-east-1 refuses. Create it
-  once yourself first:
-
-  ```bash
-  ACCOUNT=$(aws sts get-caller-identity --profile sentinel-admin --query Account --output text)
-  aws s3api create-bucket --bucket "system-sentinel-deploy-$ACCOUNT-us-east-1" --profile sentinel-admin --region us-east-1
-  ```
 
 ### Step 5: run the prerequisite checker
 
@@ -227,19 +230,44 @@ Give one certificate: the CA that signs the Macs' certificates directly.
 
 ## 3. Deploy the stack
 
-### First deploy
+### The command
+
+The general form. Replace the words in capitals:
 
 ```bash
 bash metrics/setup-aws.sh \
-    --aws-profile sentinel-admin \
-    --region af-south-1 \
-    --stack system-sentinel \
+    --aws-profile PROFILE \
+    --region REGION \
+    --stack STACK \
     --ca-cert issuing-ca.pem \
-    --domain sentinel.example.com \
-    --mail-from sentinel@example.com \
-    --time-zone Africa/Johannesburg \
-    --admin-email it-lead@example.com
+    --mail-from SENDER@YOUR-DOMAIN \
+    --domain CONSOLE.YOUR-DOMAIN \
+    --time-zone TIME/ZONE \
+    --admin-email FIRST-ADMIN@YOUR-DOMAIN
 ```
+
+| Placeholder | Example | What it is |
+|---|---|---|
+| `PROFILE` | `sentinel-admin` | Your AWS CLI profile (step 3 of the prerequisites) |
+| `REGION` | `af-south-1` | Where the data lives (step 4) |
+| `STACK` | `system-sentinel` | The stack's name. Keep the default unless you have a reason |
+| `issuing-ca.pem` | | Your MDM's issuing CA, public certificate only (step 6). Or `--pilot-ca` instead, see below |
+| `SENDER@YOUR-DOMAIN` | `sentinel@example.com` | The address the sign-in codes and invitations come from. You add 3 DNS records for its domain |
+| `CONSOLE.YOUR-DOMAIN` | `sentinel.example.com` | Optional. The console's own address |
+| `TIME/ZONE` | `Africa/Johannesburg` | Optional. The time zone the console shows hours in |
+| `FIRST-ADMIN@YOUR-DOMAIN` | `it-lead@example.com` | Optional. The first person to invite |
+
+A first pilot can be as short as this (no MDM certificates, no custom address):
+
+```bash
+bash metrics/setup-aws.sh --aws-profile PROFILE --region REGION --stack STACK \
+    --pilot-ca --mail-from SENDER@YOUR-DOMAIN
+```
+
+The rest of this guide uses the example values: profile `sentinel-admin`, region `af-south-1`,
+stack `system-sentinel`, domain `example.com`.
+
+### All options
 
 | Option | Required | Meaning |
 |---|---|---|
@@ -248,27 +276,49 @@ bash metrics/setup-aws.sh \
 | `--stack NAME` | no | Stack name, default `system-sentinel`. |
 | `--ca-cert FILE` | first run | The Macs' issuing CA (public certificate). Later runs keep the one already there. |
 | `--pilot-ca` | instead of `--ca-cert` | Makes (or reuses) a pilot CA in `~/.system-sentinel-metrics-ca` for a few Macs without MDM. Keep `ca.key` private and backed up. |
-| `--domain NAME` | no | Console address. Without it, the console uses `https://dxxxx.cloudfront.net/`. |
-| `--mail-from ADDR` | no | Sender of the 6-digit codes. Without it, people sign in with invite links and passkeys only. |
-| `--time-zone TZ` | no | Hours on the console. Default `Africa/Johannesburg`. |
-| `--keep-days N` | no | Days merged reports are kept, default 760 (two years, for the Mac types and Power views over time). |
-| `--raw-days N` | no | Days each Mac's raw uploads are kept, default 7. Use 1 with anonymous IDs. |
-| `--admin-email E` / `--invite E` | no | Invite a person (step 6). Emails them a one-time link once the `--mail-from` address is verified; until then it prints the link for you to send yourself. |
+| `--domain NAME` | no | Console address. Without it, the console uses `https://dxxxx.cloudfront.net/`. **Give it on every run.** |
+| `--mail-from ADDR` | no | Sender of the 6-digit codes and the invitation emails. Without it, people sign in with invite links and passkeys only. Later runs keep it. |
+| `--time-zone TZ` | no | Hours on the console. Default `Africa/Johannesburg`. **Give it on every run.** |
+| `--keep-days N` | no | Days the merged reports, Parquet and daily rollups are kept, default 760 (two years, for the Mac types and Power views over time). Later runs keep it. |
+| `--raw-days N` | no | Days each Mac's raw uploads are kept, default 7. Use 1 with anonymous IDs. Later runs keep it. |
+| `--netdiag-days N` | no | Days the "Diagnose my network" checks are kept, default 90. Later runs keep it. |
+| `--admin-email E` / `--invite E` | no | Invite a person (step 6). Emails them a one-time link once the `--mail-from` domain is verified; until then it prints the link for you to send yourself. |
 | `--remove E` | no | Remove a person and their passkeys. |
-| `--site-only` | no | Only upload the console files (and process `--invite`/`--remove`). |
+| `--site-only` | no | No stack update: only upload the console files (and process `--invite`/`--remove`). |
+| `-h`, `--help` | no | Print the options. |
 
-What happens, in order:
+### Pilot CA or your MDM's CA
+
+The Macs sign in to AWS with a certificate. AWS trusts **one** certificate authority (CA) for
+this: the stack's trust anchor.
+
+| | `--pilot-ca` | `--ca-cert issuing-ca.pem` (production) |
+|---|---|---|
+| Who issues the Macs' certificates | `make-setup.sh --pilot`, on your admin Mac | Your MDM, through SCEP or its own PKI |
+| Where the CA's key lives | `~/.system-sentinel-metrics-ca/ca.key` on your admin Mac | Your PKI. AWS only ever gets the public certificate |
+| How a certificate reaches a Mac | One profile file per Mac, sent to its owner, double-clicked | The MDM pushes it; nobody handles keys |
+| Certificate life | 90 days (`make-setup.sh --days N`); the CA itself 1 year | Your PKI's policy; the MDM renews |
+| Good for | 5 to 20 Macs, to try it | The whole estate |
+
+- Switching from the pilot CA to your MDM's CA (`--ca-cert`) replaces it at once. Pilot Macs
+  stop sending until they have a certificate from the new CA.
+- Never give `--ca-cert` a file holding a private key. The script refuses it.
+
+### What happens, in order
 
 1. Checks you are signed in and prints the account, region and stack.
-2. Checks the CA file is a PEM certificate without a private key.
+2. Checks the CA file is a PEM certificate without a private key (with `--pilot-ca`, makes the
+   pilot CA first if there is none).
 3. With `--domain`: asks ACM in us-east-1 for a certificate, prints **one CNAME** to add, and
    waits until it is validated (usually minutes; it gives up after about an hour, in which case
    add the record and run the same command again).
 4. Creates the code bucket if needed, packages the Lambdas and deploys the stack. The first
    deploy takes about 5 to 15 minutes, mostly CloudFront.
-5. Uploads the console files and clears the CloudFront cache.
-6. Prints the console address, the DNS records still needed, and the next commands.
-7. Invites `--admin-email`, if given.
+5. Copies the sign-in secret into CloudFront (so big answers under `/r/` open only for
+   signed-in people). Never printed.
+6. Uploads the console files and clears the CloudFront cache.
+7. Prints the console address, the DNS records still needed, and the next commands.
+8. Invites `--admin-email`, if given.
 
 Typical end of the output:
 
@@ -286,17 +336,10 @@ Invite:   it-lead@example.com can open this link once, within 7 days, and add a 
           https://sentinel.example.com/#invite=...
 ```
 
+Once the mail records are in and verified, the `Mail:` lines say `6-digit codes come from ...`
+instead, and invitations are emailed rather than printed.
+
 Save this output. The invite link is a key: send it only to that person.
-
-### Pilot without MDM
-
-```bash
-bash metrics/setup-aws.sh --aws-profile sentinel-admin --region af-south-1 --pilot-ca \
-    --admin-email it-lead@example.com
-```
-
-The trust anchor holds **one** CA. Moving from the pilot CA to your MDM's CA later
-(`--ca-cert issuing-ca.pem`) stops the pilot Macs' certificates from working.
 
 ---
 
@@ -459,13 +502,17 @@ It never touches real Macs' files.
 # See the console with 7 days of made-up data
 python3 metrics/fake-fleet.py --days 7 --upload --stack system-sentinel --aws-profile sentinel-admin --region af-south-1
 
-# Remove it before real Macs report (deletes only ZZTEST files and directory/zztest-people.csv)
+# Remove it before real Macs report (deletes only ZZTEST files, their pq/ and roll/ g=test
+# folders, directory/zztest-people.csv and netdiag/ZZTEST*)
 python3 metrics/fake-fleet.py --delete --stack system-sentinel --aws-profile sentinel-admin --region af-south-1
 ```
 
 `--upload` sends the files, uploads `directory/zztest-people.csv`, and runs the merge job over
-those days, so the console shows them within a minute. Options: `--macs N` (default 50),
-`--days N` (default 3). Without `--upload` it only writes the files to `dist/fake-fleet/`.
+those days, so the console shows them within a minute. It also uploads five made-up network
+checks and gives the Macs made-up internet providers. Options: `--macs N` (default 50),
+`--days N` (default 3), `--history MONTHS` (one report a working day per Mac for that many
+months before, for the Mac types and Power views). Without `--upload` it only writes the files
+to `dist/fake-fleet/`.
 
 Made-up Macs appear alongside real ones in the console. Delete them before you go live.
 
@@ -479,12 +526,23 @@ Each Mac needs four things, in this order:
 |---|---|---|
 | 1 | Settings profile with the six `Metrics*` keys | `metrics/make-setup.sh` |
 | 2 | A certificate whose common name is the Mac's serial, from your issuing CA | Your MDM (SCEP/PKI payload) |
-| 3 | System Sentinel, a version that includes fleet metrics, with its managed settings | GitHub release `.pkg`, `docs/SystemSentinel-Managed.mobileconfig` |
+| 3 | System Sentinel 1.0.26 or later, with its managed settings | GitHub release `.pkg`, `docs/SystemSentinel-Managed.mobileconfig` |
 | 4 | Optional: privacy (PPPC) profile, with Full Disk Access if you want folder sizes | `scripts/make-pppc.sh` |
 
-Fleet metrics are newer than the app's first releases. Check the release notes that the
-version you deploy includes "Fleet metrics" (Settings in the app shows a **Fleet metrics**
-card). Until it is in a release, use the build your vendor contact gives you.
+Which app version:
+
+| Version | What it adds to fleet metrics |
+|---|---|
+| 1.0.14 | Fleet metrics (the reports). Signed by the publisher's Developer ID |
+| 1.0.15 | Process starts (the Processes page) |
+| 1.0.26 | The internet provider of each network minute (the ISP performance page) |
+
+Deploy 1.0.26 or later so every console page has data. In the app, **Settings** shows a
+**Fleet metrics** card when the profile is in place.
+
+In short, IT pushes through the MDM: the settings profile (9.1), the certificate profile (9.2),
+the app with its managed settings (9.3) and, optionally, the privacy profile (9.4). Scope all of
+them to the same group of Macs.
 
 ### 9.1 Make the settings profile
 
@@ -513,7 +571,7 @@ Before uploading, review the data collection controls in the profile (all option
 |---|---|---|
 | `MetricsCollectApps` | `true` | Per-app CPU, memory, graphics, network |
 | `MetricsCollectCrashes` | `true` | Crash and out-of-memory counts by program |
-| `MetricsCollectNetwork` | `true` | Per-minute Wi-Fi, VPN, latency, DNS rows |
+| `MetricsCollectNetwork` | `true` | Per-minute Wi-Fi, VPN, latency, DNS rows, and the internet provider (name, AS number, public IP). Off empties the Network and ISP performance pages |
 | `MetricsCollectStorageScan` | `true` | Folder sizes and "could be cleaned" figures |
 | `MetricsAnonymous` | `false` | Send `ANON` + 16 hex digits instead of the serial |
 | `MetricsAnonymousSalt` | built-in, public | **Set your own** long random secret if you use anonymous IDs |
@@ -594,6 +652,22 @@ The console shows them after the next merge (every 5 minutes).
 A Mac sends **only while in use**: nothing while locked, asleep, with the display off, or
 logged out.
 
+### 9.6 Roll out in stages
+
+| Stage | Macs | Move on when |
+|---|---|---|
+| 1. Pilot | 10 to 20, IT staff and volunteers in more than one office | Each shows in the console under its person; Settings, Fleet metrics shows no error; the ISP performance page lists their providers |
+| 2. Early group | About 10% of the estate, a mix of offices, departments and home workers | A week of data; no complaints about speed or battery; S3 and Athena costs in line with section 11 |
+| 3. Everyone | The rest, in a few waves | Watch the Overview and Urgent Attention pages after each wave |
+
+- Before stage 1: deploy (section 3), add the DNS records (4), invite the admins (6), upload the
+  people directory (7), and delete any made-up data (8).
+- Each stage only widens the MDM scope of the same profiles. Nothing changes in AWS.
+- Each Mac signs in to AWS about once an hour. IAM Roles Anywhere allows 20 sign-ins a second
+  per account by default (quota L-A9D9612A). Many Macs waking at the same time can come close:
+  for thousands of Macs, ask AWS to raise it before stage 3 (see docs/SCALE-TEST-20K.md).
+- To stop at any stage: remove the settings profile from the group. Sending stops at once.
+
 ### Pilot without MDM
 
 For a few Macs, with the stack deployed using `--pilot-ca`:
@@ -624,8 +698,8 @@ bash metrics/setup-aws.sh --aws-profile sentinel-admin --region af-south-1 --sta
   the update removes the custom address from CloudFront, the console moves to its
   `cloudfront.net` address and existing passkeys stop working. If `--time-zone` is left out, it
   goes back to `Africa/Johannesburg`.
-- `--ca-cert`, `--mail-from`, `--keep-days` and `--raw-days` keep their previous values when
-  left out.
+- `--ca-cert`, `--mail-from`, `--keep-days`, `--raw-days` and `--netdiag-days` keep their
+  previous values when left out.
 - Console files only: add `--site-only`.
 - New issuing CA: add `--ca-cert new-ca.pem`. It replaces the old one at once, so Macs need
   certificates from the new CA first.
@@ -658,7 +732,7 @@ hours in use, and how often people use the console.
 | Athena | Data scanned per console query, capped at 10 GB a query. Grows with fleet size and the period viewed. | Shorter periods in the console. |
 | CloudFront, API Gateway | Console page loads and API calls. Small for a handful of admins. | |
 | DynamoDB, Secrets Manager, SES | Sign-in table (on demand, with point-in-time recovery), one secret, sign-in emails. | |
-| CloudWatch Logs | Lambda logs, kept 30 days (sign-in 90 days). | |
+| CloudWatch Logs | Merge job logs kept 30 days; console API, sign-in and API Gateway access logs 90 days (they record who opened what). | |
 
 The header of `metrics/setup-aws.sh` gives the authors' rough estimate for 2,000 Macs in
 af-south-1. Use the [AWS Pricing Calculator](https://calculator.aws/) for your own figures, and
@@ -674,8 +748,8 @@ set an AWS Budget alert on the account.
   sent to the vendor or any other party.
 - The bucket blocks public access, refuses plain HTTP, and is encrypted (SSE-S3).
 - A Mac's credentials last one hour and allow only `s3:PutObject` to
-  `raw/*/<its own serial>.json.gz`. It cannot read, list or delete, and cannot write as another
-  Mac.
+  `raw/*/<its own serial>.json.gz` and `netdiag/<its own serial>/*`. It cannot read, list or
+  delete, and cannot write as another Mac.
 
 ### What a Mac sends (from [COLLECTOR.md](COLLECTOR.md))
 
@@ -686,13 +760,21 @@ One report per 2 minutes **while the Mac is in use**:
 - CPU, graphics, memory, swap, power, battery health, temperature.
 - Network per minute: link type, VPN or zero-trust client, Wi-Fi signal and band, speeds,
   router and internet delay and loss, DNS time.
+- Internet provider per network minute (app 1.0.26 and later): the provider's name, its AS
+  number and the line's **public IP address**. To find them, the Mac asks `ip.zscaler.com` (or
+  Cloudflare's `1.1.1.1`) for its public address and Team Cymru's DNS service for the provider.
+  Those services see only the public address, as any web site would; no report data goes to
+  them. Looked up when the network changes and every 30 minutes, only while metrics are sent.
 - Storage: total, free, growth; after each 6-hourly scan, sizes of known folders and what could
   be cleaned.
 - Apps: the top few by CPU, memory, graphics, page-ins and data moved (name, version, figures).
 - Crash and out-of-memory counts by program and version.
+- Process starts: how many, and the 5 programs starting the most (app 1.0.15 and later).
+- Only when a person runs **Diagnose my network**: that check's summary, report and, for a Full
+  check, packet headers (never contents), to `netdiag/`.
 
 **Never sent:** web addresses, window titles, file names and paths, command lines, the Wi-Fi
-network's name, IP addresses, who is signed in. Programs in a person's home folder (their own
+network's name, the Mac's own (local) IP addresses, who is signed in. Programs in a person's home folder (their own
 projects) are sent as "Program in home folder". Known gap: a person's own tool kept in a hidden
 folder such as `~/.local/bin` keeps its name.
 
@@ -700,7 +782,8 @@ About 100 KB an hour per Mac in normal use; less on a hotspot or in Low Data Mod
 
 ### Your controls
 
-- Turn parts off with the `MetricsCollect*` keys, or use `MetricsAnonymous` with your own
+- Turn parts off with the `MetricsCollect*` keys (`MetricsCollectNetwork` false also stops the
+  internet provider lookup and the public IP), or use `MetricsAnonymous` with your own
   `MetricsAnonymousSalt`. With anonymous IDs, the serial still appears in raw upload file names
   for `--raw-days` (use `--raw-days 1`); the merged data and console never hold it.
 - Remove the settings profile to stop a Mac at once, or set `MetricsPaused`.
@@ -715,8 +798,9 @@ About 100 KB an hour per Mac in normal use; less on a hotspot or in Low Data Mod
   Manager. Sign-in changes must come from the console's own address.
 - Strict Content-Security-Policy, no framing, HSTS. The API runs only fixed queries and is
   rate-limited.
-- The people directory puts names next to device performance. Check with your privacy, HR or
-  works council contacts whether employees must be told, and who should be invited.
+- The people directory puts names next to device performance, and the ISP performance page
+  shows each Mac's public IP address (often a person's home line). Check with your privacy, HR
+  or works council contacts whether employees must be told, and who should be invited.
 
 ---
 
@@ -728,7 +812,6 @@ About 100 KB an hour per Mac in normal use; less on a hotspot or in Low Data Mod
 | `!! first run: give --ca-cert FILE ... or --pilot-ca` | No stack yet; give the CA. |
 | `... holds a private key` | You gave the CA's key file. Give the public certificate only. |
 | Region errors such as `could not connect to the endpoint` | The region is not enabled (opt-in regions) or the service is not offered there. Run `aws-prereqs.sh`. |
-| `InvalidLocationConstraint` creating `system-sentinel-deploy-...` | us-east-1: create the bucket yourself (Prerequisites, step 4). |
 | Stack fails: `system_sentinel already exists` | Another stack in this account and region has the Athena database. Use another region or account, or delete the old stack. |
 | Stack in `ROLLBACK_COMPLETE` after the first deploy | See why: `aws cloudformation describe-stack-events --stack-name system-sentinel --query "StackEvents[?contains(ResourceStatus,'FAILED')].[LogicalResourceId,ResourceStatusReason]" --output table`. Fix it, delete the stack, delete the data bucket and DynamoDB table it left behind (step 14), deploy again. |
 | `certificate not validated yet` | Add the ACM CNAME (DNS only, not proxied) and run the same command again. |
@@ -737,6 +820,7 @@ About 100 KB an hour per Mac in normal use; less on a hotspot or in Low Data Mod
 | "passkey is for another site" | The passkey was made on the other address (custom domain vs `cloudfront.net`) or before a domain change. Sign in with a code or invite link and add a passkey again. |
 | "wrong origin" | The page was opened from an address the stack does not know. Use the console URL `setup-aws.sh` printed. |
 | "This invite link has been used or has run out" | Links work once, within 7 days. Send a new one with `--invite`. |
+| ISP performance page empty | The Macs run an app older than 1.0.26, or `MetricsCollectNetwork` is false, or the lookup cannot reach `ip.zscaler.com`, `1.1.1.1` or Team Cymru's DNS (a firewall or DNS filter). The rest of the console still works. |
 | Console empty | No reports yet. Check `raw/` (step 9.5) and the merge log. Macs send only while in use. |
 | Mac shows an error in Settings, Fleet metrics | Certificate missing, or its CN is not exactly the serial, or `MetricsCertificateIssuer` does not exactly match the issuing CA's CN, or the trust anchor holds a different CA. |
 | Macs show by serial under "Unassigned" | No `directory/people.csv`, or its serials differ (case, spaces, Windows line endings). |

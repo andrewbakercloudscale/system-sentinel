@@ -56,17 +56,39 @@ report a line (usually one line; up to 30 after a hotspot spell or time offline)
 | Memory | used % (avg/p95/peak), minutes under pressure and critical, swap used, MB swapped in and out in the window, compressed |
 | Power | minutes on battery, battery % at start and end, watts, battery health %, cycles, Low Power Mode, minutes hot, hottest chip °C |
 | Network, per minute | link (wifi, ethernet, hotspot, vpn, offline), VPN or zero trust client, Wi-Fi signal, noise, band, link rate, Mbit/s down and up, router and internet delay and loss, DNS time or failure, % of TCP resent. `site` stays nil until the office list exists |
+| Internet provider, per network minute (app 1.0.26 and later) | the provider's name (`isp`, for example "Afrihost"), its AS number (`asn`) and the line's public IP address (`ip`). See "Internet provider" below |
 | Storage | total, free, GB a day, days until full; after each 6-hourly scan: sizes of the known folders (`StoragePlace.all` keys only), what could be cleaned as counts and GB, local snapshots, whether Full Disk Access was there |
 | Apps | top 8 by CPU, top 8 by memory, top 3 by graphics, top 3 by page-ins, top 3 by data moved, each once: name, version, CPU avg and peak (% of one core), memory peak, MB paged in, graphics share, process count, MB received and sent (nettop) |
 | Crashes | crash reports (bug type 309/109) and out-of-memory events in the window, by program and version |
+| Process starts | how many processes started in the window, the kernel's average share of the processor, and the 5 programs that started the most (name and share). From app 1.0.15 |
+| Away | once, after a gap: since when and why (`locked`, `displayOff`, `asleep`, `otherUser`, `notRunning`) |
 
 macOS does not say which process uses swap. Memory peak plus page-ins (memory read back from disk)
 stand in for it.
 
+## Internet provider
+
+From app 1.0.26, each network minute also names the internet provider of the line the Mac is on.
+The console's **ISP performance** page compares providers with it.
+
+- Looked up only while reports are being sent and `MetricsCollectNetwork` is on. Again when
+  the network changes, and every 30 minutes.
+- How: the Mac asks `ip.zscaler.com` for the line's public address (through Zscaler, the
+  address of the line before Zscaler, not Zscaler's own). If that fails, it asks Cloudflare
+  (`https://1.1.1.1/cdn-cgi/trace`). Then it asks Team Cymru over DNS (`*.origin.asn.cymru.com`,
+  `AS<n>.asn.cymru.com`) for the address's network (AS number) and the provider's name.
+- These services see the Mac's public address, as any web site does. They receive no report
+  data.
+- What is sent: the provider's name, the AS number and the public address. The public address
+  is usually the home or office router's, shared by everyone on that line; it can place a home
+  connection roughly.
+- To turn it off: `MetricsCollectNetwork` false. That also stops all per-minute network rows.
+
 ## Never sent
 
 Web addresses, window titles, file names and paths, command lines, the Wi-Fi network's name,
-IP addresses, who is signed in.
+the Mac's own (local) IP addresses, who is signed in. The line's public IP address **is** sent
+from app 1.0.26 (see "Internet provider").
 
 Programs: an app bundle, anything under `~/Library`, `~/Applications` or a hidden folder (`~/.nvm`,
 `~/.local`) keeps its name. Any other program in the home folder is someone's own project, and

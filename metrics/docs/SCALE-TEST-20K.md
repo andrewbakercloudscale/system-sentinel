@@ -147,6 +147,9 @@ under 28 s. "Page" = until the answer is on screen, including asking again while
 - Real device certificates and real Macs. Uploads came from Lambda.
 - Real clock drift between Macs.
 - Real reports compress about 28% better than the test data, so real storage and reads are smaller.
+- Pages added after this test: **ISP performance** (`GET /api/isp`, reads each report's network
+  minutes, like the Network page) was not timed at 20,000 Macs. Network checks read S3 directly,
+  not Athena.
 
 ## Costs
 

@@ -35,16 +35,18 @@
 <text x="522" y="157" class="s">no public access</text>
 <text x="522" y="173" class="s"></text>
 <text x="522" y="189" class="s"> raw/  uploads, kept 7 days</text>
-<text x="522" y="205" class="s"> merged/  10-minute files, today</text>
-<text x="522" y="221" class="s"> pq/  Parquet, one folder a day</text>
-<text x="522" y="237" class="s"> directory/  the people list</text><text x="522" y="253" class="s"> cache/  answers, 10 minutes</text>
-<text x="522" y="253" class="s"></text>
-<text x="522" y="285" class="s"> Kept if the stack is deleted</text>
+<text x="522" y="205" class="s"> merged/  1-minute files, recent</text>
+<text x="522" y="221" class="s"> pq/  Parquet, by hour and day</text>
+<text x="522" y="237" class="s"> roll/  a row per Mac per day</text>
+<text x="522" y="253" class="s"> directory/  the people list</text>
+<text x="522" y="269" class="s"> cache/  answers, 10 minutes</text>
+<text x="522" y="285" class="s"> netdiag/  network checks, 90 days</text>
+<text x="522" y="307" class="s"> Kept if the stack is deleted</text>
 <rect x="775" y="100" width="200" height="95" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
 <text x="787" y="122" class="t">Merge job · Lambda</text>
-<text x="787" y="141" class="s">Joins raw/ into 10-minute files;</text>
-<text x="787" y="157" class="s">each finished day becomes</text>
-<text x="787" y="173" class="s">sorted Parquet in pq/</text>
+<text x="787" y="141" class="s">Joins raw/ into 1-minute files;</text>
+<text x="787" y="157" class="s">finished hours and days become</text>
+<text x="787" y="173" class="s">Parquet in pq/, days roll/</text>
 <rect x="775" y="225" width="200" height="60" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
 <text x="787" y="247" class="t">EventBridge schedule</text>
 <text x="787" y="266" class="s">Runs the merge every 5 min</text>
@@ -64,11 +66,12 @@
 <polyline points="1020,385 742,312" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)"/>
 <text x="840" y="392" class="l">people list → directory/</text>
 <text x="276" y="380" class="h">2 · Query</text>
-<text x="285" y="408" class="s">Athena reads today's merged/,</text><text x="285" y="424" class="s">past days' pq/ and directory/.</text><text x="285" y="440" class="s">No database server to run.</text>
+<text x="285" y="408" class="s">Athena reads recent merged/,</text><text x="285" y="424" class="s">then pq/, roll/ and directory/.</text><text x="285" y="440" class="s">No database server to run.</text>
 <rect x="510" y="365" width="230" height="85" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
 <text x="522" y="387" class="t">Athena + Glue</text>
-<text x="522" y="406" class="s">reports, reports_pq, directory</text>
-<text x="522" y="422" class="s">10 GB scan limit per query</text>
+<text x="522" y="404" class="s">reports, reports_pq, macday,</text>
+<text x="522" y="420" class="s">appday, directory</text>
+<text x="522" y="438" class="s">10 GB scan limit per query</text>
 <polyline points="625,332 625,363" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#a)" marker-start="url(#a)"/>
 <text x="276" y="500" class="h">3 · Console</text>
 <rect x="510" y="475" width="230" height="85" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>

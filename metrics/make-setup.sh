@@ -17,6 +17,7 @@
 # the repo. Per-Mac profiles hold that Mac's private key: send each only to its owner, and
 # delete it once installed.
 set -euo pipefail
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"   # for --help, after the cd below
 cd "$(dirname "$0")/.."
 
 BUNDLE="consulting.cloudscale.systemsentinel"
@@ -41,7 +42,7 @@ while [[ $# -gt 0 ]]; do
         --org) ORG=$2; shift 2 ;;
         --days) CERT_DAYS=$2; shift 2 ;;
         --pilot) shift; while [[ $# -gt 0 && $1 != --* ]]; do SERIALS+=("$1"); shift; done ;;
-        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+        -h|--help) awk 'NR > 1 && /^set -euo/ { exit } NR > 1' "$SELF"; exit 0 ;;
         *) die "unknown option $1" ;;
     esac
 done
@@ -137,7 +138,7 @@ EOF
 </plist>
 EOF
 }
-DESC="Turns on System Sentinel fleet metrics: every 2 minutes while the Mac is in use it sends its's performance figures (nothing while locked or logged out; no web addresses, file names, window titles or Wi-Fi names) to $BUCKET."
+DESC="Turns on System Sentinel fleet metrics: every 2 minutes while the Mac is in use it sends its performance figures (nothing while locked or logged out; no web addresses, file names, window titles or Wi-Fi names) to $BUCKET."
 SETTINGS="$OUT/SystemSentinel-Metrics.mobileconfig"
 profile "$BUNDLE.metrics" "System Sentinel fleet metrics" "$DESC" "$(settings_payload)" > "$SETTINGS"
 plutil -lint -s "$SETTINGS"
@@ -219,16 +220,17 @@ if [[ ${#SERIALS[@]} -gt 0 ]]; then
 cat <<EOF
 ## Pilot (no MDM)
 
-1. Put the pilot authority in the trust anchor (once; it replaces the authority there now):
+1. The stack's trust anchor must hold the pilot authority. If the stack was set up with
+   \`--pilot-ca\`, it already does. If not, run this once (it replaces the authority there now, so
+   Macs with certificates from your MDM's CA stop sending):
 
-       aws cloudformation deploy ${AWSP:+--profile $AWSP }--region $REGION --stack-name ${STACK:-STACK} \\
-           --template-file metrics/template.yaml --capabilities CAPABILITY_IAM \\
-           --parameter-overrides "CACertificate=\$(cat $OUT/trust-anchor-ca.pem)"
+       bash metrics/setup-aws.sh ${AWSP:+--aws-profile $AWSP }--region $REGION --stack ${STACK:-STACK} --pilot-ca \\
+           (plus the --domain, --mail-from and --time-zone you always use)
 
 2. Send each person only their own file from \`pilot/\` (it holds their Mac's key). Not by
    public link. They double-click it, then System Settings → General → Device Management
    (Profiles on older macOS) → Install, and type their Mac password.
-3. They need System Sentinel 1.0.14 or later with metrics uploads (step 3 of the pilot).
+3. They need System Sentinel 1.0.14 or later; 1.0.26 or later to report their internet provider.
 4. To stop: they remove the profile in the same place. Nothing is sent without it.
 
 Certificates last $CERT_DAYS days. Run this script again for new ones.
@@ -244,12 +246,15 @@ cat <<EOF
 ## MDM: $MDM
 
 1. **Trust anchor.** The stack's trust anchor must hold the certificate of \`$ISSUER\`
-   (public certificate only): \`aws cloudformation deploy ... --parameter-overrides "CACertificate=\$(cat issuing-ca.pem)"\`.
+   (public certificate only): \`bash metrics/setup-aws.sh ... --ca-cert issuing-ca.pem\`, with the
+   --domain, --mail-from and --time-zone you always use.
 2. **Settings.** $WHERE.
 3. **Certificate subject:** \`CN=$VAR\`. Exactly the serial, nothing else in the CN. The
    CA must not let a Mac ask for a certificate in another Mac's name.
 4. Scope both profiles to the pilot group first.
-5. To stop sending from a Mac or everywhere: remove the settings profile.
+5. **The app.** System Sentinel 1.0.14 or later on each Mac; 1.0.26 or later to report the
+   internet provider (ISP performance page).
+6. To stop sending from a Mac or everywhere: remove the settings profile.
 EOF
 fi
 echo

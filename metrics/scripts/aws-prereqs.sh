@@ -126,9 +126,6 @@ else
         ok "Athena database name system_sentinel is free"
     fi
 fi
-if [[ $REGION == us-east-1 ]] && ! aws_ s3api head-bucket --bucket "system-sentinel-deploy-$ACCOUNT-$REGION" >/dev/null 2>&1; then
-    warn "us-east-1: setup-aws.sh creates its code bucket with a LocationConstraint, which us-east-1 refuses. Create it once yourself: aws s3api create-bucket --bucket system-sentinel-deploy-$ACCOUNT-us-east-1 ${AWSP:+--profile $AWSP} --region us-east-1"
-fi
 
 # --- Email (SES) ---------------------------------------------------------------------------
 section "Email for sign-in codes"
