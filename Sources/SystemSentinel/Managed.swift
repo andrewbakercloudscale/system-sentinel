@@ -51,7 +51,7 @@ enum Managed {
         if noPublicDNS { r.append("Public DNS lookups") }
         if noProcessControl { r.append("Killing or slowing apps") }
         if noAdminActions { r.append("Admin password actions") }
-        if !captureAllowed { r.append("Packet capture") }
+        if packetCapture == false { r.append("Packet capture") }
         return r
     }
     /// Fleet metrics in one line, for support.
@@ -96,9 +96,6 @@ enum Managed {
     /// The packet capture helper: true sets it up at launch (pre-approve it with a managed login
     /// item rule for its label, docs/ENTERPRISE.md), false removes it and hides the setup.
     static var packetCapture: Bool? { flag("PacketCapture") }
-    /// Packet capture may be used here. A managed Mac needs PacketCapture set to true: IT
-    /// pre-approves it, a person cannot opt in. An unmanaged Mac may, unless set to false.
-    static var captureAllowed: Bool { packetCapture ?? !isManaged }
 
     /// The organisation's own update server (UpdateURL, an https folder such as an S3 bucket
     /// holding latest.json and the release zips). nil: GitHub. A value that is not an https
