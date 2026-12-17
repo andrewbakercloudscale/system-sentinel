@@ -436,6 +436,9 @@ document.addEventListener("click", e => {
   const btn = e.target.closest("#tabs .tg-btn");
   document.querySelectorAll("#tabs .tg.open").forEach(g => { if (!btn || g !== btn.parentElement) { g.classList.remove("open"); g.querySelector(".tg-btn").setAttribute("aria-expanded", "false"); } });
   if (btn) { const g = btn.parentElement, o = g.classList.toggle("open"); btn.setAttribute("aria-expanded", String(o)); }
+  // Picking a page closes its menu at once, even with the mouse still over it.
+  const pick = e.target.closest("#tabs .tg-body a");
+  if (pick) { const g = pick.closest(".tg"); g.classList.add("shut"); pick.blur(); g.addEventListener("mouseleave", () => g.classList.remove("shut"), { once: true }); }
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape") document.querySelectorAll("#tabs .tg.open").forEach(g => g.classList.remove("open")); });
 // Every page can be saved as a PDF of what it shows (report.js).
