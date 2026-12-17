@@ -95,11 +95,14 @@ enum HangWatch {
             }
             if idle { wake.wait() }
             Thread.sleep(forTimeInterval: 0.1)
-            let now = CFAbsoluteTimeGetCurrent()
-            let doing = Activity.current
-            lock.withLock {
-                guard let s = passStart, now - s >= ownMinimum, noted?.since != s else { return }
-                noted = (s, doing)
+            // A plain Thread's autorelease pool never empties on its own.
+            autoreleasepool {
+                let now = CFAbsoluteTimeGetCurrent()
+                let doing = Activity.current
+                lock.withLock {
+                    guard let s = passStart, now - s >= ownMinimum, noted?.since != s else { return }
+                    noted = (s, doing)
+                }
             }
         }
     }

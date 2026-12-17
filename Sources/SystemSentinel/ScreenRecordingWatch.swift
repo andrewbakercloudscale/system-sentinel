@@ -25,18 +25,18 @@ enum ScreenRecordingWatch {
         past.standardOutput = out
         past.standardError = FileHandle.nullDevice
         var readable = false
-        if (try? past.run()) != nil {
+        if (try? past.run()) != nil { autoreleasepool {
             let data = out.fileHandleForReading.readDataToEndOfFile()
             past.waitOffMain()
             readable = past.terminationStatus == 0
             let got = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init).filter { ScreenRecording.parse($0) != nil }
             lock.withLock { lines = got }
-        }
+        } }
         publish(readable: readable)
         guard readable else { return }
         // Follow it from here; if the stream ever ends, start it again a minute later.
         while true {
-            follow()
+            autoreleasepool { follow() }
             Thread.sleep(forTimeInterval: 60)
         }
     }
@@ -51,22 +51,27 @@ enum ScreenRecordingWatch {
         guard (try? p.run()) != nil else { return }
         var buffer = Data()
         let h = out.fileHandleForReading
-        while true {
-            let chunk = h.availableData
-            if chunk.isEmpty { break }
-            buffer.append(chunk)
-            while let nl = buffer.firstIndex(of: 0x0A) {
-                let line = String(decoding: buffer[buffer.startIndex..<nl], as: UTF8.self)
-                buffer.removeSubrange(buffer.startIndex...nl)
-                guard ScreenRecording.parse(line) != nil else { continue }
-                lock.withLock {
-                    lines.append(line)
-                    let cutoff = Date().addingTimeInterval(-86_400)
-                    if let keep = lines.firstIndex(where: { (ScreenRecording.time($0) ?? .distantPast) >= cutoff }), keep > 0 {
-                        lines.removeFirst(keep)
+        // A plain Thread has no autorelease pool that empties: without one per pass, every chunk
+        // read and every string bridged while parsing stayed in memory for the app's lifetime.
+        var open = true
+        while open {
+            autoreleasepool {
+                let chunk = h.availableData
+                if chunk.isEmpty { open = false; return }
+                buffer.append(chunk)
+                while let nl = buffer.firstIndex(of: 0x0A) {
+                    let line = String(decoding: buffer[buffer.startIndex..<nl], as: UTF8.self)
+                    buffer.removeSubrange(buffer.startIndex...nl)
+                    guard ScreenRecording.parse(line) != nil else { continue }
+                    lock.withLock {
+                        lines.append(line)
+                        let cutoff = Date().addingTimeInterval(-86_400)
+                        if let keep = lines.firstIndex(where: { (ScreenRecording.time($0) ?? .distantPast) >= cutoff }), keep > 0 {
+                            lines.removeFirst(keep)
+                        }
                     }
+                    publish(readable: true)
                 }
-                publish(readable: true)
             }
         }
         p.waitOffMain()
