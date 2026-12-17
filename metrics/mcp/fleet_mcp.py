@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """System Sentinel Fleet MCP: lets an AI assistant (Claude Desktop, Claude Code, Cursor and others)
 ask your fleet console questions: how the fleet is doing, who is struggling and why, what needs
-attention now, one person's Mac, crashing apps, security tools, the network, and the network
-checks people ran on their Macs.
+attention now, one person's Mac, crashing apps, security tools, the network, internet providers (ISPs) against
+each other, and the network checks people ran on their Macs.
 
 Model Context Protocol over stdio, one JSON-RPC message a line. Python 3 standard library and the
 AWS CLI only: nothing to pip install.
@@ -295,6 +295,37 @@ def network_diagnostics(a):
             "note": "Pass id to read one check in full: its summary, the whole report and a capture download link."}
 
 
+def isp_performance(a):
+    """Internet providers against each other: the providers' own lines, from each Mac's network minutes."""
+    days = days_arg(a)
+    d = api("isp", days=days)
+
+    def row(x):
+        tests, dns = num(x.get("tests")), num(x.get("dnstests"))
+        return {"latency_ms_median": r1(x.get("lat")), "latency_ms_worst_5_percent": r1(x.get("lat95")),
+                "packet_loss_percent": r1(x.get("loss")),
+                "dropouts_per_100_tests": r1(num(x.get("dropouts")) / tests * 100) if tests else None,
+                "dns_failures_per_100_lookups": r1(num(x.get("dnsfail")) / dns * 100) if dns else None,
+                "busiest_download_mbps": r1(x.get("down95")), "busiest_upload_mbps": r1(x.get("up95")),
+                "tests": int(tests or 0)}
+
+    providers = sorted(d.get("summary", []), key=lambda x: -num(x.get("macs")))
+    out = {"days": days,
+           "providers": [{"provider": x.get("isp"), "as_number": x.get("asn"), "macs": int(num(x.get("macs"))),
+                          "people": int(num(x.get("people"))), **row(x)} for x in providers],
+           "note": "Busiest download/upload are the 95th percentile of data the Macs actually moved, not a speed test. "
+                   "Dropouts are internet tests where every packet was lost. Providers on fewer than 3 Macs say more about those homes than the provider."}
+    if a.get("over_time"):
+        out["over_time"] = [{"time": x.get("t"), "provider": x.get("isp"), "macs": int(num(x.get("macs"))), **row(x)}
+                            for x in sorted(d.get("series", []), key=lambda x: (x.get("t") or "", x.get("isp") or ""))]
+    who = str(a.get("mac") or "").strip().lower()
+    if who:
+        out["macs"] = [{"person": m.get("person"), "serial": m.get("serial"), "office": m.get("office"), "provider": m.get("isp"),
+                        "as_number": m.get("asn"), "public_ip": m.get("ip"), "last_seen": m.get("last"), "providers_used": m.get("isps")}
+                       for m in d.get("macs", []) if any(who in str(m.get(k) or "").lower() for k in ("person", "serial", "isp", "office"))][:50]
+    return out
+
+
 DAYS = {"type": "integer", "minimum": 1, "maximum": 90, "default": 7, "description": "period in days"}
 BY = {"type": "string", "enum": ["office", "department"], "default": "office"}
 TOOLS = {
@@ -310,6 +341,10 @@ TOOLS = {
     "apps": (apps, "Apps across the fleet: the heaviest, the ones crashing on the most Macs, and process storms.", {"days": DAYS}),
     "security_tools": (security, "Security tools on the fleet (endpoint protection, DLP, web gateways, agents): what each costs the Macs, versions, and Macs with two or more.", {"days": DAYS}),
     "network": (network, "Network quality by office or department: internet and office network round trip, loss, download speed, DNS and Wi-Fi.", {"days": DAYS, "by": BY}),
+    "isp_performance": (isp_performance, "Internet providers (ISPs) compared: for each provider the Macs used, its latency (median and worst 5%), packet loss, dropouts and DNS failures per 100 tests, busiest download and upload, and how many Macs and people use it. "
+                        "over_time adds hourly (up to 2 days) or daily figures per provider; mac filters each Mac's current provider and public address by part of a name, serial, office or provider.",
+                        {"days": DAYS, "over_time": {"type": "boolean", "default": False},
+                         "mac": {"type": "string", "description": "part of a person's name, serial, office or provider name"}}),
     "network_diagnostics": (network_diagnostics, "The \"Diagnose my network\" checks people (or their AI assistant) ran on their Macs, newest first: which app's connections failed, to where and how. "
                             "Filter by serial or by part of a person's or Mac's name; pass id (SERIAL/STAMP, from the list) to read one in full with the whole report and, for Full checks, a 5-minute download link for the packet capture.",
                             {"serial": {"type": "string"}, "mac": {"type": "string", "description": "part of a person's name, the Mac's name or serial"},
