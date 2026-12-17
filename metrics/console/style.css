@@ -81,6 +81,8 @@ main { padding: 24px; max-width: 1440px; margin: 0 auto; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; min-width: 0; box-shadow: var(--shadow); }
 .card + .card, .grid + .card, .card + .grid, .grid + .grid { margin-top: 16px; }
 .grid > .card.card { margin-top: 0; }
+/* Every panel on a page keeps the same gap from the one above, whatever kind it is (callouts, notes, cards, grids). */
+#view > :not(.page-head) + :not(script) { margin-top: 16px; }
 .card-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 16px; margin-bottom: 16px; }
 .card-head > div { min-width: 0; flex: 1 1 260px; }
 .card-head p { color: var(--muted); margin-top: 4px; }

@@ -192,8 +192,8 @@ function forecastCard(macs, first) {
   const configs = list => { const g = new Map(); for (const r of list) { if (!g.has(r.spec.config)) g.set(r.spec.config, []); g.get(r.spec.config).push(r); } return [...g.entries()].sort((a, b) => b[1].length - a[1].length); };
   const top = configs(rows)[0];
   const modelParts = tally(rows, r => r.spec.label, l => (LINEUP.find(x => `${x.name} ${x.chip}` === l) || {}).color || "--dns");
-  const memParts = tally(rows, r => `${r.spec.mem} GB`).sort((a, b) => parseInt(a.label) - parseInt(b.label)).map((p, i) => ({ ...p, color: FC_PAL[i % FC_PAL.length] }));
-  const diskParts = tally(rows, r => gbTxt(r.spec.disk)).sort((a, b) => parseFloat(a.label) * (/TB/.test(a.label) ? 1024 : 1) - parseFloat(b.label) * (/TB/.test(b.label) ? 1024 : 1)).map((p, i) => ({ ...p, color: FC_PAL[(i + 3) % FC_PAL.length] }));
+  const memParts = tally(rows, r => `${r.spec.mem} GB memory`).sort((a, b) => parseInt(a.label) - parseInt(b.label)).map((p, i) => ({ ...p, color: FC_PAL[i % FC_PAL.length] }));
+  const diskParts = tally(rows, r => `${gbTxt(r.spec.disk)} disk`).sort((a, b) => parseFloat(a.label) * (/TB/.test(a.label) ? 1024 : 1) - parseFloat(b.label) * (/TB/.test(b.label) ? 1024 : 1)).map((p, i) => ({ ...p, color: FC_PAL[(i + 3) % FC_PAL.length] }));
   const whyParts = tally(rows, r => r.kind, l => ({ "Intel": "--bad", "Struggling now": "--due1", "Short of memory or straining": "--mem", "Disk too small": "--lan", "Age (5 years)": "--dns" }[l]));
   const by = k => tally(rows, r => r.m[k] || "Unknown");
   // Memory now → memory ordered.
@@ -232,18 +232,18 @@ function forecastCard(macs, first) {
           <td><details><summary>${rs.length} ${rs.length === 1 ? "person" : "people"}</summary><ul class="fc-who">${rs.map(r => `<li><a href="#mac/${esc(r.m.serial)}"><b>${esc(r.m.person)}</b></a> <span class="muted">${esc(r.m.department || "")}, ${esc(r.m.office || "")} · now ${esc(chipGen(r.m.chip))} ${f0(r.m.memgb)} GB / ${gbTxt(r.m.total_gb || r.m.diskgb || 0)} · ${r.due ? `due in ${r.due} months` : "due now"}</span><div class="sub">Why replace: ${esc(r.reason)}. Why this Mac: ${esc(r.spec.why)}.</div></li>`).join("")}</ul></details></td></tr>`).join("")}
       </tbody></table>` : `<p class="empty">Nothing to order this quarter.</p>`}
     </div>
-    <h3 class="fc-h">What to order</h3>
+    <h3 class="fc-h">What to order: the replacement Macs by model, memory and disk size (new-joiner stock is in the table above)</h3>
     <div class="fc-donuts order">
-      ${donut("Model", modelParts)}
-      ${donut("Memory", memParts)}
-      ${donut("Storage", diskParts)}
-      ${donut("Why they are replaced", whyParts)}
+      ${donut("Model of each replacement Mac", modelParts, { centreSub: "to replace" })}
+      ${donut("Memory in each replacement Mac", memParts, { centreSub: "to replace" })}
+      ${donut("Disk size (capacity) of each replacement Mac", diskParts, { centreSub: "to replace" })}
+      ${donut("Why each Mac is replaced", whyParts, { centreSub: "to replace" })}
     </div>
-    <h3 class="fc-h">Where they go</h3>
+    <h3 class="fc-h">Where the replacement Macs go: the departments and offices of the people getting them</h3>
     <div class="fc-donuts">
-      ${donut("By department", by("department"))}
-      ${donut("By office", by("office"))}
-      <div class="fc-donut wide"><h3>Spend by department</h3>${deptSpend.map(d => `<div class="fc-hbar"><span>${esc(d.d)}</span><span class="fc-track"><i style="width:${(d.v / maxDept * 100).toFixed(1)}%"></i></span><b>${usd(d.v)}</b><small>${d.n} Mac${d.n === 1 ? "" : "s"}</small></div>`).join("") || `<p class="empty">Nothing.</p>`}</div>
+      ${donut("Replacement Macs by department", by("department"), { centreSub: "to replace" })}
+      ${donut("Replacement Macs by office", by("office"), { centreSub: "to replace" })}
+      <div class="fc-donut wide"><h3>Spend on replacement Macs by department</h3>${deptSpend.map(d => `<div class="fc-hbar"><span>${esc(d.d)}</span><span class="fc-track"><i style="width:${(d.v / maxDept * 100).toFixed(1)}%"></i></span><b>${usd(d.v)}</b><small>${d.n} Mac${d.n === 1 ? "" : "s"}</small></div>`).join("") || `<p class="empty">Nothing.</p>`}</div>
     </div>
     <div class="fc-donuts two">
       <div class="fc-donut wide"><h3>Memory: today's Mac → the one to order</h3><p class="muted">Memory in Apple silicon cannot be added later, so it is sized now.</p>${stepRows.map(([k, n]) => `<div class="fc-hbar"><span>${k}</span><span class="fc-track"><i style="width:${(n / maxStep * 100).toFixed(1)}%;background:var(--mem)"></i></span><b>${n}</b></div>`).join("") || `<p class="empty">Nothing.</p>`}</div>
