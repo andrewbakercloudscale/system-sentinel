@@ -285,7 +285,9 @@ enum NetworkHealthPDF {
             return InsightTable(title: "At a glance", columns: ["Check", "Result", "Verdict"], rows: rows)
         }
 
-        static func blocks(_ store: NetworkStore) -> [AnyView] {
+        /// `withCheck`: added to a network check's report, which already has its route tests and
+        /// connections, so those are left out here and the cover's summary comes first.
+        static func blocks(_ store: NetworkStore, withCheck: Bool = false) -> [AnyView] {
             var b: [AnyView] = []
             func head(_ t: String, _ note: String? = nil) { b.append(AnyView(P.SectionHeading(title: t, note: note))) }
             func table(_ t: InsightTable) {
@@ -299,6 +301,11 @@ enum NetworkHealthPDF {
                 }
             }
 
+            if withCheck {
+                head("Network health", "The rest of the Network tab when the report was made: the at-a-glance checks, every finding, Wi-Fi, DNS, speed and secure traffic.")
+                table(connection(store))
+                table(glance(store))
+            }
             // Findings
             let sorted = store.insights.sorted { $0.tone > $1.tone }
             head("Findings", sorted.isEmpty ? "Nothing to report: every check on the connection passed." : "Everything the Network tab found, most serious first, with the figures behind it and what to do.")
@@ -388,7 +395,7 @@ enum NetworkHealthPDF {
 
             // Route test
             let mtr = MTRStore.shared
-            if !mtr.hops.isEmpty, !mtr.running {
+            if !withCheck, !mtr.hops.isEmpty, !mtr.running {
                 head("Route test to \(mtr.target)", mtr.verdict.map { "\($0.title). \($0.detail)" })
                 table(InsightTable(title: "Each hop on the way", columns: ["Hop", "Address", "Network", "Lost", "Average", "Worst"],
                                    rows: mtr.hops.map { h in
@@ -398,6 +405,7 @@ enum NetworkHealthPDF {
                 b.append(AnyView(Para(text: "Loss at a middle hop alone is usually that router ignoring pings; loss that carries on to the last hop is real.", muted: true)))
             }
 
+            if withCheck { return b }
             // Who uses the network
             head("Who uses the network", "The apps and servers moving the most data over the last hour.")
             let apps = store.apps.sorted { $0.hourIn + $0.hourOut > $1.hourIn + $1.hourOut }.prefix(12)

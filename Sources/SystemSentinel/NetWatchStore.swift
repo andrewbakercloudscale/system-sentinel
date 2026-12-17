@@ -452,7 +452,7 @@ struct NetWatchCard: View {
         panel.allowedContentTypes = [.pdf]
         panel.nameFieldStringValue = NetCheckPDF.fileName(store)
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try NetCheckPDF.write(store, to: url); NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        do { try NetCheckPDF.write(store, network: network, to: url); NSWorkspace.shared.activateFileViewerSelecting([url]) }
         catch { NSSound.beep() }
     }
 
@@ -460,7 +460,7 @@ struct NetWatchCard: View {
     private func sharePDF() {
         let dir = store.folder ?? FileManager.default.temporaryDirectory
         let url = dir.appendingPathComponent(NetCheckPDF.fileName(store))
-        guard (try? NetCheckPDF.write(store, to: url)) != nil,
+        guard (try? NetCheckPDF.write(store, network: network, to: url)) != nil,
               let window = NSApp.keyWindow ?? NSApp.windows.first(where: \.isVisible), let view = window.contentView else { NSSound.beep(); return }
         let point = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
         let picker = NSSharingServicePicker(items: [url])

@@ -31,12 +31,14 @@ enum NetCheckPDF {
     /// Space for blocks on a page, between the running header and the footer.
     static let bodyHeight: CGFloat = 842 - 40 - 40 - 34 - 30
 
-    static func write(_ store: NetWatchStore, to url: URL) throws {
+    static func write(_ store: NetWatchStore, network: NetworkStore? = nil, to url: URL) throws {
         let parsed = ReportParser.parse(store.report)
         // The flowing part: findings, routes, capture, then each graph's table.
         var blocks: [AnyView] = parsed.blocks.map { AnyView(BlockView(block: $0)) }
         blocks.append(AnyView(SectionHeading(title: "Connections behind each graph", note: "The same tables as clicking each graph in the app, most relevant first.")))
         for m in NetWatch.Metric.allCases { blocks += ConnTable.blocks(store, m) }
+        // The rest of the Network tab: findings, Wi-Fi and the Wi-Fi test, DNS, speed, HTTPS.
+        if let network { blocks += NetworkHealthPDF.Content.blocks(network, withCheck: true) }
 
         // Pack the blocks into pages by their measured height.
         var pages: [[AnyView]] = [[]]
