@@ -1455,6 +1455,7 @@ async function route(quiet = false) {
     else if (h === "about") aboutView();
     else if (h.startsWith("mac/")) await macView(h.slice(4));
     else if (h === "netdiag") await netdiagView();
+    else if (h === "isp") await ispView();
     else if (h.startsWith("netdiag/")) await netdiagOne(...h.split("/").slice(1, 3));
     else await overview();
     if (seq !== routeSeq) return;

@@ -4,6 +4,7 @@ GET /api/fleet?days=7              one row per Mac, this period and the one befo
 GET /api/heat?days=7&by=office     experience by office (or department) and hour
 GET /api/network?days=7&by=office  Zscaler vs direct, Wi-Fi vs wired, per office
 GET /api/apps?days=7               apps (overall and per version) and crashes across the fleet
+GET /api/isp?days=7                internet providers against each other: per hour (or day), overall, and each Mac's latest
 GET /api/dims?days=7               the fleet by Mac model, macOS version and app version
 GET /api/impact?app=X&days=7       one app by version and hour: the effect of a rollout
 GET /api/device?serial=X&days=7    one Mac: timeline, apps, crashes, time away
@@ -395,6 +396,31 @@ SELECT serial, max(person) person, max({by}) grp, approx_percentile(n.dnsms, 0.5
   count_if(n.dnsfailed) dnsfail, count(*) samples
 FROM b CROSS JOIN UNNEST(b.network) AS t(n) GROUP BY 1 HAVING count_if(n.dnsfailed) > 0 OR approx_percentile(n.dnsms, 0.95) > 150
 ORDER BY count_if(n.dnsfailed) DESC LIMIT 50"""}
+
+
+def q_isp(days):
+    """Internet providers against each other over time, from each Mac's network minutes (the app
+    looks up the line's provider): hourly up to two days, daily after. Speeds are the data the
+    Macs actually moved in their busiest minutes (95th percentile), not a speed test; latency,
+    loss and DNS come from the automatic network tests."""
+    fmt = "%Y-%m-%d %H" if days <= 2 else "%Y-%m-%d"
+    cols = """count(DISTINCT serial) macs, count(DISTINCT person) people, count(*) minutes,
+  approx_percentile(n.downmbps, 0.95) down95, approx_percentile(n.upmbps, 0.95) up95,
+  approx_percentile(n.internetms, 0.5) lat, approx_percentile(n.internetms, 0.95) lat95, avg(n.internetloss) loss,
+  count_if(n.internetms IS NOT NULL OR n.internetloss IS NOT NULL) tests, count_if(n.internetloss >= 100) dropouts,
+  count_if(n.dnsfailed) dnsfail, count_if(n.dnsfailed IS NOT NULL) dnstests"""
+    src = base(days) + """
+, n AS (SELECT b.serial, b.person, b.office, b.ts, t.n FROM b CROSS JOIN UNNEST(b.network) AS t(n) WHERE t.n.isp IS NOT NULL)"""
+    return {
+        "series": src + f"""
+SELECT date_format(at_timezone(ts, '{TZ}'), '{fmt}') t, n.isp isp, {cols} FROM n GROUP BY 1, 2""",
+        "summary": src + f"""
+SELECT n.isp isp, max(n.asn) asn, {cols} FROM n GROUP BY 1""",
+        # Each Mac's provider and public address when last seen, newest first.
+        "macs": src + """
+SELECT serial, max(person) person, max(office) office, max_by(n.isp, ts) isp, max_by(n.asn, ts) asn, max_by(n.ip, ts) ip,
+  max(ts) last, count(DISTINCT n.isp) isps FROM n GROUP BY 1 ORDER BY max(ts) DESC LIMIT 500""",
+    }
 
 
 def q_apps(days):
@@ -1325,6 +1351,8 @@ def route(event, context, who, path):
         queries = q_network(days, by)
     elif path == "apps":
         queries = q_apps(days)
+    elif path == "isp":
+        queries = q_isp(days)
     elif path == "dims":
         queries = q_dims(days)
     elif path == "impact":

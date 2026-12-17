@@ -272,19 +272,25 @@ def window(m, t0, rnd, state, outage):
              "hotMinutes": r(rnd.uniform(.3, 2)) if hot else 0.0, "chipMaxC": r(rnd.uniform(55, 75) + (25 if hot else 0))}
 
     net = []
+    isp = fake_isp(m, site, None)
     link = "hotspot" if at_home and m["hotspot"] and rnd.random() < .5 else ("wifi" if at_home or rnd.random() < .85 else "ethernet")
+    if link == "hotspot":
+        isp = fake_isp(m, site, "hotspot")
     for minute in range(2):
-        n = {"m": minute, "link": link, "vpn": "Zscaler" if m["zscaler"] else None, "site": site}
+        n = {"m": minute, "link": link, "vpn": "Zscaler" if m["zscaler"] else None, "site": site,
+             "isp": isp[0], "asn": isp[1], "ip": isp[2]}
         if link == "wifi":
             rssi = int(rnd.gauss(-58 if site else (-76 if m["weak_home_wifi"] else -64), 6))
             n.update(rssi=rssi, noise=-92, band=rnd.choice([5.0, 5.0, 6.0, 2.4]), linkMbps=float(rnd.choice([433, 866, 1200, 144])))
         router = rnd.gauss(4 if link != "hotspot" else 25, 2)
-        inet = rnd.gauss(18 if site else 28, 5) + (60 if link == "hotspot" else 0) + (rnd.uniform(8, 20) if zs_new else 0)
-        loss = 0.0 if rnd.random() > .05 else rnd.uniform(1, 5)
+        inet = rnd.gauss(18 if site else 28, 5) + (60 if link == "hotspot" else 0) + (rnd.uniform(8, 20) if zs_new else 0) + isp[3]
+        loss = 0.0 if rnd.random() > .05 + isp[4] else rnd.uniform(1, 5)
+        if not site and rnd.random() < isp[4] / 4:
+            loss = 100.0   # the line dropped for this test
         if slow:
             router, inet, loss = router + rnd.uniform(40, 120), inet + rnd.uniform(150, 400), rnd.uniform(5, 20)
         n.update(downMbps=r(max(0, rnd.expovariate(1 / (3 if not slow else .5)))), upMbps=r(max(0, rnd.expovariate(1 / .8))),
-                 routerMs=r(max(1, router)), routerLoss=r(loss), internetMs=r(max(5, inet)), internetLoss=r(loss),
+                 routerMs=r(max(1, router)), routerLoss=r(loss if loss < 100 else 0), internetMs=r(max(5, inet)), internetLoss=r(loss),
                  dnsMs=r(max(2, rnd.gauss(25, 8) + (300 if slow else 0))), dnsFailed=slow and rnd.random() < .2,
                  resentPercent=r(rnd.uniform(0, .5) + (rnd.uniform(3, 9) if slow else 0), 2))
         net.append({k: v for k, v in n.items() if v is not None})
@@ -349,6 +355,26 @@ def window(m, t0, rnd, state, outage):
 # numbers (xr), so the rest of the fleet comes out exactly as it would without these cases.
 NEO = ("Mac17,1", "Apple A18 Pro")
 TEAMS_NEW = "24335.208.3315"
+# Internet providers: (name, AS number, first octets, extra latency ms, extra chance of loss).
+# Each Mac's home line is fixed by its id (a separate random stream, so the rest stays the same).
+HOME_ISPS = [("Vodacom", 29975, "41.13", 6, .02), ("Telkom SA", 37457, "105.224", 14, .05), ("Cool Ideas", 37680, "102.132", 0, .01),
+             ("Afrihost", 37611, "169.0", 4, .02), ("MTN SA", 16637, "197.184", 10, .04), ("Rsaweb", 37053, "154.73", 3, .015)]
+OFFICE_ISPS = [("Liquid Telecommunications", 30844, "41.204", 0, .005), ("Dimension Data", 3741, "196.26", 2, .005)]
+MOBILE_ISPS = [("Vodacom", 29975, "41.115", 25, .06), ("MTN SA", 16637, "197.229", 30, .08)]
+
+
+def fake_isp(m, site, kind):
+    h = random.Random(f"isp-{m['id']}")
+    if kind == "hotspot":
+        name, asn, pre, lat, loss = h.choice(MOBILE_ISPS)
+    elif site:
+        name, asn, pre, lat, loss = OFFICE_ISPS[sum(map(ord, site)) % len(OFFICE_ISPS)]
+        h = random.Random(f"isp-{site}")
+    else:
+        name, asn, pre, lat, loss = h.choice(HOME_ISPS)
+    return name, asn, f"{pre}.{h.randint(1, 254)}.{h.randint(1, 254)}", lat, loss
+
+
 BAD = ("never_restart", "weak_home_wifi", "hotspot", "runaway", "chrome_crashy")
 
 

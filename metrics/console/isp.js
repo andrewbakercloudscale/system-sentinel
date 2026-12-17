@@ -1,0 +1,89 @@
+// ---------------- Internet providers: each ISP against the others over time ----------------
+// Every Mac looks up the provider of the line it is on (its public address and that address's
+// network, AS number) and sends it with each network minute. Latency, loss, dropouts and DNS come
+// from the automatic network tests; speeds are the data actually moved in the busiest minutes.
+
+let ispMeasure = "lat", ispTop = 8;
+const ISP_MEASURES = [
+  ["lat", "Latency", "Median round trip from the Mac to the internet, in milliseconds. Lower is better.", " ms", f0, "low"],
+  ["loss", "Packet loss", "Average share of test packets to the internet that were lost, in percent. Lower is better.", "%", f1, "low"],
+  ["drop", "Dropouts", "Internet tests where every packet was lost (the line was down), per 100 tests. Lower is better.", " per 100 tests", f1, "low"],
+  ["dnsf", "DNS failures", "Name lookups that failed, per 100 lookups. Lower is better.", " per 100 lookups", f1, "low"],
+  ["down95", "Busiest download", "Download in each provider's busiest minutes: the 95th percentile of the data the Macs actually moved, in Mbit/s. Not a speed test: it shows what people managed to pull, so higher is better.", " Mbit/s", f1, "high"],
+  ["up95", "Busiest upload", "Upload in the busiest minutes: the 95th percentile of the data actually sent, in Mbit/s. Not a speed test.", " Mbit/s", f1, "high"],
+  ["macs", "Macs on it", "How many different Macs used each provider in that period.", " Macs", f0, "high"],
+];
+
+function ispRow(r) {
+  const o = { ...r };
+  for (const k of ["macs", "people", "minutes", "down95", "up95", "lat", "lat95", "loss", "tests", "dropouts", "dnsfail", "dnstests", "asn", "isps"]) if (k in o) o[k] = num(o[k]);
+  o.drop = o.tests ? o.dropouts / o.tests * 100 : null;
+  o.dnsf = o.dnstests ? o.dnsfail / o.dnstests * 100 : null;
+  return o;
+}
+
+// Good, so-so or poor for a provider, from latency, loss and dropouts.
+function ispVerdict(r) {
+  if (r.lat == null && r.loss == null) return ["", "No tests yet"];
+  if ((r.lat ?? 0) >= 120 || (r.loss ?? 0) >= 3 || (r.drop ?? 0) >= 3) return ["bad", "Poor"];
+  if ((r.lat ?? 0) >= 60 || (r.loss ?? 0) >= 1 || (r.drop ?? 0) >= 1) return ["warn", "So-so"];
+  return ["good", "Good"];
+}
+
+async function ispView() {
+  const j = await api("isp");
+  const series = (j.series || []).map(ispRow);
+  const summary = (j.summary || []).map(ispRow).sort((a, b) => b.macs - a.macs);
+  const macs = (j.macs || []).map(ispRow);
+  const hourly = state.days <= 2;
+  const unitT = hourly ? "hour" : "day";
+  const T = t => new Date((t.length === 13 ? t.replace(" ", "T") + ":00" : t + "T12:00") + ":00Z");
+  const top = summary.slice(0, ispTop);
+  const shown = new Set(top.map(r => r.isp));
+  const color = new Map(summary.map((r, i) => [r.isp, pal(i)]));
+  const m = ISP_MEASURES.find(x => x[0] === ispMeasure) || ISP_MEASURES[0];
+  const tested = summary.filter(r => r.tests >= 10);
+  const best = [...tested].sort((a, b) => a.lat - b.lat)[0];
+  const worstDrop = [...tested].sort((a, b) => b.drop - a.drop)[0];
+  const totalMacs = new Set(macs.map(x => x.serial)).size;
+
+  view().innerHTML = pageHead("Internet providers", `Each internet provider (ISP) the Macs used, against the others, ${hourly ? "hour by hour" : "day by day"} over ${periodText()}. Each Mac looks up the provider of the line it is on. Times in ${esc(tz())}.`) + (summary.length ? `
+    <div class="grid g4">
+      <div class="card kpi tone-accent"><div class="l">Providers seen</div><div class="v">${summary.length}</div><div class="s">Used by ${totalMacs} Mac${totalMacs === 1 ? "" : "s"} in ${periodText()}</div></div>
+      <div class="card kpi"><div class="l">Lowest latency</div><div class="v" style="font-size:22px">${best ? esc(best.isp) : "–"}</div><div class="s">${best ? `Median ${f0(best.lat)} ms to the internet, on ${best.macs} Mac${best.macs === 1 ? "" : "s"}` : "Not enough tests yet (10 per provider)"}</div></div>
+      <div class="card kpi"><div class="l">Most dropouts</div><div class="v" style="font-size:22px">${worstDrop && worstDrop.drop > 0 ? esc(worstDrop.isp) : "None"}</div><div class="s">${worstDrop && worstDrop.drop > 0 ? `${f1(worstDrop.drop)} tests in every 100 found the line down` : "No provider's line went down in a test"}</div></div>
+      <div class="card kpi"><div class="l">Most used</div><div class="v" style="font-size:22px">${esc(summary[0].isp)}</div><div class="s">${summary[0].macs} Mac${summary[0].macs === 1 ? "" : "s"}, ${summary[0].people} ${summary[0].people === 1 ? "person" : "people"}</div></div>
+    </div>
+    <div class="card accent" style="--c:var(--net)">${cardHead(`${m[1]} by provider, per ${unitT}`, m[2] + (summary.length > ispTop ? ` The ${ispTop} providers with the most Macs are drawn; all are in the table below.` : ""), segBtns(ISP_MEASURES.map(x => [x[0], x[1]]), ispMeasure, "ism"))}
+      <div id="isp-chart"></div></div>
+    <div class="card">${cardHead(`Providers compared ${count(summary.length)}`, `Over ${periodText()}. Latency, loss, dropouts and DNS come from the automatic network tests the Macs run; "Busiest down/up" are the data actually moved (95th percentile of the minutes), not a speed test. Dropouts = tests where the line was down; DNS fails = failed name lookups, each per 100. Providers on fewer than 3 Macs say more about those homes than about the provider.`)}<div id="isp-table"></div></div>
+    <div class="card">${cardHead(`Each Mac's provider ${count(macs.length)}`, "The provider and public address each Mac was on when last seen, newest first. More than one provider means the person moved between lines (home, office, phone hotspot).")}<div id="isp-macs"></div></div>`
+    : `<div class="card"><p class="empty">No Mac has reported its internet provider in ${periodText()} yet. Macs send it from System Sentinel 1.0.26 on, while fleet metrics are on.</p></div>`);
+  if (!summary.length) return;
+
+  view().querySelectorAll("[data-ism]").forEach(b => b.onclick = () => { ispMeasure = b.dataset.ism; route(true); });
+  const byIsp = new Map();
+  for (const r of series) if (shown.has(r.isp)) { if (!byIsp.has(r.isp)) byIsp.set(r.isp, []); byIsp.get(r.isp).push([T(r.t), r[m[0]]]); }
+  lineChart($("#isp-chart"), top.filter(r => byIsp.has(r.isp)).map(r => ({ name: r.isp, color: color.get(r.isp), unit: m[3], points: byIsp.get(r.isp).sort((a, b) => a[0] - b[0]) })),
+    { utc: true, height: 240, min: 0, fmt: m[4], gap: (hourly ? 3 : 2) * (hourly ? 3600000 : 86400000) });
+
+  table($("#isp-table"), summary, [
+    { key: "isp", label: "Provider", fmt: r => `<span class="cause"><i style="background:${color.get(r.isp)}"></i><b>${esc(r.isp)}</b></span><span class="sub">AS${esc(r.asn ?? "?")}${r.macs < 3 ? " · few Macs: read with care" : ""}</span>` },
+    { key: "verdict", label: "Verdict", sort: r => ({ good: 0, warn: 1, bad: 2 }[ispVerdict(r)[0]] ?? -1), fmt: r => { const [c, t] = ispVerdict(r); return `<span class="badge ${c}">${t}</span>`; } },
+    { key: "macs", label: "Macs", num: true, fmt: r => `${r.macs}<span class="sub">${r.people} ${r.people === 1 ? "person" : "people"}</span>` },
+    { key: "lat", label: "Latency", num: true, fmt: r => r.lat == null ? "–" : `${f0(r.lat)} ms<span class="sub">worst 5%: ${f0(r.lat95)} ms</span>` },
+    { key: "loss", label: "Packet loss", num: true, fmt: r => r.loss == null ? "–" : `<span class="${r.loss >= 3 ? "bad" : r.loss >= 1 ? "warn" : ""}">${f1(r.loss)}%</span>` },
+    { key: "drop", label: "Dropouts /100 tests", num: true, fmt: r => r.drop == null ? "–" : `<span class="${r.drop >= 3 ? "bad" : r.drop >= 1 ? "warn" : ""}">${f1(r.drop)}</span><span class="sub">of ${f0(r.tests)} tests</span>` },
+    { key: "dnsf", label: "DNS fails /100", num: true, fmt: r => r.dnsf == null ? "–" : `<span class="${r.dnsf >= 2 ? "bad" : r.dnsf >= 0.5 ? "warn" : ""}">${f1(r.dnsf)}</span>` },
+    { key: "down95", label: "Busiest down", num: true, fmt: r => r.down95 == null ? "–" : `${f1(r.down95)} Mbit/s` },
+    { key: "up95", label: "Busiest up", num: true, fmt: r => r.up95 == null ? "–" : `${f1(r.up95)} Mbit/s` },
+  ], { sort: "macs", dir: -1 });
+
+  table($("#isp-macs"), macs, [
+    { key: "person", label: "Person", fmt: x => `<a href="#mac/${esc(x.serial)}"><b>${esc(x.person)}</b></a><span class="sub">${esc(x.office)} · ${esc(x.serial)}</span>` },
+    { key: "isp", label: "Provider when last seen", fmt: x => `${esc(x.isp)} <span class="sub">AS${esc(x.asn ?? "?")}</span>` },
+    { key: "ip", label: "Public address", fmt: x => `<code>${esc(x.ip || "–")}</code>` },
+    { key: "last", label: "Last seen", sort: x => x.last, fmt: x => x.last ? new Date(String(x.last).replace(" ", "T").replace(/(\.\d+)?( UTC)?$/, "Z")).toLocaleString(undefined, { timeZone: tz(), weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "–" },
+    { key: "isps", label: "Providers used", num: true },
+  ], { sort: "last", dir: -1 });
+}
