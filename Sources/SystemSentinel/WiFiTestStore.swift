@@ -305,12 +305,16 @@ struct WiFiTestCharts: View {
         let h: CGFloat = printable ? 110 : 130
         let xr = xRange ?? 0 ... max(t.samples.last?.t ?? 0, 10)
         let top = max(25, (t.samples.compactMap(\.routerMs).max() ?? 0) * 1.15)
+        // A strong signal (-29 dBm right beside the router) is above the usual -30 top: the scale
+        // grows to fit it, in steps of 5, so the line never runs over the title.
+        let strongest = t.samples.compactMap(\.rssi).max() ?? -95
+        let ceiling = Double(min(0, max(-30, Int((Double(strongest + 5) / 5).rounded(.up)) * 5)))
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Signal strength (dBm)").font(titleFont)
                     Chart {
-                        RectangleMark(yStart: .value("", -67), yEnd: .value("", -30)).foregroundStyle(Self.green.opacity(0.16))
+                        RectangleMark(yStart: .value("", -67), yEnd: .value("", ceiling)).foregroundStyle(Self.green.opacity(0.16))
                         RectangleMark(yStart: .value("", -75), yEnd: .value("", -67)).foregroundStyle(Self.amber.opacity(0.18))
                         RectangleMark(yStart: .value("", -95), yEnd: .value("", -75)).foregroundStyle(Self.red.opacity(0.16))
                         RuleMark(y: .value("", -67)).foregroundStyle(Self.green).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
@@ -324,10 +328,11 @@ struct WiFiTestCharts: View {
                             }
                         }
                     }
-                    .chartYScale(domain: -95 ... -30)
+                    .chartYScale(domain: -95 ... ceiling)
+                    .chartPlotStyle { $0.clipped() }
                     .chartXScale(domain: xr)
-                    .chartXAxis { xAxis(axisFont) }
-                    .chartYAxis { AxisMarks(values: [-90, -75, -67, -50, -40]) { AxisGridLine(); AxisValueLabel().font(axisFont) } }
+                    .chartXAxis { xAxis(axisFont, range: xr) }
+                    .chartYAxis { AxisMarks(values: [-90, -75, -67, -50, -40, -30, -20, -10].filter { Double($0) <= ceiling }) { AxisGridLine(); AxisValueLabel().font(axisFont) } }
                     .frame(height: h)
                     legend([(Self.green, "Good: -67 dBm or stronger"), (Self.amber, "Fair: -75 to -67"), (Self.red, "Weak: below -75, or dropped")])
                 }
@@ -350,8 +355,9 @@ struct WiFiTestCharts: View {
                         }
                     }
                     .chartYScale(domain: 0...top)
+                    .chartPlotStyle { $0.clipped() }
                     .chartXScale(domain: xr)
-                    .chartXAxis { xAxis(axisFont) }
+                    .chartXAxis { xAxis(axisFont, range: xr) }
                     .chartYAxis { AxisMarks(values: [0, 10, 20, 50, 100, 200, 500].filter { $0 <= top }) { AxisGridLine(); AxisValueLabel().font(axisFont) } }
                     .frame(height: h)
                     legend([(Self.green, "Quick: under 10 ms"), (Self.amber, "Slow at times: 10 to 50"), (Self.red, "Slow: 50+, or lost")])
@@ -362,10 +368,14 @@ struct WiFiTestCharts: View {
         }
     }
 
-    private func xAxis(_ font: Font) -> some AxisContent {
+    private func xAxis(_ font: Font, range: ClosedRange<Double>? = nil) -> some AxisContent {
         AxisMarks { v in
             AxisValueLabel {
-                if let end = agoFrom, let x = v.as(Double.self) {
+                // A label at either end is centred on the edge, so half of it was cut off ("-5"):
+                // only the labels well inside the chart are shown.
+                if let x = v.as(Double.self), let r = range, x - r.lowerBound < (r.upperBound - r.lowerBound) * 0.06 || r.upperBound - x < (r.upperBound - r.lowerBound) * 0.06 {
+                    EmptyView()
+                } else if let end = agoFrom, let x = v.as(Double.self) {
                     let ago = Int((end - x).rounded())
                     Text(ago <= 0 ? "now" : "-\(ago)s").font(font)
                 } else if let x = v.as(Double.self) {
