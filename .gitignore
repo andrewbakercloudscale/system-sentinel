@@ -6,3 +6,4 @@ build/
 .omc/
 dist/
 .claude/
+__pycache__/
