@@ -278,6 +278,9 @@ struct MenuView: View {
         .frame(minWidth: Self.width, maxWidth: inWindow ? .infinity : Self.width,
                maxHeight: inWindow ? .infinity : nil, alignment: .top)
         .tipsAndConfirmations(tips, surface: "main")
+        // ⌘C copies the tab being shown here.
+        .onAppear { if !fullLength { TabCopy.install(model); TabCopy.showing(tab, inWindow: inWindow) } }
+        .onChange(of: tab) { _, t in if !fullLength { TabCopy.showing(t, inWindow: inWindow) } }
     }
 
     /// One row when everything fits; otherwise the figures move to a second row, so nothing
@@ -912,6 +915,11 @@ enum Snapshot {
                 let title = page == nil || page == tab.pages.first?.title ? tab.title : page!
                 let name = "\(tab.rawValue)-\(title.lowercased())-\(appearance == .aqua ? "light" : "dark").png"
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+                // What ⌘C puts on the clipboard as text for this tab.
+                if appearance == .aqua {
+                    try? TabCopy.text(of: host).write(to: URL(fileURLWithPath: dir).appendingPathComponent(name.replacingOccurrences(of: "-light.png", with: ".txt")),
+                                                      atomically: true, encoding: .utf8)
+                }
             }
         }
         // The zoomed chart windows too.
@@ -1327,6 +1335,8 @@ extension NSWindow {
 @MainActor
 enum PopOut {
     private static var window: NSWindow?
+
+    static func owns(_ w: NSWindow) -> Bool { window === w }
 
     static var isOpen: Bool { window.map { $0.isVisible || $0.isMiniaturized } ?? false }
 
