@@ -114,7 +114,7 @@ public enum ProcessFixes {
             return [ProcessFix(id: "audio", title: "Find the app using audio",
                                detail: "coreaudiod mixes sound for every app. An audio app, video call, or plug-in is usually behind it; quitting that app settles it.",
                                action: .none, button: nil)]
-        case "Google Chrome", "Google Chrome Helper", "Google Chrome Helper (Renderer)", "Google Chrome Helper (GPU)", "Google Chrome Helper (Plugin)":
+        case let n where n == "Google Chrome" || n.hasPrefix("Google Chrome Helper"):
             return [ProcessFix(id: "chrome", title: "Find the tab, then let Chrome save energy",
                                detail: "Chrome > Window > Task Manager shows which tab or extension this is; close it. Settings > Performance turns on Energy Saver and Memory Saver, which slow and unload background tabs.",
                                action: .openApp("Google Chrome"), button: "Open Chrome")]

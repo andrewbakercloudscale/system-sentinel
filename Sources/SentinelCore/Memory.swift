@@ -279,6 +279,45 @@ public enum MemoryAnalysis {
         return out.sorted { $0.to - $0.from > $1.to - $1.from }
     }
 
+    /// One program that shot up within minutes to a size the Mac cannot hold: the kind that
+    /// brings up macOS's "Your system has run out of application memory" while RAM still
+    /// looks fine (macOS compresses it, then runs out of room to keep it).
+    public struct Spike: Equatable, Sendable {
+        public var key: String
+        public var name: String
+        public var from: UInt64
+        public var peak: UInt64
+        public var at: Int
+        public var minutes: Int
+        /// Still in the latest minute, holding at least half its peak.
+        public var running: Bool
+    }
+
+    /// Spikes in `points` within `window`: an app that grew by `minGrowth` within 10 minutes
+    /// to at least half the Mac's RAM. Largest first.
+    public static func spikes(_ points: [MemoryHistory.Point], ram: UInt64, window: TimeInterval = 86_400, at now: Date,
+                              minGrowth: UInt64 = 4 << 30) -> [Spike] {
+        let start = Int(now.timeIntervalSince1970 - window)
+        let recent = points.filter { $0.t >= start }
+        guard let last = recent.last else { return [] }
+        var series: [String: [(t: Int, bytes: UInt64, name: String)]] = [:]
+        for p in recent { for a in p.apps { series[a.key, default: []].append((p.t, a.bytes, a.name)) } }
+        var out: [Spike] = []
+        for (key, s) in series {
+            guard let top = s.max(by: { $0.bytes < $1.bytes }), top.bytes >= max(ram / 2, minGrowth) else { continue }
+            // Its size 10 minutes before the peak: the lowest reading then, or nothing if it
+            // was not among the largest apps (it started within those minutes).
+            let before = s.filter { $0.t >= top.t - 600 && $0.t < top.t }
+            let low = before.map(\.bytes).min() ?? 0
+            let since = before.first?.t ?? top.t - 60
+            guard top.bytes - low >= minGrowth else { continue }
+            let now = last.apps.first { $0.key == key }?.bytes ?? 0
+            out.append(Spike(key: key, name: top.name, from: low, peak: top.bytes, at: top.t,
+                             minutes: max((top.t - since) / 60, 1), running: now >= top.bytes / 2))
+        }
+        return out.sorted { $0.peak > $1.peak }
+    }
+
     /// Average swap traffic over the last `seconds`, in bytes a second, from minutes with readings.
     public static func traffic(_ points: [MemoryHistory.Point], seconds: TimeInterval, at now: Date) -> (into: Double, outOf: Double, minutes: Int) {
         let start = Int(now.timeIntervalSince1970 - seconds)
@@ -327,6 +366,22 @@ public enum MemoryAnalysis {
             if let top = points.last?.apps.first { x.detail += " Largest now: \(top.name) at \(gb(top.bytes))." }
             x.why = "macOS moves memory to the swap file when apps need more than is free. Steady growth means something keeps asking for more: often a browser with many tabs, a virtual machine, or an app with a memory leak."
             x.steps = ["Check Largest apps and Growing apps on this tab.", "Quit or restart whatever is climbing."]
+            out.append(x)
+        }
+
+        // A program that shot past what the Mac can hold, even if it has ended since.
+        for sp in spikes(points, ram: m.total, at: now).prefix(2) {
+            let f = DateFormatter()
+            f.dateFormat = Calendar.current.isDate(Date(timeIntervalSince1970: Double(sp.at)), inSameDayAs: now) ? "HH:mm" : "EEE HH:mm"
+            let when = f.string(from: Date(timeIntervalSince1970: Double(sp.at)))
+            let over = sp.peak > m.total
+            var x = Insight(id: "mem-spike-\(sp.key)", tone: sp.running && over ? .critical : .warning, symbol: "bolt.trianglebadge.exclamationmark.fill",
+                            title: "\(sp.name) shot up to \(gb(sp.peak)) at \(when)",
+                            detail: "\(sp.from > 0 ? "From \(gb(sp.from))" : "From almost nothing") to \(gb(sp.peak)) in \(sp.minutes == 1 ? "a minute" : "\(sp.minutes) minutes")\(over ? ", more than this Mac's \(gb(m.total)) of RAM" : ""). \(sp.running ? "It is still running." : "It has ended since, and its memory came back.")")
+            x.why = "macOS keeps a program like this going by compressing its memory and writing it to swap, so RAM can look fine while it happens. When there is no room left to hold it, macOS shows \"Your system has run out of application memory\" and lists your open apps, which are usually not the cause: programs started from Terminal, scripts and tests are not in that list."
+            x.steps = sp.running
+                ? ["Quit \(sp.name) now, before macOS starts closing apps for you.", "If it is your own script or test, it is keeping data it never lets go of: a list, cache or buffer that only grows."]
+                : ["Nothing to do now. If you run \(sp.name) again, watch it: it is keeping data it never lets go of.", "System Sentinel now warns while it happens (Settings, Alerts, Memory runaway)."]
             out.append(x)
         }
 

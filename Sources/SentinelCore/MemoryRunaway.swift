@@ -18,26 +18,35 @@ public struct MemoryRunaway: Sendable {
         /// Growth over the window, in KB.
         public let grewKB: Int
         public let seconds: TimeInterval
+        /// What it holds now, in KB.
+        public let nowKB: Int
     }
 
     /// One sample. An alert for each process that grew by `growKB` or more within the window
     /// and now holds at least `minimumKB`.
-    public mutating func check(_ samples: [ProcessSample], at now: Date, growKB: Int, minimumKB: Int = 2 << 20) -> [Alert] {
+    ///
+    /// `kb`: what a process holds. Pass its footprint: resident memory leaves out what macOS
+    /// compressed, and a script that went from 90 GB to 315 GB in two minutes, nearly all of
+    /// it compressed, barely moved its resident size and was never flagged.
+    public mutating func check(_ samples: [ProcessSample], at now: Date, growKB: Int, minimumKB: Int = 2 << 20,
+                               kb: (ProcessSample) -> Int = { $0.rssKB }) -> [Alert] {
         var next: [Int32: (path: String, points: [(at: Date, kb: Int)])] = [:]
         var out: [Alert] = []
         let from = now.addingTimeInterval(-Self.window)
-        for s in samples where s.rssKB > 0 {
+        for s in samples {
+            let held = kb(s)
+            guard held > 0 else { continue }
             var r: (path: String, points: [(at: Date, kb: Int)]) = (s.path, [])
             if let old = readings[s.pid], old.path == s.path { r = old }
             r.points.removeAll { $0.at < from }
-            r.points.append((now, s.rssKB))
+            r.points.append((now, held))
             next[s.pid] = r
-            guard s.rssKB >= minimumKB, let low = r.points.min(by: { $0.kb < $1.kb }) else { continue }
-            let grew = s.rssKB - low.kb
+            guard held >= minimumKB, let low = r.points.min(by: { $0.kb < $1.kb }) else { continue }
+            let grew = held - low.kb
             guard grew >= growKB, low.at < now else { continue }
             if let f = fired[s.pid], now.timeIntervalSince(f) < Self.quiet { continue }
             fired[s.pid] = now
-            out.append(Alert(sample: s, grewKB: grew, seconds: now.timeIntervalSince(low.at)))
+            out.append(Alert(sample: s, grewKB: grew, seconds: now.timeIntervalSince(low.at), nowKB: held))
         }
         readings = next
         fired = fired.filter { next[$0.key] != nil }

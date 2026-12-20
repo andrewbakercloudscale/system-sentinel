@@ -664,9 +664,9 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         var found = MemoryAnalysis.insights(points: memoryHistory.since(now.addingTimeInterval(-86_400)), current: m,
                                             uptime: MemoryStatus.uptime(at: now), apps: apps, at: now)
         // Growing apps get a Quit button for the app that is climbing.
-        for i in found.indices where found[i].id.hasPrefix("mem-grow-") || found[i].id == "mem-swapowner" {
+        for i in found.indices where found[i].id.hasPrefix("mem-grow-") || found[i].id.hasPrefix("mem-spike-") || found[i].id == "mem-swapowner" {
             let key = found[i].id == "mem-swapowner" ? (memoryApps.max { $0.outOfRAM < $1.outOfRAM }?.key ?? "")
-                                                     : String(found[i].id.dropFirst("mem-grow-".count))
+                : String(found[i].id.dropFirst(found[i].id.hasPrefix("mem-spike-") ? "mem-spike-".count : "mem-grow-".count))
             if let m = memoryApps.first(where: { $0.key == key }) {
                 let a = Model.isVM(m.key) ? (vmHost() ?? m) : m
                 if a.sample.pid != getpid(), Safety.canKillManually(a.sample) {
@@ -1276,7 +1276,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     static func appName(_ key: String) -> String {
         if key.hasPrefix("job:") { return String(key.dropFirst(4)) }
         if key == DailyUsage.otherKey { return "Other apps" }
-        if key.contains("Google Chrome Helper (Renderer)") { return "Chrome tabs" }
+        if ProcessSample.isChromeRenderer(path: key) { return "Chrome tabs" }
         if AppIdentity.bundlePath(of: key) != nil { return AppIdentity.appName(of: key) }
         if let cached = tidyNames[key] { return cached }
         let name = tidyName(key)
@@ -1959,7 +1959,10 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     /// A notification, with Kill, for one process whose memory climbs fast.
     private func checkMemoryRunaway(_ now: Date) {
         guard Model.snapshotDir == nil else { return }
-        let alerts = memoryRunaway.check(sentinel.latest, at: now, growKB: Int(alarmRunawayGB * 1_048_576))
+        let usage = processUsage
+        let alerts = memoryRunaway.check(sentinel.latest, at: now, growKB: Int(alarmRunawayGB * 1_048_576)) { s in
+            usage[s.pid].map { Int($0.footprint / 1024) } ?? s.rssKB
+        }
         guard alarmRunaway else { return }
         for a in alerts {
             let s = a.sample
@@ -1971,7 +1974,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
             alarmLog.insert((.swap, now, text), at: 0)
             if alarmLog.count > 20 { alarmLog.removeLast() }
             notify(s, title: text,
-                   body: "It now holds \(ReportDocument.bytes(UInt64(s.rssKB) * 1024)). Growing this fast, it will push the Mac into swap. \(place)",
+                   body: "It now holds \(ReportDocument.bytes(UInt64(a.nowKB) * 1024)) (this Mac has \(ReportDocument.bytes(ProcessInfo.processInfo.physicalMemory))). Growing this fast, it will push the Mac into swap. \(place)",
                    actions: true)
         }
     }

@@ -36,8 +36,11 @@ public struct ProcessSample: Equatable, Sendable {
     public var isRoot: Bool { uid == 0 }
 
     /// A Chrome tab is a renderer helper; killing one closes that site's tabs ("Aw, Snap").
-    public var isChromeRenderer: Bool {
-        path.contains("Google Chrome Helper (Renderer)")
+    public var isChromeRenderer: Bool { Self.isChromeRenderer(path: path) }
+
+    /// "Google Chrome Helper (Renderer)", and since Chrome 159 "Google Chrome Helper (Aperitif Renderer)".
+    public static func isChromeRenderer(path: String) -> Bool {
+        path.contains("Google Chrome Helper (") && path.contains("Renderer)")
     }
 
     /// What the menu and notifications call this process.

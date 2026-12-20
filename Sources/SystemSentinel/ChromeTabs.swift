@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SentinelCore
 
 /// One open Chrome tab.
 struct ChromeTab: Identifiable, Equatable {
@@ -87,6 +88,21 @@ enum ChromeTabs {
         tell application "\(app)" to activate
         tell application "System Events" to tell process "\(app)"
             click menu item "Task Manager" of menu "Window" of menu bar 1
+        end tell
+        """
+        return run(script).map { _ in () }
+    }
+
+    /// Opens Chrome's Extensions page in a new tab: at one extension (its Details, with the
+    /// on/off switch and Remove) when `id` is given, else the whole list.
+    static func manageExtensions(id: String? = nil) -> Result<Void, ChromeError> {
+        // Only a well-formed id goes into the script.
+        let url = id.map { ChromeExtensions.isID($0) ? "chrome://extensions/?id=\($0)" : "chrome://extensions/" } ?? "chrome://extensions/"
+        let script = """
+        tell application "\(app)"
+            activate
+            if (count of windows) = 0 then make new window
+            tell front window to make new tab with properties {URL:"\(url)"}
         end tell
         """
         return run(script).map { _ in () }

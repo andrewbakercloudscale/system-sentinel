@@ -442,6 +442,10 @@ private struct LargestApps: View {
             if canQuit {
                 ruleMenu(a, target: target)
             }
+            if !Model.isVM(a.key) {
+                pill("Dig in", symbol: "magnifyingglass", fill: Tab.memory.color) { DigWindow.show(model, app: a) }
+                    .tip("What kind of memory \(a.name) holds, what it most likely means, and what to do")
+            }
             if !canQuit, !canForce {
                 Text("part of macOS").font(.caption).foregroundStyle(.secondary).fixedSize()
                     .tip("Not offered for quitting: the Mac depends on it")
