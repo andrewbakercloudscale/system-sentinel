@@ -3,6 +3,8 @@
 #
 #   bash metrics/check-latest.sh [--stack system-sentinel] [--region af-south-1] [--aws-profile P] [--report-only]
 #   bash metrics/check-latest.sh --smoke     only the after-deploy checks, on the live stack
+#   --push   for the monthly job's own copy (scheduled jobs cannot read ~/Desktop): starts from
+#            origin's branch and pushes a good upgrade there; git pull in your copy to get it.
 #
 # Upgrades by itself (and redeploys the stack, keeping every parameter as it is):
 #   - Lambda runtimes in template.yaml: the newest python3.x and nodejsNN.x on AWS's runtime page.
@@ -15,7 +17,7 @@
 # The report goes to ~/Library/Logs/SystemSentinel/latest-YYYY-MM.md and a notification.
 set -uo pipefail
 cd "$(dirname "$0")"
-STACK=system-sentinel REGION=af-south-1 AWSP="" ONLY=0 SMOKE=0
+STACK=system-sentinel REGION=af-south-1 AWSP="" ONLY=0 SMOKE=0 PUSH=0
 while [[ $# -gt 0 ]]; do
     case $1 in
         --stack) STACK=$2; shift 2 ;;
@@ -23,10 +25,15 @@ while [[ $# -gt 0 ]]; do
         --aws-profile) AWSP=$2; shift 2 ;;
         --report-only) ONLY=1; shift ;;
         --smoke) SMOKE=1; shift ;;
+        --push) PUSH=1; shift ;;
         *) echo "unknown option $1" >&2; exit 2 ;;
     esac
 done
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" AWS_REGION=$REGION
+if (( PUSH )); then
+    br=$(git rev-parse --abbrev-ref HEAD)
+    git fetch -q origin "$br" && git reset -q --hard "origin/$br" || { echo "could not update from origin" >&2; exit 1; }
+fi
 [[ -n $AWSP ]] && export AWS_PROFILE=$AWSP
 LOGDIR=~/Library/Logs/SystemSentinel; mkdir -p "$LOGDIR"
 R="$LOGDIR/latest-$(date +%Y-%m).md"
@@ -85,7 +92,9 @@ else
     sed -i '' -E "s/Runtime: python3\.[0-9]+/Runtime: $latest_py/; s/Runtime: nodejs[0-9]+\.x/Runtime: $latest_node/" template.yaml
     if deploy && why=$(smoke); then
         git add template.yaml && git commit -q -m "Fleet Manager: Lambda runtimes $latest_py and $latest_node (monthly check)"
-        say "| Lambda runtimes | $have_py, $have_node | $latest_py, $latest_node | ✅ Upgraded, deployed, checked, committed (not pushed) |"
+        pushed="committed (not pushed)"
+        (( PUSH )) && { git push -q origin HEAD && pushed="committed and pushed: git pull to get it" || pushed="committed, PUSH FAILED"; }
+        say "| Lambda runtimes | $have_py, $have_node | $latest_py, $latest_node | ✅ Upgraded, deployed, checked, $pushed |"
         headline+=("upgraded Lambda to $latest_py / $latest_node")
     else
         why=${why:-deploy failed}
