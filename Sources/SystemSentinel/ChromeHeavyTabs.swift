@@ -6,36 +6,158 @@ import SwiftUI
 /// Which Chrome tab or add-on holds the memory, read from Chrome's own Task Manager, with
 /// Close for each tab. Shared, so the Memory tab's card, a row's "Which tabs?" and the Dig in
 /// window show the same reading.
+/// What one Chrome showed: its processes from the Task Manager, and every tab from its tab strip.
+struct ChromeReading: Identifiable {
+    let browser: ChromeInstance
+    var heavy: [ChromeTasks.Heavy]
+    var strip: [ChromeTasks.StripTab]
+    var problem: String?
+    /// Page processes of this Chrome that its Task Manager did not name (it shows some only as
+    /// "Renderer"), largest first, by this Mac's own measure.
+    var unnamed: [(pid: Int32, bytes: UInt64)] = []
+    var id: Int32 { browser.pid }
+    var unnamedBytes: UInt64 { unnamed.reduce(0) { $0 + $1.bytes } }
+    /// Page processes left over that are big enough to be tabs, not just Chrome's spare one.
+    var unnamedPages: Bool { unnamedBytes >= 100 << 20 }
+
+    /// Tabs open that the Task Manager did not list.
+    var unlisted: [ChromeTasks.StripTab] {
+        guard problem == nil else { return strip.filter(\.crashed) }
+        let loaded = Set(heavy.flatMap(\.titles))
+        return strip.filter { $0.crashed || !loaded.contains($0.title) }
+    }
+    var loadedTabs: Int { heavy.filter { $0.kind == .tab || $0.kind == .app }.reduce(0) { $0 + $1.titles.count } }
+}
+
+/// A tab closed from here, kept so it can be opened again.
+struct ClosedTab: Codable, Identifiable, Equatable {
+    var title: String
+    var url: String
+    var bytes: UInt64
+    var at: Date
+    var id: String { url + "@" + String(at.timeIntervalSince1970) }
+}
+
+/// Which Chrome tab or add-on holds the memory, in every Chrome running, read from Chrome's
+/// own Task Manager and tab strip, with Show, Sleep and Close for each tab. Shared, so the
+/// Memory tab's card, a ring's "Which Chrome tabs?" and the Dig in window show the same reading.
 @MainActor
 final class ChromeTabsStore: ObservableObject {
     static let shared = ChromeTabsStore()
 
-    @Published var rows: [ChromeTasks.Heavy]?
+    @Published var readings: [ChromeReading]?
     @Published var reading = false
     @Published var problem: String?
+    @Published var note: String?
     @Published var readAt: Date?
     @Published var saver: ChromeTasks.MemorySaver?
     /// "Signed by Google" for the Chrome app, and any Chrome helper running from elsewhere.
     @Published var genuine: Bool?
     @Published var strays: [String] = []
+    @Published private(set) var closed: [ClosedTab] = ChromeTabsStore.loadClosed()
 
-    func read(_ model: Model) async {
+    /// Every process, across every Chrome.
+    var rows: [ChromeTasks.Heavy]? { readings.map { $0.flatMap(\.heavy) } }
+
+    /// `watch`: a quiet reading for the heavy-tab alarm, which does not ask for Accessibility.
+    func read(_ model: Model, watch: Bool = false) async {
         guard !reading else { return }
         reading = true
         problem = nil
+        if !watch { note = nil }
         saver = ChromeTabs.memorySaver()
-        switch await ChromeTabs.readTaskManager() {
-        case .success(let tasks):
-            rows = ChromeTasks.heavy(tasks) { MemoryStatus.footprint($0) }
-            readAt = Date()
-        case .failure(let e):
-            problem = e.text
+        if !watch, !ChromeTabs.askTrust() {
+            problem = ChromeTabs.axHelp
+            reading = false
+            return
         }
+        var out: [ChromeReading] = []
+        for b in ChromeTabs.instances() {
+            let strip = ChromeTabs.stripTabs(b.pid)
+            switch await ChromeTabs.readTaskManager(b.pid) {
+            case .success(let tasks):
+                var heavy = ChromeTasks.heavy(tasks) { MemoryStatus.footprint($0) }
+                for i in heavy.indices { heavy[i].browser = b.pid }
+                let listed = Set(tasks.map(\.pid))
+                let unnamed = model.sentinel.latest
+                    .filter { $0.path.contains("Renderer") && !listed.contains($0.pid) && ProcessDetail.parent($0.pid) == b.pid }
+                    .map { (pid: $0.pid, bytes: MemoryStatus.footprint($0.pid) ?? UInt64($0.rssKB) * 1024) }
+                    .sorted { $0.bytes > $1.bytes }
+                out.append(ChromeReading(browser: b, heavy: heavy, strip: strip, unnamed: unnamed))
+            case .failure(let e):
+                out.append(ChromeReading(browser: b, heavy: [], strip: strip, problem: e.text))
+            }
+        }
+        if out.isEmpty { problem = "Chrome is not running." }
+        readings = out
+        readAt = Date()
         reading = false
-        checkGenuine(model)
+        if !watch { checkGenuine(model) }
     }
 
-    func forget(_ pid: Int32) { rows?.removeAll { $0.pid == pid } }
+    func forget(_ pid: Int32) {
+        guard var r = readings else { return }
+        for i in r.indices { r[i].heavy.removeAll { $0.pid == pid } }
+        readings = r
+    }
+
+    func forgetTab(_ browser: Int32, _ title: String) {
+        guard var r = readings else { return }
+        for i in r.indices where r[i].browser.pid == browser {
+            r[i].strip.removeAll { $0.title == title }
+            for j in r[i].heavy.indices { r[i].heavy[j].titles.removeAll { $0 == title } }
+            r[i].heavy.removeAll { $0.titles.isEmpty }
+        }
+        readings = r
+    }
+
+    // MARK: Closed here, to reopen
+
+    private static var closedFile: URL { Model.supportDir.appendingPathComponent("closed-tabs.json") }
+
+    private static func loadClosed() -> [ClosedTab] {
+        guard Model.snapshotDir == nil, let d = try? Data(contentsOf: closedFile) else { return [] }
+        return (try? JSONDecoder().decode([ClosedTab].self, from: d)) ?? []
+    }
+
+    func remember(_ t: ClosedTab) {
+        closed.removeAll { $0.url == t.url }
+        closed.insert(t, at: 0)
+        if closed.count > 30 { closed.removeLast(closed.count - 30) }
+        saveClosed()
+    }
+
+    func drop(_ t: ClosedTab) {
+        closed.removeAll { $0 == t }
+        saveClosed()
+    }
+
+    private func saveClosed() {
+        guard Model.snapshotDir == nil else { return }
+        try? FileManager.default.createDirectory(at: Model.supportDir, withIntermediateDirectories: true)
+        if let d = try? JSONEncoder().encode(closed) { try? d.write(to: Self.closedFile, options: .atomic) }
+    }
+
+    // MARK: Heavy-tab alarm
+
+    private var told: [String: Date] = [:]
+
+    /// Every 10 minutes, when the alarm is on: only if one of Chrome's page processes holds the
+    /// limit (this Mac's own reading, no Chrome window involved) does it read Chrome's Task
+    /// Manager, to name the tab. Each tab is named at most every 12 hours.
+    func watch(_ model: Model, limit: UInt64) async -> [ChromeTasks.Heavy] {
+        guard ChromeTabs.isRunning, ChromeTabs.trusted, !reading else { return [] }
+        let big = model.sentinel.latest.contains { s in
+            s.path.contains("Chrome Helper") && s.path.contains("Renderer") && (MemoryStatus.footprint(s.pid) ?? 0) >= limit
+        }
+        guard big else { return [] }
+        await read(model, watch: true)
+        let now = Date()
+        told = told.filter { now.timeIntervalSince($0.value) < 12 * 3600 }
+        let heavy = (rows ?? []).filter { ($0.kind == .tab || $0.kind == .app) && $0.bytes >= limit && told[$0.titles[0]] == nil }
+        for h in heavy { told[h.titles[0]] = now }
+        return heavy
+    }
 
     /// The tip everyone gives for a Chrome helper using a lot ("is it really Chrome?"), done for
     /// you: Chrome's signature, and every "Google Chrome Helper" process running from inside it.
@@ -72,38 +194,93 @@ struct ChromeHeavyTabs: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                RowButton(title: store.rows == nil ? "Find the heavy tabs" : "Read again", symbol: "magnifyingglass", color: tint,
-                          filled: store.rows == nil, busy: store.reading ? "Reading Chrome's Task Manager…" : nil) {
+                RowButton(title: store.readings == nil ? "Find the heavy tabs" : "Read again", symbol: "magnifyingglass", color: tint,
+                          filled: store.readings == nil, busy: store.reading ? "Reading Chrome's Task Manager…" : nil) {
                     Task { await store.read(model) }
                 }
-                .tip("Reads Chrome's own Task Manager, which opens behind your windows for a second and closes again")
+                .tip("Reads every Chrome's own Task Manager (minimised at once, then closed) and its tabs")
                 Spacer(minLength: 0)
                 if let at = store.readAt {
                     Text("Read at \(at.formatted(date: .omitted, time: .shortened))").font(.callout).foregroundStyle(.secondary)
                 }
             }
-            if store.rows == nil, store.problem == nil {
-                Text("Chrome tells no other app which tab uses what; its own Task Manager does. This reads it (macOS asks once to allow Accessibility) and lists each tab and add-on by memory, with Close.")
+            if store.readings == nil, store.problem == nil {
+                Text("Chrome tells no other app which tab uses what; its own Task Manager does. This reads it in every Chrome running (macOS asks once to allow Accessibility) and lists each tab and add-on by memory, with Show, Sleep and Close.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if let p = store.problem {
                 Text(p).font(.callout).foregroundStyle(Theme.heat(100)).fixedSize(horizontal: false, vertical: true)
             }
-            if let rows = store.rows {
-                let heavy = rows.filter { $0.bytes >= ChromeTasks.heavyBytes }
-                Text(heavy.isEmpty ? "No tab or add-on holds 1 GB or more."
-                     : "\(heavy.count) tab\(heavy.count == 1 ? "" : "s") or add-on\(heavy.count == 1 ? "" : "s") hold 1 GB or more: worth closing if you are not using \(heavy.count == 1 ? "it" : "them").")
-                    .font(.callout.weight(.semibold)).foregroundStyle(heavy.isEmpty ? Color.secondary : Theme.heat(100))
-                ForEach(rows.prefix(12)) { row($0) }
-                if rows.count > 12 { Text("and \(rows.count - 12) smaller ones").font(.callout).foregroundStyle(.secondary) }
+            if let n = store.note {
+                Label(n, systemImage: "moon.zzz.fill").font(.callout.weight(.semibold)).foregroundStyle(tint)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            if let readings = store.readings {
+                ForEach(readings) { section($0, many: readings.count > 1) }
+            }
+            closedList
             saverNote
             genuineNote
         }
         .onAppear { if store.saver == nil { store.saver = ChromeTabs.memorySaver() } }
     }
 
-    private func row(_ h: ChromeTasks.Heavy) -> some View {
+    @ViewBuilder
+    private func section(_ r: ChromeReading, many: Bool) -> some View {
+        let heavy = r.heavy.filter { $0.bytes >= ChromeTasks.heavyBytes }
+        VStack(alignment: .leading, spacing: 6) {
+            if many {
+                Label("\(r.browser.label) · \(r.strip.count) tab\(r.strip.count == 1 ? "" : "s")", systemImage: "globe")
+                    .font(.callout.weight(.bold)).padding(.top, 4)
+            }
+            if let p = r.problem {
+                Text(p).font(.callout).foregroundStyle(Theme.heat(100)).fixedSize(horizontal: false, vertical: true)
+            } else if r.unnamedPages {
+                Text("Chrome's Task Manager did not say which tab \(r.unnamed.count == 1 ? "its page process serves" : "\(r.unnamed.count) of its page processes serve") (it calls them just \"Renderer\"). Together they hold \(gb(r.unnamedBytes)); the largest \(r.unnamed.prefix(3).map { gb($0.bytes) }.joined(separator: ", ")). The tabs below without a size are among them.")
+                    .font(.callout.weight(.semibold)).foregroundStyle(r.unnamedBytes >= ChromeTasks.heavyBytes ? Theme.heat(100) : Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if r.loadedTabs == 0 && !r.strip.isEmpty {
+                Text("None of \(r.strip.count == 1 ? "its tab" : "its \(r.strip.count) tabs") is loaded right now, so they hold no memory. What this Chrome holds is its own browser, graphics and helper processes.")
+                    .font(.callout.weight(.semibold)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(heavy.isEmpty ? "No tab or add-on holds 1 GB or more. Largest first:"
+                     : "\(heavy.count) tab\(heavy.count == 1 ? "" : "s") or add-on\(heavy.count == 1 ? "" : "s") hold 1 GB or more: worth closing or putting to sleep if you are not using \(heavy.count == 1 ? "it" : "them").")
+                    .font(.callout.weight(.semibold)).foregroundStyle(heavy.isEmpty ? Color.secondary : Theme.heat(100))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(r.heavy.prefix(15)) { row($0, browser: r.browser) }
+            if r.heavy.count > 15 { Text("and \(r.heavy.count - 15) smaller ones").font(.callout).foregroundStyle(.secondary) }
+            ForEach(Array(r.unlisted.enumerated()), id: \.offset) { _, t in unloadedRow(t, browser: r.browser, named: !r.unnamedPages) }
+        }
+    }
+
+    /// A tab with no process: asleep, or crashed (the "Aw, Snap!" page).
+    /// `named`: the Task Manager named every page process, so a tab it did not list has none.
+    private func unloadedRow(_ t: ChromeTasks.StripTab, browser: ChromeInstance, named: Bool) -> some View {
+        let asleep = named || t.asleep
+        return HStack(alignment: .top, spacing: 8) {
+            Image(systemName: t.crashed ? "exclamationmark.triangle.fill" : asleep ? "moon.zzz.fill" : "questionmark.circle")
+                .foregroundStyle(t.crashed ? amber : Color.secondary).frame(width: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(t.title).font(.callout.weight(.semibold)).lineLimit(1).truncationMode(.tail)
+                Text(t.crashed ? "Crashed: holds no memory. Show it and reload, or close it."
+                     : asleep ? "Asleep: holds no memory until you click it."
+                     : t.bytes.map { "Tab · Chrome's tab strip says \(gb($0))" } ?? "Tab · Chrome did not say how much it holds")
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 6)
+            Text(t.crashed || asleep ? "0 MB" : t.bytes.map(gb) ?? "?").font(.callout.weight(.bold)).foregroundStyle(.secondary).monospacedDigit()
+            RowButton(title: "Show", symbol: "eye", color: tint) {
+                if case .failure(let e) = ChromeTabs.show(browser: browser.pid, title: t.title) { store.problem = e.text }
+            }
+            .tip("Bring this tab to the front in Chrome")
+            closeButton(titles: [t.title], bytes: t.crashed || asleep ? 0 : t.bytes, browser: browser, pid: nil)
+        }
+        .padding(7)
+        .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.03)))
+    }
+
+    private func row(_ h: ChromeTasks.Heavy, browser: ChromeInstance) -> some View {
         let colour = h.bytes >= ChromeTasks.heavyBytes ? Theme.heat(100) : h.bytes >= ChromeTasks.largeBytes ? amber : Color.secondary
         return HStack(alignment: .top, spacing: 8) {
             Image(systemName: symbol(h.kind)).foregroundStyle(colour).frame(width: 18)
@@ -115,33 +292,52 @@ struct ChromeHeavyTabs: View {
             }
             Spacer(minLength: 6)
             Text(gb(h.bytes)).font(.callout.weight(.bold)).foregroundStyle(colour == .secondary ? Color.primary : colour).monospacedDigit()
-            actions(h)
+            actions(h, browser: browser)
         }
         .padding(7)
         .background(RoundedRectangle(cornerRadius: 7).fill(colour == .secondary ? Color.primary.opacity(0.04) : colour.opacity(0.1)))
     }
 
+    private func closeButton(titles: [String], bytes: UInt64?, browser: ChromeInstance, pid: Int32?) -> some View {
+        RowButton(title: titles.count > 1 ? "Close \(titles.count)…" : "Close…", symbol: "xmark", color: Theme.heat(100)) {
+            Confirm.ask(titles.count > 1 ? "Close these \(titles.count) Chrome tabs?" : "Close this Chrome tab?",
+                        titles.joined(separator: "\n"), symbol: "xmark.square.fill", tint: Theme.heat(100),
+                        points: [bytes.map { $0 > 0 ? "Frees about \(gb($0))." : "It holds no memory now; this just tidies it away." } ?? "Frees whatever it holds.",
+                                 titles.count > 1 ? "They share one process, so only closing all of them frees it." : "Chrome and your other tabs keep running.",
+                                 "Anything typed into a form on it and not sent is lost."],
+                        undo: "Closed tabs below opens it again (your own Chrome), or ⇧⌘T in Chrome.", button: "Close", destructive: true, surface: surface) {
+                var failed: String?
+                for t in titles {
+                    let address = browser.own ? ChromeTabs.url(title: t) : nil
+                    if case .failure(let e) = ChromeTabs.close(browser: browser.pid, title: t) { failed = e.text; continue }
+                    if let address { store.remember(ClosedTab(title: t, url: address, bytes: titles.count == 1 ? bytes ?? 0 : 0, at: Date())) }
+                    store.forgetTab(browser.pid, t)
+                }
+                if let failed { store.problem = failed } else {
+                    if let pid { store.forget(pid) }
+                    model.lastAction = "Closed \(titles[0])"
+                }
+            }
+        }
+        .tip("Close this tab. Asks first, and keeps its address to reopen")
+    }
+
     @ViewBuilder
-    private func actions(_ h: ChromeTasks.Heavy) -> some View {
+    private func actions(_ h: ChromeTasks.Heavy, browser: ChromeInstance) -> some View {
         switch h.kind {
         case .tab, .app:
             RowButton(title: "Show", symbol: "eye", color: tint) {
-                if case .failure(let e) = ChromeTabs.show(title: h.titles[0]) { store.problem = e.text }
+                if case .failure(let e) = ChromeTabs.show(browser: browser.pid, title: h.titles[0]) { store.problem = e.text }
             }
             .tip("Bring this tab to the front in Chrome")
-            RowButton(title: h.titles.count > 1 ? "Close \(h.titles.count)…" : "Close…", symbol: "xmark", color: Theme.heat(100)) {
-                Confirm.ask(h.titles.count > 1 ? "Close these \(h.titles.count) Chrome tabs?" : "Close this Chrome tab?",
-                            h.titles.joined(separator: "\n"), symbol: "xmark.square.fill", tint: Theme.heat(100),
-                            points: ["Frees about \(gb(h.bytes)).",
-                                     h.titles.count > 1 ? "They share one process, so only closing all of them frees it." : "Chrome and your other tabs keep running.",
-                                     "Anything typed into a form on it and not sent is lost."],
-                            undo: "⇧⌘T in Chrome reopens a closed tab.", button: "Close", destructive: true, surface: surface) {
-                    var failed: String?
-                    for t in h.titles { if case .failure(let e) = ChromeTabs.close(title: t) { failed = e.text } }
-                    if let failed { store.problem = failed } else { store.forget(h.pid); model.lastAction = "Closed \(h.titles[0])" }
+            if browser.own {
+                RowButton(title: "Sleep", symbol: "moon.zzz", color: tint) {
+                    if case .failure(let e) = ChromeTabs.openDiscards() { store.problem = e.text; return }
+                    store.note = "Chrome opened its Discards page. On the row for “\(h.titles[0])”, click Urgent discard: the tab stays in your tab strip, frees about \(gb(h.bytes)), and reloads when you click it. Chrome lets no other app do this itself."
                 }
+                .tip("Put this tab to sleep without closing it, from Chrome's own Discards page")
             }
-            .tip("Close this tab. Asks first")
+            closeButton(titles: h.titles, bytes: h.bytes, browser: browser, pid: h.pid)
         case .addOn:
             RowButton(title: "Turn off…", symbol: "switch.2", color: tint) {
                 let id = ChromeExtensions.installed().first { $0.name == h.titles[0] }?.id
@@ -159,6 +355,33 @@ struct ChromeHeavyTabs: View {
                 }
             }
             .tip("Stop just this embedded part. Asks first")
+        }
+    }
+
+    /// Tabs closed from here, to open again in one click.
+    @ViewBuilder
+    private var closedList: some View {
+        if !store.closed.isEmpty {
+            VStack(alignment: .leading, spacing: 5) {
+                Label("Closed here", systemImage: "arrow.uturn.backward.circle").font(.callout.weight(.semibold)).padding(.top, 4)
+                ForEach(store.closed.prefix(8)) { t in
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(t.title).font(.callout.weight(.semibold)).lineLimit(1).truncationMode(.tail)
+                            Text([URL(string: t.url)?.host ?? t.url, t.at.formatted(date: .abbreviated, time: .shortened)]
+                                 .joined(separator: " · ") + (t.bytes > 0 ? " · freed \(gb(t.bytes))" : ""))
+                                .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 6)
+                        RowButton(title: "Reopen", symbol: "arrow.uturn.backward", color: tint) {
+                            if ChromeTabs.reopen(t.url) { store.drop(t) } else { store.problem = "That address cannot be opened." }
+                        }
+                        .tip("Open it again in Chrome")
+                        RowButton(title: "Forget", symbol: "trash", color: Color.secondary) { store.drop(t) }
+                            .tip("Remove it from this list. Nothing else changes")
+                    }
+                }
+            }
         }
     }
 

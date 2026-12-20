@@ -417,14 +417,24 @@ caches on purpose. The tab shows:
   job that starts at login (asks first; `launchctl enable` turns it back on). A Chrome that
   another program started for itself, such as an AI agent's browser, is marked as such:
   quitting that program closes it.
-- **Chrome tabs** (when Chrome holds 1 GB or more): **Find the heavy tabs** reads Chrome's own
-  Task Manager (macOS asks once to allow Accessibility; it opens behind your windows for a
-  second) and lists each tab and add-on by memory, 1 GB or more in red, with **Show**,
-  **Close…** and, for add-ons, **Turn off…**. It also says whether Chrome's Memory Saver is on
-  and how hard it works, why some tabs never go "Inactive" (sound or video playing, camera,
-  microphone, a half-filled form, or the "Always keep these sites active" list), with
-  **Change in Chrome…** to set it to Maximum, and checks Chrome is genuine (signed by Google,
-  every helper running from inside it).
+- **Chrome tabs** (when Chrome holds 1 GB or more, and under **Which Chrome tabs?** on the
+  Memory ring): **Find the heavy tabs** reads every Chrome running, yours and any another app
+  started (each its own section). For each it reads Chrome's own Task Manager (macOS asks
+  once to allow Accessibility; the window is minimised the moment it opens, then closed) and
+  its tab strip, and lists:
+  - each tab and add-on by memory, 1 GB or more in red, with **Show**, **Sleep**, **Close…**
+    and, for add-ons, **Turn off…**;
+  - tabs that are open but **Asleep** (no memory until clicked) or **Crashed**;
+  - page processes Chrome's Task Manager did not name (it sometimes shows them only as
+    "Renderer"), with how much they hold together, so the total is never hidden.
+
+  **Sleep** opens Chrome's Discards page, where **Urgent discard** on that tab's row frees its
+  memory and keeps it in the tab strip; Chrome lets no other app do this itself. **Close…**
+  asks first and keeps the tab's address under **Closed here**, with **Reopen** and
+  **Forget**. The card also says whether Chrome's Memory Saver is on and how hard it works,
+  why some tabs never go "Inactive" (sound or video playing, camera, microphone, a
+  half-filled form, or the "Always keep these sites active" list), with **Change in
+  Chrome…**, and checks Chrome is genuine (signed by Google, every helper inside it).
 - **Free up memory:** what would free the most, with buttons. For the app holding the most
   swap there is also **Restart**: it quits the app the normal way (as ⌘Q would), opens it
   again and says how much swap came back. macOS has no way to flush swap, so this is the only
@@ -945,6 +955,7 @@ back under the line and at least an hour has passed. All on by default:
 | Memory pressure | Under pressure or Critical for 5 minutes |
 | Disk space low | under 20 GB free |
 | Memory runaway | one process grows 2 GB within 3 minutes and holds 2 GB or more |
+| Heavy Chrome tab | one Chrome tab holds 1 GB or more (checked every 10 minutes; named once in 12 hours per tab) |
 
 **Memory runaway** names the script, its folder and what started it, and the notification
 has **Kill**. It catches a leak or a runaway script before it pushes the Mac into swap, and

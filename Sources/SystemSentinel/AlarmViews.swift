@@ -64,10 +64,13 @@ struct AlarmsSettingsCard: View {
             row(on: $draft.alarmRunaway, title: "Memory runaway", now: model.memoryApps.first.map { "largest \(ReportDocument.bytes($0.bytes))" } ?? "") {
                 Stepper("One process grows \(Int(draft.alarmRunawayGB)) GB in 3 min", value: $draft.alarmRunawayGB, in: 1...16)
             }
+            row(on: $draft.alarmChromeTab, title: "Heavy Chrome tab", now: ChromeTabs.trusted ? "checked every 10 min" : "needs Accessibility (Find the heavy tabs)") {
+                Stepper("One tab holds \(Int(draft.alarmChromeTabGB)) GB or more", value: $draft.alarmChromeTabGB, in: 1...8)
+            }
             row(on: $draft.alarmDisk, title: "Disk space low", now: "now \(ReportDocument.bytes(model.storage.disk?.available ?? 0)) free") {
                 Stepper("Under \(Int(draft.alarmDiskGB)) GB free", value: $draft.alarmDiskGB, in: 5...200, step: 5)
             }
-            Text("Each alarm sends a notification once (a memory runaway once an hour per process, with Kill), then waits until things are back under the limit (and at least an hour) before it can go off again. Per-app CPU alarms are set at the top of this page; heat, power and sleep alarms are in the cards above.")
+            Text("Each alarm sends a notification once (a memory runaway once an hour per process, with Kill; a heavy Chrome tab once in 12 hours per tab, and only when one of Chrome's page processes is that big does it briefly open Chrome's Task Manager, minimised, to name the tab), then waits until things are back under the limit (and at least an hour) before it can go off again. Per-app CPU alarms are set at the top of this page; heat, power and sleep alarms are in the cards above.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !model.alarmLog.isEmpty {
                 Text("RECENT").sectionLabel()

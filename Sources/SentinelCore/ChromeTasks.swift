@@ -33,8 +33,11 @@ public enum ChromeTasks {
         public var titles: [String]
         public var bytes: UInt64
         public var cpu: Double?
+        /// The Chrome it belongs to (its main process), when more than one is running.
+        public var browser: Int32 = 0
         public var id: Int32 { pid }
-        public init(pid: Int32, kind: Kind, titles: [String], bytes: UInt64, cpu: Double?) {
+        public init(pid: Int32, kind: Kind, titles: [String], bytes: UInt64, cpu: Double?, browser: Int32 = 0) {
+            self.browser = browser
             self.pid = pid
             self.kind = kind
             self.titles = titles
@@ -48,15 +51,64 @@ public enum ChromeTasks {
     public static let largeBytes: UInt64 = 500 << 20
 
     /// Rows as cell texts; the header row and rows without a process id are skipped.
+    /// Tabs sharing a process (several tabs of one site) come as one row with the figures,
+    /// then a row per other tab with only its name: those get the process of the row above.
     public static func parse(rows: [[String]]) -> [Task] {
-        rows.compactMap { cells in
-            guard cells.count >= 2, let label = cells.first, !label.hasPrefix("Column "),
-                  let pidText = cells.last, let pid = Int32(pidText.trimmingCharacters(in: .whitespaces)) else { return nil }
+        var last: Int32?
+        return rows.compactMap { cells in
+            guard cells.count >= 2, let label = cells.first, !label.isEmpty, !label.hasPrefix("Column ") else { return nil }
             let (kind, title) = kind(label)
+            guard let pidText = cells.last, let pid = Int32(pidText.trimmingCharacters(in: .whitespaces)) else {
+                let empty = cells.dropFirst().allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+                guard empty, let last else { return nil }
+                return Task(kind: kind, title: title, pid: last, bytes: nil, cpu: nil)
+            }
+            last = pid
             return Task(kind: kind, title: title, pid: pid,
                         bytes: cells.count > 2 ? bytes(cells[1]) : nil,
                         cpu: cells.count > 3 ? number(cells[2]) : nil)
         }
+    }
+
+    /// One tab as Chrome's tab strip names it to Accessibility: "DStv – Crashed",
+    /// "Example - Memory usage - 21.0 MB", "News - Audio playing".
+    public struct StripTab: Equatable, Sendable {
+        public var title: String
+        public var crashed = false
+        public var asleep = false
+        public var audio = false
+        /// Chrome's own figure, when its hover cards show memory.
+        public var bytes: UInt64?
+        public init(title: String, crashed: Bool = false, asleep: Bool = false, audio: Bool = false, bytes: UInt64? = nil) {
+            self.title = title; self.crashed = crashed; self.asleep = asleep; self.audio = audio; self.bytes = bytes
+        }
+    }
+
+    public static func stripTab(_ raw: String) -> StripTab {
+        var t = StripTab(title: raw)
+        var changed = true
+        while changed {
+            changed = false
+            for sep in [" - ", " – "] {
+                guard let r = t.title.range(of: sep, options: .backwards) else { continue }
+                let tail = String(t.title[r.upperBound...])
+                let head = String(t.title[..<r.lowerBound])
+                let lower = tail.lowercased()
+                if let b = bytes(tail), head.lowercased().hasSuffix("memory usage") {
+                    t.bytes = b
+                    t.title = String(head.dropLast("memory usage".count)).trimmingSuffix(sep)
+                    changed = true
+                } else if lower == "crashed" {
+                    t.crashed = true; t.title = head; changed = true
+                } else if lower == "inactive" || lower == "inactive tab" || lower == "discarded" || lower == "sleeping" {
+                    t.asleep = true; t.title = head; changed = true
+                } else if lower == "audio playing" || lower == "playing audio" || lower == "audio muted" {
+                    t.audio = true; t.title = head; changed = true
+                }
+                if changed { break }
+            }
+        }
+        return t
     }
 
     /// "Tab: DStv" -> (.tab, "DStv"). Chrome's own processes ("Browser", "GPU Process") are `.other`.
@@ -147,5 +199,13 @@ public enum ChromeTasks {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tuning = root["performance_tuning"] as? [String: Any] else { return nil }
         return (tuning["memory_saver_mode"] as? [String: Any])?["aggressiveness"] as? Int
+    }
+}
+
+extension String {
+    func trimmingSuffix(_ x: String) -> String {
+        var s = self
+        while s.hasSuffix(x) { s.removeLast(x.count) }
+        return s.trimmingCharacters(in: .whitespaces)
     }
 }

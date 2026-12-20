@@ -3,6 +3,15 @@ import ApplicationServices
 import Foundation
 import SentinelCore
 
+/// One Chrome running, by its main process.
+struct ChromeInstance: Identifiable, Equatable {
+    let pid: Int32
+    let label: String
+    /// Started by you (from the Dock or Finder), not by another app.
+    let own: Bool
+    var id: Int32 { pid }
+}
+
 /// One open Chrome tab.
 struct ChromeTab: Identifiable, Equatable {
     let windowID: String
@@ -118,55 +127,153 @@ enum ChromeTabs {
         return run(script).map { _ in () }
     }
 
-    /// Reads Chrome's Task Manager through Accessibility: which tab or add-on each process
-    /// serves, and its memory. Opens the Task Manager behind other windows (Chrome is not
-    /// brought forward) and closes it again, unless it was already open.
-    static func readTaskManager() async -> Result<[ChromeTasks.Task], ChromeError> {
-        // Your own Chrome, started from the Dock or Finder: not one a tool such as an AI agent's
-        // browser (chrome-devtools-mcp, Puppeteer) started for itself, which has the same name.
+    // MARK: Every Chrome running
+
+    /// Each Chrome running: yours, and any a tool started for itself (an AI agent's browser,
+    /// a test runner), which have their own tabs and their own Task Manager.
+    static func instances() -> [ChromeInstance] {
         let all = NSRunningApplication.runningApplications(withBundleIdentifier: "com.google.Chrome")
-        guard let chrome = all.first(where: { ProcessDetail.parent($0.processIdentifier) == 1 }) ?? all.first else {
-            return .failure(.message("Chrome is not running."))
+            .map(\.processIdentifier).sorted()
+        let own = all.filter { ProcessDetail.parent($0) == 1 }
+        return all.map { pid in
+            let args = ProcessDetail.arguments(pid)
+            let dir = args.first { $0.hasPrefix("--user-data-dir=") }.map { URL(fileURLWithPath: String($0.dropFirst("--user-data-dir=".count))).lastPathComponent }
+            if own.contains(pid) {
+                let mine = own.count == 1 || dir == nil
+                return ChromeInstance(pid: pid, label: mine ? "Your Chrome" : "Chrome (\(dir!))", own: mine)
+            }
+            let parent = ProcessDetail.parent(pid).flatMap { pp in
+                NSRunningApplication(processIdentifier: pp)?.localizedName ?? procName(pp)
+            }
+            return ChromeInstance(pid: pid, label: "Chrome started by \(parent ?? "another app")", own: false)
         }
+        .sorted { $0.own && !$1.own }
+    }
+
+    private static func procName(_ pid: Int32) -> String? {
+        var buf = [CChar](repeating: 0, count: 256)
+        return proc_name(pid, &buf, 256) > 0 ? String(cString: buf) : nil
+    }
+
+    static var trusted: Bool { AXIsProcessTrusted() }
+
+    /// Asks macOS once (it shows its own prompt) and says whether Accessibility is allowed.
+    static func askTrust() -> Bool {
         let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        guard AXIsProcessTrustedWithOptions(prompt) else {
-            return .failure(.message("Allow System Sentinel in System Settings > Privacy & Security > Accessibility, then try again. Chrome only shows which tab uses what in its own Task Manager, and this reads it."))
+        return AXIsProcessTrustedWithOptions(prompt)
+    }
+
+    /// Every tab in every window of one Chrome, from its tab strip. Read only: nothing opens.
+    static func stripTabs(_ browser: Int32) -> [ChromeTasks.StripTab] {
+        tabButtons(browser).map { ChromeTasks.stripTab(string($0.tab, kAXTitleAttribute) ?? "") }
+    }
+
+    private static func tabButtons(_ browser: Int32) -> [(window: AXUIElement, tab: AXUIElement)] {
+        let app = AXUIElementCreateApplication(browser)
+        var out: [(AXUIElement, AXUIElement)] = []
+        for w in attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? [] {
+            guard let strip = findStrip(w) else { continue }
+            for t in children(strip) where string(t, kAXRoleAttribute) == "AXRadioButton" { out.append((w, t)) }
         }
-        let app = AXUIElementCreateApplication(chrome.processIdentifier)
+        return out
+    }
+
+    /// The tab strip: an AXTabGroup outside the page itself.
+    private static func findStrip(_ e: AXUIElement, depth: Int = 0) -> AXUIElement? {
+        let role = string(e, kAXRoleAttribute)
+        if role == "AXTabGroup" { return e }
+        if role == "AXWebArea" || depth > 12 { return nil }
+        for c in children(e) { if let f = findStrip(c, depth: depth + 1) { return f } }
+        return nil
+    }
+
+    private static func tabButton(_ browser: Int32, title: String) -> (window: AXUIElement, tab: AXUIElement)? {
+        tabButtons(browser).first { ChromeTasks.stripTab(string($0.tab, kAXTitleAttribute) ?? "").title == title }
+    }
+
+    /// Brings that tab to the front, in whichever Chrome has it.
+    static func show(browser: Int32, title: String) -> Result<Void, ChromeError> {
+        guard trusted else { return .failure(.message(axHelp)) }
+        guard let (w, t) = tabButton(browser, title: title) else { return .failure(.message("That tab is no longer open.")) }
+        AXUIElementPerformAction(t, kAXPressAction as CFString)
+        AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+        NSRunningApplication(processIdentifier: browser)?.activate()
+        return .success(())
+    }
+
+    /// Closes that one tab with its own close button. Chrome and the other tabs keep running.
+    static func close(browser: Int32, title: String) -> Result<Void, ChromeError> {
+        guard trusted else { return .failure(.message(axHelp)) }
+        guard let (_, t) = tabButton(browser, title: title) else { return .failure(.message("That tab is no longer open.")) }
+        guard let x = children(t).first(where: { string($0, kAXRoleAttribute) == "AXButton" }) else {
+            return .failure(.message("Chrome did not offer a close button for that tab."))
+        }
+        return AXUIElementPerformAction(x, kAXPressAction as CFString) == .success ? .success(()) : .failure(.message("Chrome did not close the tab."))
+    }
+
+    static let axHelp = "Allow System Sentinel in System Settings > Privacy & Security > Accessibility, then try again. Chrome only says which tab uses what in its own Task Manager and tab strip, and this reads them."
+
+    /// The address of an open tab, by title, where Chrome says (your Chrome, over AppleScript).
+    static func url(title: String) -> String? {
+        guard case .success(let tabs) = list() else { return nil }
+        return tabs.first { $0.title == title }?.url
+    }
+
+    /// Opens an address in Chrome. Only web addresses.
+    static func reopen(_ address: String) -> Bool {
+        guard let u = URL(string: address), ["http", "https"].contains(u.scheme?.lowercased() ?? ""),
+              let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") else { return false }
+        NSWorkspace.shared.open([u], withApplicationAt: chrome, configuration: NSWorkspace.OpenConfiguration())
+        return true
+    }
+
+    /// Chrome's page of tabs it can put to sleep ("Urgent discard"), in your Chrome.
+    static func openDiscards() -> Result<Void, ChromeError> { open("chrome://discards") }
+
+    /// Reads one Chrome's Task Manager through Accessibility: which tab or add-on each process
+    /// serves, and its memory. The window is minimised the moment it appears (so it does not
+    /// cover your work) and closed again, unless it was already open.
+    static func readTaskManager(_ browser: Int32) async -> Result<[ChromeTasks.Task], ChromeError> {
+        guard trusted else { return .failure(.message(axHelp)) }
+        let app = AXUIElementCreateApplication(browser)
         let wasOpen = taskWindow(app) != nil
         if !wasOpen {
             guard let item = taskManagerMenuItem(app) else { return .failure(.message("Chrome's Window menu has no Task Manager.")) }
             AXUIElementPerformAction(item, kAXPressAction as CFString)
+            for _ in 0..<100 {
+                if let w = taskWindow(app) {
+                    // Tall, so its list (which only holds the rows it can show) holds them all.
+                    if let screen = NSScreen.main?.visibleFrame {
+                        var size = CGSize(width: 900, height: screen.height)
+                        if let v = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(w, kAXSizeAttribute as CFString, v) }
+                    }
+                    AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        // Tabs and add-ons, not Chrome's own processes.
+        if let w = taskWindow(app), let view = find(w, role: "AXRadioButton", title: "Tabs and extensions") {
+            AXUIElementPerformAction(view, kAXPressAction as CFString)
         }
         var rows: [[String]] = []
-        // The window comes at once; Chrome fills in the memory figures within a second or two.
-        for _ in 0..<30 {
+        var steady = 0
+        // Chrome fills in the rows, then their memory, over a second or two.
+        for _ in 0..<50 {
             try? await Task.sleep(for: .milliseconds(100))
             guard let w = taskWindow(app), let table = find(w, role: "AXTable") else { continue }
-            rows = children(table).filter { string($0, kAXRoleAttribute) == "AXRow" }.map { r in children(r).map { string($0, kAXTitleAttribute) ?? "" } }
-            let tasks = ChromeTasks.parse(rows: rows)
-            if !tasks.isEmpty, tasks.filter({ $0.kind != .other }).allSatisfy({ $0.bytes != nil }) { break }
+            let now = children(table).filter { string($0, kAXRoleAttribute) == "AXRow" }.map { r in children(r).map { string($0, kAXTitleAttribute) ?? "" } }
+            let tasks = ChromeTasks.parse(rows: now)
+            let filled = !tasks.isEmpty && tasks.filter { $0.kind != .other && $0.bytes == nil }.allSatisfy { t in tasks.contains { $0.pid == t.pid && $0.bytes != nil } }
+            steady = (now.count == rows.count && filled) ? steady + 1 : 0
+            rows = now
+            if steady >= 3 { break }
         }
         if !wasOpen, let w = taskWindow(app), let close = attribute(w, kAXCloseButtonAttribute) {
             AXUIElementPerformAction(close as! AXUIElement, kAXPressAction as CFString)
         }
-        let tasks = ChromeTasks.parse(rows: rows)
-        return tasks.isEmpty ? .failure(.message("Chrome's Task Manager showed nothing to read.")) : .success(tasks)
-    }
-
-    /// Closes the first tab with this title (from the Task Manager, which has titles, not ids).
-    static func close(title: String) -> Result<Void, ChromeError> {
-        guard case .success(let tabs) = list(), let t = tabs.first(where: { $0.title == title }) else {
-            return .failure(.message("That tab is no longer open."))
-        }
-        return close(t)
-    }
-
-    static func show(title: String) -> Result<Void, ChromeError> {
-        guard case .success(let tabs) = list(), let t = tabs.first(where: { $0.title == title }) else {
-            return .failure(.message("That tab is no longer open."))
-        }
-        return show(t)
+        return .success(ChromeTasks.parse(rows: rows))
     }
 
     /// Chrome's Memory Saver setting, read from its files (not changed).
@@ -209,10 +316,10 @@ enum ChromeTabs {
         return nil
     }
 
-    private static func find(_ e: AXUIElement, role: String, depth: Int = 0) -> AXUIElement? {
-        if string(e, kAXRoleAttribute) == role { return e }
-        guard depth < 14 else { return nil }
-        for c in children(e) { if let f = find(c, role: role, depth: depth + 1) { return f } }
+    private static func find(_ e: AXUIElement, role: String, title: String? = nil, depth: Int = 0) -> AXUIElement? {
+        if string(e, kAXRoleAttribute) == role, title == nil || string(e, kAXTitleAttribute) == title { return e }
+        guard depth < 16 else { return nil }
+        for c in children(e) { if let f = find(c, role: role, title: title, depth: depth + 1) { return f } }
         return nil
     }
 

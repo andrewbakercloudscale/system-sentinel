@@ -147,6 +147,26 @@ final class ChromeTasksTests: XCTestCase {
         XCTAssertNil(t[3].bytes)
     }
 
+    func testTabsSharingAProcessKeepTheirNames() {
+        let rows = [["Tab: Example Domain", "21.0 MB", "0.0", "0", "92364"],
+                    ["Tab: Example Domain 2", "", "", "", ""],
+                    ["Tab: Example Domain 3", "", "", "", ""]]
+        let t = ChromeTasks.parse(rows: rows)
+        XCTAssertEqual(t.map(\.pid), [92364, 92364, 92364])
+        XCTAssertEqual(ChromeTasks.heavy(t) { _ in nil }.first?.titles.count, 3)
+    }
+
+    func testStripTabTitles() {
+        let m = ChromeTasks.stripTab("Example Domain - Memory usage - 21.0 MB")
+        XCTAssertEqual(m.title, "Example Domain")
+        XCTAssertEqual(m.bytes, ChromeTasks.bytes("21.0 MB"))
+        let c = ChromeTasks.stripTab("DStv - Watch Live sports – Crashed")
+        XCTAssertEqual(c.title, "DStv - Watch Live sports")
+        XCTAssertTrue(c.crashed)
+        XCTAssertEqual(ChromeTasks.stripTab("Admin · Weekly Allowance"), ChromeTasks.StripTab(title: "Admin · Weekly Allowance"))
+        XCTAssertTrue(ChromeTasks.stripTab("YouTube - Audio playing").audio)
+    }
+
     func testBytes() {
         XCTAssertEqual(ChromeTasks.bytes("141 MB"), 141 << 20)
         XCTAssertEqual(ChromeTasks.bytes("980 K"), 980 << 10)

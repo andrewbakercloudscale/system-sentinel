@@ -59,6 +59,8 @@ struct HealthStrip: View {
     @ObservedObject var model: Model
     @State private var span: HealthScore.Span = .now
     @State private var open: String?
+    @State private var hover: String?
+    @State private var showTabs = false
 
     private struct Item: Identifiable {
         let id: String
@@ -91,6 +93,10 @@ struct HealthStrip: View {
                         withAnimation(.easeOut(duration: 0.15)) { open = open == item.id ? nil : item.id }
                     } label: { ring(item) }
                     .buttonStyle(.plain)
+                    .onHover { inside in
+                        hover = inside ? item.id : (hover == item.id ? nil : hover)
+                        if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                    }
                     .frame(maxWidth: .infinity)
                     .tip(open == item.id ? "Hide the details" : "What is behind the \(item.id) score")
                 }
@@ -117,7 +123,6 @@ struct HealthStrip: View {
                     .font(.system(size: 24, weight: .bold, design: .rounded)).monospacedDigit()
             }
             .frame(width: 72, height: 72)
-            .overlay(Circle().stroke(Color.primary.opacity(open == item.id ? 0.5 : 0), lineWidth: 2).padding(-6))
             HStack(spacing: 4) {
                 Image(systemName: item.symbol)
                 Text(item.id)
@@ -127,8 +132,14 @@ struct HealthStrip: View {
             Text(r.score == nil ? "No data yet" : r.grade.label)
                 .font(.callout.weight(.semibold)).foregroundStyle(color)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
+        .padding(.horizontal, 14)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(color.opacity(hover == item.id ? 0.14 : open == item.id ? 0.08 : 0)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .stroke(color.opacity(hover == item.id ? 0.55 : 0), lineWidth: 1.5))
         .contentShape(Rectangle())
+        .animation(.easeOut(duration: 0.12), value: hover)
     }
 
     private func details(_ item: Item) -> some View {
@@ -157,6 +168,16 @@ struct HealthStrip: View {
                         Text(c.detail).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                     }
                 }
+            }
+            if item.id == "Memory", ChromeTabs.isRunning, r.culprits.contains(where: { $0.name.contains("Chrome") }) || model.memoryApps.contains(where: { $0.name.contains("Chrome") && $0.bytes >= 1 << 30 }) {
+                Button { withAnimation(.easeOut(duration: 0.15)) { showTabs.toggle() } } label: {
+                    Label(showTabs ? "Hide Chrome's tabs" : "Which Chrome tabs?", systemImage: showTabs ? "chevron.up.circle.fill" : "rectangle.on.rectangle")
+                        .font(.callout.weight(.semibold)).foregroundStyle(color)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 4)
+                .tip("Every tab in every Chrome, the heavy ones first, with Show, Sleep and Close")
+                if showTabs { ChromeHeavyTabs(model: model).padding(.top, 2) }
             }
             Text("Scores are out of 100: 80 and up is OK, 50 to 79 Strained, under 50 Poor.")
                 .font(.callout).foregroundStyle(.secondary).padding(.top, 2)

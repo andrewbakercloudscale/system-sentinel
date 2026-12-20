@@ -276,6 +276,9 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     /// One process growing fast: this many GB within 3 minutes.
     @AppStorage("alarmRunaway") var alarmRunaway = true
     @AppStorage("alarmRunawayGB") var alarmRunawayGB: Double = 2
+    @AppStorage("alarmChromeTab") var alarmChromeTab = true
+    @AppStorage("alarmChromeTabGB") var alarmChromeTabGB: Double = 1
+    private var lastChromeTabCheck: Date?
     @AppStorage("dnsWorkHost") var dnsWorkHost = ""
     @AppStorage("hotspotAlerts") var hotspotAlerts = true
     /// Stop ChatGPT's screen helper (SkyComputerUseService) after 15 minutes without ChatGPT in front.
@@ -563,6 +566,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         }
         checkHeat(now)
         checkAlarms(now)
+        checkChromeTabs(now)
         checkWeeklyReport(now)
         if lastSleepRead.map({ now.timeIntervalSince($0) >= RefreshRates.clamp(refreshSleep, RefreshRates.sleep) }) ?? true {
             lastSleepRead = now
@@ -1978,6 +1982,30 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         }
     }
 
+    /// Every 10 minutes: a notification naming any Chrome tab that holds the limit or more.
+    private func checkChromeTabs(_ now: Date) {
+        guard alarmChromeTab, Model.snapshotDir == nil else { return }
+        if let last = lastChromeTabCheck, now.timeIntervalSince(last) < 600 { return }
+        lastChromeTabCheck = now
+        let limit = UInt64(alarmChromeTabGB * 1_073_741_824)
+        Task { @MainActor in
+            let heavy = await ChromeTabsStore.shared.watch(self, limit: limit)
+            guard let top = heavy.first else { return }
+            let others = heavy.dropFirst().map { $0.titles[0] }
+            let text = "Chrome tab \(top.titles[0]) holds \(ReportDocument.bytes(top.bytes))"
+            self.alarmLog.insert((.swap, Date(), text), at: 0)
+            if self.alarmLog.count > 20 { self.alarmLog.removeLast() }
+            let content = UNMutableNotificationContent()
+            content.title = text
+            content.body = (others.isEmpty ? "" : "Also heavy: \(others.prefix(2).joined(separator: ", ")). ")
+                + "Click to see every tab by memory, with Show, Sleep and Close."
+            content.sound = .default
+            content.categoryIdentifier = "info"
+            content.threadIdentifier = "chrome-tabs"
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "alarm-chrometab-\(top.pid)", content: content, trigger: nil))
+        }
+    }
+
     /// A notification, with Kill, for one process whose memory climbs fast.
     private func checkMemoryRunaway(_ now: Date) {
         guard Model.snapshotDir == nil else { return }
@@ -2022,6 +2050,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         let action = response.actionIdentifier
         Task { @MainActor in
             defer { done() }
+            if id.hasPrefix("alarm-chrometab") { PopOut.show(self); self.goTab = Tab.memory.title; return }
             if id.hasPrefix("update-") || id.hasPrefix("alarm-") { PopOut.show(self); return }
             guard let s = self.pending.removeValue(forKey: id) else { return }
             switch action {

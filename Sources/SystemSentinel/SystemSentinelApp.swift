@@ -625,6 +625,7 @@ struct SettingsDraft: Equatable {
     var alarmPressure: Bool, alarmPressureMinutes: Double
     var alarmDisk: Bool, alarmDiskGB: Double
     var alarmRunaway: Bool, alarmRunawayGB: Double
+    var alarmChromeTab: Bool, alarmChromeTabGB: Double
     var dnsWorkHost: String, hotspotAlerts: Bool
     var stopIdleScreenHelper: Bool
     var alertHangs: Bool
@@ -643,6 +644,7 @@ struct SettingsDraft: Equatable {
         alarmPressure = m.alarmPressure; alarmPressureMinutes = m.alarmPressureMinutes
         alarmDisk = m.alarmDisk; alarmDiskGB = m.alarmDiskGB
         alarmRunaway = m.alarmRunaway; alarmRunawayGB = m.alarmRunawayGB
+        alarmChromeTab = m.alarmChromeTab; alarmChromeTabGB = m.alarmChromeTabGB
         dnsWorkHost = m.dnsWorkHost; hotspotAlerts = m.hotspotAlerts
         stopIdleScreenHelper = m.stopIdleScreenHelper
         alertHangs = m.alertHangs
@@ -668,6 +670,7 @@ struct SettingsDraft: Equatable {
         m.alarmPressure = alarmPressure; m.alarmPressureMinutes = alarmPressureMinutes
         m.alarmDisk = alarmDisk; m.alarmDiskGB = alarmDiskGB
         m.alarmRunaway = alarmRunaway; m.alarmRunawayGB = alarmRunawayGB
+        m.alarmChromeTab = alarmChromeTab; m.alarmChromeTabGB = alarmChromeTabGB
         let hostChanged = m.dnsWorkHost != dnsWorkHost
         m.dnsWorkHost = dnsWorkHost.trimmingCharacters(in: .whitespaces); m.hotspotAlerts = hotspotAlerts
         if hostChanged { m.network.runDNSDoctor() }
@@ -705,6 +708,7 @@ enum SettingsSection {
             d.alarmPressure = e.alarmPressure; d.alarmPressureMinutes = e.alarmPressureMinutes
             d.alarmDisk = e.alarmDisk; d.alarmDiskGB = e.alarmDiskGB
             d.alarmRunaway = e.alarmRunaway; d.alarmRunawayGB = e.alarmRunawayGB
+            d.alarmChromeTab = e.alarmChromeTab; d.alarmChromeTabGB = e.alarmChromeTabGB
         case .network: d.dnsWorkHost = e.dnsWorkHost; d.hotspotAlerts = e.hotspotAlerts
         case .reports: d.weeklyReport = e.weeklyReport
         case .refresh: d.refresh = e.refresh
