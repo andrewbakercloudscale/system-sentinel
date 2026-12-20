@@ -122,10 +122,13 @@ if [[ -n $sw_have && -n $sw_new && $sw_have == "$sw_new"* ]]; then say "| Swift 
 else say "| Swift (Xcode) | ${sw_have:-?} | ${sw_new:-?} | ⚠️ Update Xcode from the App Store when it ships it |"; fi
 
 # --- Website packages ----------------------------------------------------------------------
-if [[ -f $WEBSITE/package.json ]]; then
-    n=$(cd "$WEBSITE" && { npm outdated --json 2>/dev/null || true; } | python3 -c 'import json,sys;t=sys.stdin.read().strip();print(len(json.loads(t)) if t else 0)' 2>/dev/null); n=${n:-?}
+# A scheduled job may not read ~/Desktop (macOS privacy), and npm then waits for ever.
+if cat "$WEBSITE/package.json" >/dev/null 2>&1; then
+    n=$(cd "$WEBSITE" && { perl -e 'alarm 180; exec @ARGV' npm outdated --json 2>/dev/null || true; } | python3 -c 'import json,sys;t=sys.stdin.read().strip();print(len(json.loads(t)) if t else 0)' 2>/dev/null); n=${n:-?}
     if [[ $n == 0 ]]; then say "| Website npm packages | - | - | ✅ Up to date |"
     else say "| Website npm packages | $n behind | - | ⚠️ Run npm outdated in CloudScaleConsulting |"; headline+=("$n website packages behind"); fi
+else
+    say "| Website npm packages | - | - | Not checked: this job cannot read ~/Desktop. Run npm outdated in CloudScaleConsulting |"
 fi
 
 say ""
