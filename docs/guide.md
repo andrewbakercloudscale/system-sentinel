@@ -132,6 +132,13 @@ Overview has three pages, picked at the top: **Now** (below), **[Trends](#trends
 
 The answer to "is my Mac busy, and why?" in one screen:
 
+- **Health Score** (at the top of Overview only): three rings, Memory, CPU and
+  Graphics, each a score out of 100 (80 and up **OK**, 50 to 79 **Strained**, under 50
+  **Poor**). The toggle picks the time: **Now** (the default), **24 h**, **7 days** or
+  **30 days**. Click a ring for what it means, what used the most in that time, and a button
+  to that tab. A long stretch of swap or pressure, or one app jumping by many GB, pulls the
+  score down even if the rest of the time was fine.
+
 - **Experience score.** One number out of 100 for how the Mac has felt over the last 2
   minutes, and a score each for Memory, Processor, Network and Storage. 85 and up is good, 70
   to 84 fair, under 70 struggling. Point at a tile to see what it counts. It is scored the
@@ -397,13 +404,6 @@ cannot be added to a MacBook later.
 
 Memory pressure is what matters, not how full memory looks: macOS fills spare memory with
 caches on purpose. The tab shows:
-
-- **Health** (also at the top of Overview and Processes): three rings, Memory, CPU and
-  Graphics, each a score out of 100 (80 and up **OK**, 50 to 79 **Strained**, under 50
-  **Poor**). The toggle picks the time: **Now** (the default), **24 h**, **7 days** or
-  **30 days**. Click a ring for what it means, what used the most in that time, and a button
-  to that tab. A long stretch of swap or pressure, or one app jumping by many GB, pulls the
-  score down even if the rest of the time was fine.
 
 - **Memory:** pressure (Normal, Under pressure or Critical), used, compressed and swap.
 - **Memory and swap over time:** 1 hour, 6 hours, 24 hours or 7 days, and 14, 28 or 90 days

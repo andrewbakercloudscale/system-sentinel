@@ -470,7 +470,7 @@ struct TabContent: View {
     var forcedPage: String?
 
     /// The tabs that open with how the Mac is doing now and over the day.
-    static let graded: Set<Tab> = [.overview, .memory, .processes]
+    static let graded: Set<Tab> = [.overview]
 
     @ViewBuilder
     var body: some View {

@@ -77,7 +77,7 @@ struct HealthStrip: View {
             .compactMap { $0 }
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Text("Health").font(.headline)
+                Text("Health Score").font(.headline)
                 Spacer(minLength: 0)
                 Picker("", selection: $span) {
                     ForEach(HealthScore.Span.allCases) { Text($0.label).tag($0) }
