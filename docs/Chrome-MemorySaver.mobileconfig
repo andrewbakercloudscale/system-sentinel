@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Google Chrome Memory Saver for the fleet: on, at Balanced. Upload to your MDM as a custom
+  profile (device scope). Chrome 120 or later.
+  - Recommended, not forced (Set-Once): Chrome starts with these values and people can still
+    change them in chrome://settings/performance. To lock them, rename the Set-Once key
+    below to Forced, or put the same two keys in your MDM's own Chrome policy payload.
+  - HighEfficiencyModeEnabled: true turns Memory Saver on.
+  - MemorySaverModeSavings: 0 Moderate (fewest tabs put to sleep), 1 Balanced, 2 Maximum
+    (most memory freed, tabs reload more often).
+  Tabs playing sound or video, in a call, or with unsaved form input are never put to sleep;
+  that is Chrome's rule, not a setting. Check a Mac with chrome://policy after installing.
+  Replace the PayloadOrganization.
+-->
+<plist version="1.0">
+<dict>
+    <key>PayloadType</key><string>Configuration</string>
+    <key>PayloadVersion</key><integer>1</integer>
+    <key>PayloadIdentifier</key><string>consulting.cloudscale.systemsentinel.chrome-memorysaver</string>
+    <key>PayloadUUID</key><string>7ad4f5c0-925c-44f2-8519-95dbfe9c0e52</string>
+    <key>PayloadDisplayName</key><string>Google Chrome Memory Saver</string>
+    <key>PayloadDescription</key><string>Turns on Chrome's Memory Saver at Balanced, so tabs not in use give their memory back. People can change it.</string>
+    <key>PayloadOrganization</key><string>Your organisation</string>
+    <key>PayloadScope</key><string>System</string>
+    <key>PayloadContent</key>
+    <array>
+        <dict>
+            <key>PayloadType</key><string>com.apple.ManagedClient.preferences</string>
+            <key>PayloadVersion</key><integer>1</integer>
+            <key>PayloadIdentifier</key><string>consulting.cloudscale.systemsentinel.chrome-memorysaver.prefs</string>
+            <key>PayloadUUID</key><string>aaed108c-a760-48c0-bd7b-2ce98eb8f824</string>
+            <key>PayloadDisplayName</key><string>Chrome Memory Saver</string>
+            <key>PayloadContent</key>
+            <dict>
+                <key>com.google.Chrome</key>
+                <dict>
+                    <key>Set-Once</key>
+                    <array>
+                        <dict>
+                            <key>mcx_preference_settings</key>
+                            <dict>
+                                <key>HighEfficiencyModeEnabled</key><true/>
+                                <key>MemorySaverModeSavings</key><integer>1</integer>
+                            </dict>
+                        </dict>
+                    </array>
+                </dict>
+            </dict>
+        </dict>
+    </array>
+</dict>
+</plist>

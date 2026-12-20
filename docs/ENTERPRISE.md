@@ -344,3 +344,13 @@ The packet capture helper makes no connections. It only listens, for the length 
   (`consulting.cloudscale.systemsentinel.capture`), signed by the same team. Copies of 1.0.13
   and older were signed with a different, self-signed certificate and refuse these as an
   update: install the new version over them once, through MDM or the DMG by hand.
+
+## Chrome Memory Saver for the fleet
+
+Chrome is usually the largest app on a company Mac, and tabs left open hold their memory.
+[`Chrome-MemorySaver.mobileconfig`](Chrome-MemorySaver.mobileconfig) turns Chrome's Memory
+Saver on at Balanced (`HighEfficiencyModeEnabled` true, `MemorySaverModeSavings` 1) as a
+recommended setting that people can still change. Rename `Set-Once` to `Forced` in it to lock
+it, or use 2 for Maximum. Chrome never puts to sleep a tab that is playing sound or video, in a
+call, or holding unsaved form input; the Memory tab's Chrome card lists those for each person.
+Check one Mac at chrome://policy after installing.
