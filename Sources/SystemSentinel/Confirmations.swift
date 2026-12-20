@@ -253,6 +253,11 @@ extension Model {
             var points = ["Stops \(names.isEmpty ? "\(pids.count) processes" : names.joined(separator: ", ")): politely first, by force after 5 seconds.",
                           "Anything unsaved in them is lost."]
             if !label.contains("caffeinate") { points.append("If they belong to a terminal or agent session you are using, that session ends too.") }
+            // Stopping renderers crashes every tab they draw, not just the heavy one.
+            let tabs = pids.filter { sample(pid: $0)?.path.contains("Helper (Renderer)") == true || sample(pid: $0)?.path.contains("Aperitif Renderer") == true }.count
+            if tabs > 0 {
+                points.insert("Each of these \(tabs) is a browser renderer: every tab it draws crashes and shows \"Aw, Snap!\", in every Chrome window. To close just the heavy tab, use Which tabs? on the Chrome card instead.", at: 0)
+            }
             if let m = memoryText(pids) { points.append(m) }
             Confirm.ask("\(label)?", pids.count == 1 ? "1 process." : "\(pids.count) processes.", symbol: "xmark.octagon.fill",
                         points: points, undo: "Open them again to undo.", button: label, destructive: true) { self.perform(f) }

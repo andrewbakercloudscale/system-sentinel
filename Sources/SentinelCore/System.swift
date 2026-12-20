@@ -44,6 +44,19 @@ public struct MemoryStatus: Equatable, Sendable {
     public var free: UInt64 = 0
     /// What the compressed memory would take uncompressed.
     public var compressedOriginal: UInt64 = 0
+    /// The most any app can really hold outside RAM: what is in the compressor plus swap.
+    /// A footprint can be far larger: memory a program filled with one repeated value (zeros,
+    /// a test filling buffers) counts in its footprint but macOS keeps only a note of it, so a
+    /// 32 GB Mac can show a program at 300 GB with swap unchanged. Capping at this keeps those
+    /// out of the charts and the findings.
+    public var awayLimit: UInt64 { swapUsed + compressedOriginal }
+
+    /// `footprint` and the part of it outside RAM, with that part capped at `awayLimit`.
+    public func real(footprint: UInt64, away: UInt64) -> (bytes: UInt64, away: UInt64) {
+        guard away > awayLimit else { return (footprint, away) }
+        return (footprint - (away - awayLimit), awayLimit)
+    }
+
     /// Bytes moved to and from the swap file since the Mac started (running counters).
     public var swapIns: UInt64 = 0
     public var swapOuts: UInt64 = 0

@@ -632,11 +632,13 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
                 }
             }
             let fp = u?.footprint
-            let b = fp ?? UInt64(s.rssKB) * 1024
-            guard b >= 10 << 20 else { continue }
+            let raw = fp ?? UInt64(s.rssKB) * 1024
+            guard raw >= 10 << 20 else { continue }
             // Resident counts shared libraries too, so this is a floor, never an overstatement.
-            let inRAM = u?.resident ?? b
-            let away = fp != nil && b > inRAM ? b - inRAM : 0
+            let inRAM = u?.resident ?? raw
+            // A footprint far beyond RAM plus swap is memory filled with one value, which macOS
+            // keeps only a note of (MemoryStatus.awayLimit): count what it really holds.
+            let (b, away) = m.real(footprint: raw, away: fp != nil && raw > inRAM ? raw - inRAM : 0)
             let k = memoryKey(s)
             if var g = groups[k] {
                 g.bytes += b
@@ -1015,8 +1017,9 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         let readings = pids.map { pid -> ProcessDetail.Reading in
             let b = processUsage[pid]?.footprint ?? MemoryStatus.footprint(pid) ?? UInt64(sample(pid: pid)?.rssKB ?? 0) * 1024
             let inRAM = processUsage[pid]?.resident ?? MemoryStatus.resident(pid) ?? b
+            let r = memory?.real(footprint: b, away: b > inRAM ? b - inRAM : 0) ?? (bytes: b, away: b > inRAM ? b - inRAM : 0)
             return ProcessDetail.Reading(pid: pid, args: ProcessDetail.arguments(pid), folder: ProcessDetail.folder(pid),
-                                         bytes: b, outOfRAM: b > inRAM ? b - inRAM : 0)
+                                         bytes: r.bytes, outOfRAM: r.away)
         }
         return ProcessDetail.jobs(readings, parent: ProcessDetail.parent)
     }

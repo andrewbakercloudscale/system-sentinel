@@ -70,7 +70,17 @@ public final class MemoryHistory {
         self.readOnly = readOnly
         if let url = fileURL, let data = try? Data(contentsOf: url),
            let p = try? JSONDecoder().decode([Point].self, from: data) {
-            points = p
+            points = Self.dropImpossible(p)
+        }
+    }
+
+    /// Older timelines recorded footprints with no cap (see `MemoryStatus.awayLimit`): an app
+    /// larger than everything the Mac had in use plus swap is not a reading to chart or report.
+    public static func dropImpossible(_ points: [Point]) -> [Point] {
+        points.map { p in
+            var q = p
+            q.apps = p.apps.filter { $0.bytes <= p.used + p.swap }
+            return q
         }
     }
 

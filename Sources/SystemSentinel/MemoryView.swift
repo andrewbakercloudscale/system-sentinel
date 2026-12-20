@@ -646,14 +646,14 @@ private struct WhatIsRunning: View {
             }
             if !stoppable.isEmpty {
                 Button { model.confirmAndPerform(.kill(pids: stoppable, label: "Stop \(j.what)")) } label: {
-                    Text("Stop").font(.caption.weight(.semibold)).foregroundStyle(Theme.heat(100))
+                    Text(stoppable.count > 1 && j.what.contains("Renderer") ? "Stop all \(stoppable.count)" : "Stop").font(.caption.weight(.semibold)).foregroundStyle(Theme.heat(100))
                         .padding(.horizontal, 8).padding(.vertical, 2)
                         .overlay(Capsule().strokeBorder(Theme.heat(100), lineWidth: 1.2))
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .fixedSize()
-                .tip("Stop only this, not the rest of \(app.name). Asks first.")
+                .tip(j.what.contains("Renderer") ? "Stops all \(stoppable.count) renderers: every tab they draw crashes. Use Which tabs? to close one tab. Asks first." : "Stop only this, not the rest of \(app.name). Asks first.")
             }
         }
         .padding(6)

@@ -308,3 +308,36 @@ final class MemoryRuleTests: XCTestCase {
         XCTAssertEqual(MemoryAnalysis.moved(points, from: 60, to: 180).map(\.key), ["vm"])
     }
 }
+
+/// A 32 GB Mac showed "Compilers and build tools jumped to 322.1 GB" with swap unchanged:
+/// memory filled with one value counts in a footprint but costs almost nothing.
+final class ImpossibleFootprintTests: XCTestCase {
+    private func mac(swap: UInt64, inCompressor: UInt64) -> MemoryStatus {
+        var m = MemoryStatus(pressure: .normal, total: 32 << 30, used: 27 << 30, compressed: 7 << 30, swapUsed: swap, swapTotal: 10 << 30)
+        m.compressedOriginal = inCompressor
+        return m
+    }
+
+    func testAwayIsCappedAtCompressorPlusSwap() {
+        let m = mac(swap: 9 << 30, inCompressor: 12 << 30)
+        let r = m.real(footprint: 322 << 30, away: 318 << 30)
+        XCTAssertEqual(r.away, 21 << 30)
+        XCTAssertEqual(r.bytes, 25 << 30)   // 4 GB in RAM plus the 21 GB it can really hold away
+    }
+
+    func testOrdinaryAppIsUnchanged() {
+        let m = mac(swap: 9 << 30, inCompressor: 12 << 30)
+        let r = m.real(footprint: 5 << 30, away: 3 << 30)
+        XCTAssertEqual(r.bytes, 5 << 30)
+        XCTAssertEqual(r.away, 3 << 30)
+    }
+
+    func testOldTimelinesDropImpossibleApps() {
+        let p = MemoryHistory.Point(t: 0, used: 27 << 30, compressed: 7 << 30, swap: 10 << 30, pressure: 0,
+                                    apps: [.init(key: "job:tools", name: "Compilers", bytes: 322 << 30, outOfRAM: 318 << 30),
+                                           .init(key: "chrome", name: "Google Chrome", bytes: 6 << 30, outOfRAM: 4 << 30)])
+        let q = MemoryHistory.dropImpossible([p])
+        XCTAssertEqual(q[0].apps.map(\.key), ["chrome"])
+        XCTAssertTrue(MemoryAnalysis.spikes(q, ram: 32 << 30, at: Date(timeIntervalSince1970: 60)).isEmpty)
+    }
+}
