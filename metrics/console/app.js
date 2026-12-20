@@ -482,10 +482,13 @@ function table(el, rows, cols, opts = {}) {
     const barVal = (c, r) => { if (!c.num || c.nobar) return null; const v = c.sort ? c.sort(r) : r[c.key]; return typeof v === "number" && isFinite(v) && v > 0 ? v : null; };
     const maxes = cols.map(c => { const vs = sorted.map(r => barVal(c, r)).filter(v => v != null); return vs.length > 1 ? Math.max(...vs) : 0; });
     const shown = sorted.slice(0, Math.max(page, el._shown || 0));
+    // A column holding sentences (a next step, an explanation) wraps instead of running off the card.
+    const plain = h => String(h ?? "").replace(/<[^>]+>/g, "").replace(/&[a-z#0-9]+;/gi, " ").trim().length;
+    const wraps = cols.map(c => c.wrap ?? shown.some(r => plain(c.fmt ? c.fmt(r) : esc(r[c.key])) > 48));
     el.innerHTML = `<label class="sortby">Sort by <select>${cols.map(c => `<option value="${c.key}" ${c.key === sortKey ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select></label><div class="scroll"><table class="${opts.keep ? "keep" : ""}"><thead><tr>${cols.map(c => `<th class="${c.num ? "num" : ""}" data-k="${c.key}">${c.label}${c.key === sortKey ? (dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead><tbody>${shown.map((r, i) => `<tr class="${opts.click ? "click" : ""}" data-i="${i}">${cols.map((c, ci) => { const h = c.fmt ? c.fmt(r) : esc(r[c.key]); const v = barVal(c, r), mx = maxes[ci];
       const bar = mx && v != null && !/badge|fpill/.test(h);
       // A thin bar under the number (share of the column's largest), not a filled cell.
-      return `<td class="${c.num ? "num" : ""}" data-l="${esc(c.label)}">${h}${bar ? `<span class="dbar"><i style="width:${Math.max(2, Math.min(100, v / mx * 100)).toFixed(0)}%"></i></span>` : ""}</td>`; }).join("")}</tr>`).join("") || `<tr><td colspan="${cols.length}" class="empty">Nothing here for this period.</td></tr>`}</tbody></table></div><div class="more-bar">${sorted.length > shown.length ? `<button class="more-btn">Show ${Math.min(page, sorted.length - shown.length)} more (${sorted.length - shown.length} left)</button>` : ""}${shown.length > page ? `<button class="more-btn less-btn">Show fewer</button>` : ""}</div>`;
+      return `<td class="${c.num ? "num" : ""}${wraps[ci] ? " wrap" : ""}" data-l="${esc(c.label)}">${h}${bar ? `<span class="dbar"><i style="width:${Math.max(2, Math.min(100, v / mx * 100)).toFixed(0)}%"></i></span>` : ""}</td>`; }).join("")}</tr>`).join("") || `<tr><td colspan="${cols.length}" class="empty">Nothing here for this period.</td></tr>`}</tbody></table></div><div class="more-bar">${sorted.length > shown.length ? `<button class="more-btn">Show ${Math.min(page, sorted.length - shown.length)} more (${sorted.length - shown.length} left)</button>` : ""}${shown.length > page ? `<button class="more-btn less-btn">Show fewer</button>` : ""}</div>`;
     const mb2 = el.querySelector(".more-btn:not(.less-btn)"); if (mb2) mb2.onclick = () => { el._shown = shown.length + page; draw(); };
     const lb2 = el.querySelector(".less-btn"); if (lb2) lb2.onclick = () => { el._shown = page; draw(); el.scrollIntoView({ block: "nearest", behavior: "smooth" }); };
     el.querySelector(".sortby select").onchange = e => { sortKey = e.target.value; dir = cols.find(c => c.key === sortKey).num ? -1 : 1; draw(); };
@@ -566,7 +569,7 @@ async function overview() {
       rows: macs.filter(m => appCrashes(m).n > 0).sort((a, b) => appCrashes(b).n - appCrashes(a).n),
       val: m => { const c = appCrashes(m); return `<span class="crashv"><b>${esc(c.top.replace(/^Google |^Microsoft /, ""))}</b> ${f0(c.topN)}×</span>`; } },
     { title: "Battery worn", why: "Battery health under 80%.",
-      rows: macs.filter(m => m.battery != null && m.battery < 80).sort((a, b) => a.battery - b.battery), val: m => `holds ${f0(m.battery)}% of its new charge` },
+      rows: macs.filter(m => m.battery != null && m.battery < 80).sort((a, b) => a.battery - b.battery), val: m => `${f0(m.battery)}% health` },
     { title: "Over-specified Macs", why: "32 GB or more, rarely using half of it: could go to someone short of memory.",
       rows: macs.filter(m => m.memgb >= 32 && m.mem_used < 45).sort((a, b) => b.memgb - a.memgb), val: m => `${f0(m.memgb)} GB · ${f0(m.mem_used)}% used` },
   ];
@@ -1512,6 +1515,12 @@ async function start() {
     addPasskey().then(() => alertBar("Passkey added. Next time, sign in with it."), err => err.name === "NotAllowedError" || alertBar(err.message)); };
   $('a[href="#people"]').onclick = e => { e.target.closest("details").open = false; };
   $("#signout").onclick = async e => { e.preventDefault(); e.target.closest("details").open = false; routeSeq++; await auth("logout", {}).catch(() => { }); me = null; state.cache.clear(); await idb.clear(); signInPage(); };
+  // Any table cell holding a sentence wraps instead of running past the card, on every page and
+  // however the table was drawn. Short cells (names, numbers, pills) keep to one line.
+  let wrapQ = 0;
+  new MutationObserver(() => { if (!wrapQ) wrapQ = requestAnimationFrame(() => { wrapQ = 0;
+    document.querySelectorAll("td:not(.wrap)").forEach(td => { if (td.textContent.trim().length > 48) td.classList.add("wrap"); }); }); })
+    .observe(document.body, { childList: true, subtree: true });
   addEventListener("hashchange", () => { if (config.local || (me && !document.body.classList.contains("signed-out"))) route(); });
   if (config.local) { setWho("Local preview"); return route(); }
   try { if (await ensureSignedIn()) signedIn(); } catch (e) { signInPage(e.message); }

@@ -624,7 +624,9 @@ tr.click:hover td:first-child b, .pickrow:hover b { color: var(--accent); }
 
 [data-empty] u { display: none; }
 .crashv { white-space: nowrap; }
-.people .person .val { flex: none; }
+.people .person .val { flex: 0 1 auto; min-width: 0; max-width: 55%; white-space: normal; overflow-wrap: anywhere; }
+.grid > .card { min-width: 0; }
+td.wrap { white-space: normal; min-width: 240px; max-width: 520px; line-height: 1.4; }
 [data-empty] { cursor: default; } [data-empty]:hover { transform: none; }
 .hwtable td:first-child { white-space: nowrap; }
 
