@@ -158,7 +158,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       Description: System Sentinel, joins the Macs' uploads every 5 minutes
-      Runtime: python3.12
+      Runtime: python3.15
       Architectures: [arm64]
       Handler: merge.handler
       Code: lambda/merge
@@ -593,7 +593,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       Description: System Sentinel console queries
-      Runtime: python3.12
+      Runtime: python3.15
       Architectures: [arm64]
       Handler: api.handler
       Code: lambda/api
@@ -696,7 +696,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       Description: System Sentinel console sign-in
-      Runtime: nodejs22.x
+      Runtime: nodejs26.x
       Architectures: [arm64]
       Handler: index.handler
       Code: lambda/auth
