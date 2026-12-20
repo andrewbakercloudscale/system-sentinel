@@ -1080,6 +1080,25 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         }
     }
 
+    /// Turns a user background job off: not started again at login, and stopped now.
+    /// `launchctl enable` turns it back on (the confirmation says so).
+    func disableLaunchJob(_ label: String, name: String) {
+        Task.detached {
+            let target = "gui/\(getuid())/\(label)"
+            let off = sh("/bin/launchctl", ["disable", target], timeout: 20)
+            let out = sh("/bin/launchctl", ["bootout", target], timeout: 20)
+            await MainActor.run {
+                self.launchLabels = [:]
+                self.jobKeys = [:]
+                let failed = off.lowercased().contains("error") || off.lowercased().contains("not permitted")
+                self.showToast(Toast(ok: !failed, title: failed ? "Could not disable \(name)" : "Disabled \(name)",
+                                     detail: failed ? (off + out).trimmingCharacters(in: .whitespacesAndNewlines)
+                                        : "Stopped, and it will not start at login. To undo: launchctl enable \(target)"))
+                self.tick()
+            }
+        }
+    }
+
     /// Notes the draw and CPU now, and a minute later says what changed.
     func startImpact(_ name: String, pids: [Int32]) {
         let now = Date()

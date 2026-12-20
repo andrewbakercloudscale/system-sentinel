@@ -398,26 +398,7 @@ struct MenuView: View {
         if Model.snapshotDir == nil { PermissionsGate(permissions: model.permissions) }
     }
 
-    @ViewBuilder
-    private var page: some View {
-        switch tab {
-        case .overview:
-            TabPages(tab: .overview, forced: forcedPage) { page in
-                if page == "Trends" { TrendsView(model: model) } else if page == "Next Mac" { DeviceRecommenderView(model: model) } else { OverviewView(model: model) }
-            }
-        case .processes: ProcessesView(model: model)
-        case .memory: MemoryView(model: model)
-        case .storage: StorageView(model: model, store: model.storage)
-        case .network: NetworkView(model: model, store: model.network)
-        case .checkup: CheckupView(model: model, store: model.checkup)
-        case .battery: BatteryView(model: model)
-        case .events: EventsView(model: model)
-        case .settings:
-            TabPages(tab: .settings, forced: forcedPage) { page in
-                if page == "Rules" { RulesView(model: model) } else { SettingsView(model: model) }
-            }
-        }
-    }
+    private var page: some View { TabContent(model: model, tab: tab, forcedPage: forcedPage) }
 
     private var footer: some View {
         HStack(spacing: 8) {
@@ -428,7 +409,7 @@ struct MenuView: View {
             }
             Spacer()
             if !inWindow {
-                FooterButton(title: "Open in window", symbol: "macwindow.on.rectangle", color: Theme.trends) {
+                FooterButton(title: "Window", symbol: "macwindow.on.rectangle", color: Theme.trends) {
                     PopOut.show(model)
                 }
                 .tip("Open in a window you can move, resize to any size and keep open. From any app: Control Option Command S (⌃⌥⌘S)")
@@ -457,6 +438,10 @@ struct MenuView: View {
                 ShareApp.show()
             }
             .tip("Share with a friend: an install message by Messages, Mail, WhatsApp, AirDrop and more")
+            FooterButton(title: "PDF", symbol: "doc.richtext", color: Tab.storage.color) {
+                TabPDF.save(model, tab: tab)
+            }
+            .tip("Save this tab as a PDF, all of it, not just the part on screen. You pick where")
             FooterButton(title: "Activity Monitor", symbol: "waveform.path.ecg", color: Tab.battery.color) {
                 NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
             }
@@ -475,6 +460,38 @@ struct MenuView: View {
                 model.memoryHistory.save()
                 model.energyUsage.save()
                 NSApplication.shared.terminate(nil)
+    }
+}
+
+/// One tab's page, below the tab bar: in the panel, in snapshots and in the tab's PDF.
+struct TabContent: View {
+    @ObservedObject var model: Model
+    let tab: Tab
+    var forcedPage: String?
+
+    /// The tabs that open with how the Mac is doing now and over the day.
+    static let graded: Set<Tab> = [.overview, .memory, .processes]
+
+    @ViewBuilder
+    var body: some View {
+        if Self.graded.contains(tab) { HealthStrip(model: model) }
+        switch tab {
+        case .overview:
+            TabPages(tab: .overview, forced: forcedPage) { page in
+                if page == "Trends" { TrendsView(model: model) } else if page == "Next Mac" { DeviceRecommenderView(model: model) } else { OverviewView(model: model) }
+            }
+        case .processes: ProcessesView(model: model)
+        case .memory: MemoryView(model: model)
+        case .storage: StorageView(model: model, store: model.storage)
+        case .network: NetworkView(model: model, store: model.network)
+        case .checkup: CheckupView(model: model, store: model.checkup)
+        case .battery: BatteryView(model: model)
+        case .events: EventsView(model: model)
+        case .settings:
+            TabPages(tab: .settings, forced: forcedPage) { page in
+                if page == "Rules" { RulesView(model: model) } else { SettingsView(model: model) }
+            }
+        }
     }
 }
 
@@ -895,6 +912,8 @@ enum Snapshot {
         let doc = model.reportDocument()
         try? doc.markdown.write(to: URL(fileURLWithPath: dir).appendingPathComponent("report.md"), atomically: true, encoding: .utf8)
         try? ReportPDF.write(doc, to: URL(fileURLWithPath: dir).appendingPathComponent("report.pdf"))
+        // A tab's PDF, as the footer's PDF button saves it.
+        try? TabPDF.write(model, tab: .memory, page: nil, title: "Memory", to: URL(fileURLWithPath: dir).appendingPathComponent("tab-memory.pdf"))
         for alert in [false, true] {
             let icon = SystemSentinelApp.menuIcon(alert: alert)
             let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 96, pixelsHigh: 72, bitsPerSample: 8,
@@ -917,10 +936,7 @@ enum Snapshot {
                                    styleMask: [.borderless], backing: .buffered, defer: false)
                 win.appearance = NSAppearance(named: appearance)
                 win.contentView = host
-                let size = host.fittingSize
-                win.setContentSize(size)
-                host.frame = NSRect(origin: .zero, size: size)
-                host.layoutSubtreeIfNeeded()
+                _ = TabPDF.settle(host, in: win)
                 guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
                 host.cacheDisplay(in: host.bounds, to: rep)
                 // The first page keeps the tab's name; later ones are named after themselves.

@@ -398,6 +398,11 @@ cannot be added to a MacBook later.
 Memory pressure is what matters, not how full memory looks: macOS fills spare memory with
 caches on purpose. The tab shows:
 
+- **Now and over the day** (also at the top of Overview and Processes): memory, CPU and
+  graphics each graded **OK**, **Strained** or **Poor**, now and over the last 24 hours (6 for
+  CPU, 1 for graphics), with the programs that held the most while it was bad. "Pressure:
+  Normal" with a quarter of RAM in swap counts as Strained, and the Memory card turns amber.
+
 - **Memory:** pressure (Normal, Under pressure or Critical), used, compressed and swap.
 - **Memory and swap over time:** 1 hour, 6 hours, 24 hours or 7 days, and 14, 28 or 90 days
   when Settings, History keeps that long.
@@ -405,7 +410,19 @@ caches on purpose. The tab shows:
   menu to quit it by itself over 2, 4, 8 or 16 GB (see [Rules](#rules)).
   **What is running?** opens an app with several processes by what they actually run, such
   as the scripts and servers behind "Python" or "node", each with the folder it started in,
-  its memory and its own Stop, so you can stop one without quitting the rest.
+  its memory and its own Stop, so you can stop one without quitting the rest. Each has a
+  **?** (what it is), **Which tabs?** for Chrome's helpers, and **Disable…** for a background
+  job that starts at login (asks first; `launchctl enable` turns it back on). A Chrome that
+  another program started for itself, such as an AI agent's browser, is marked as such:
+  quitting that program closes it.
+- **Chrome tabs** (when Chrome holds 1 GB or more): **Find the heavy tabs** reads Chrome's own
+  Task Manager (macOS asks once to allow Accessibility; it opens behind your windows for a
+  second) and lists each tab and add-on by memory, 1 GB or more in red, with **Show**,
+  **Close…** and, for add-ons, **Turn off…**. It also says whether Chrome's Memory Saver is on
+  and how hard it works, why some tabs never go "Inactive" (sound or video playing, camera,
+  microphone, a half-filled form, or the "Always keep these sites active" list), with
+  **Change in Chrome…** to set it to Maximum, and checks Chrome is genuine (signed by Google,
+  every helper running from inside it).
 - **Free up memory:** what would free the most, with buttons. For the app holding the most
   swap there is also **Restart**: it quits the app the normal way (as ⌘Q would), opens it
   again and says how much swap came back. macOS has no way to flush swap, so this is the only
@@ -798,6 +815,10 @@ unsaved asks whether to **Save** or **Discard changes**.
 
 ### Export
 
+**PDF** at the bottom of every tab saves that tab as an A4 PDF: all of it, not just the part
+on screen, with the Mac's name and the time on each page.
+
+
 **Export…** (Settings, Diagnostics; also on Events and Processes) saves your data as CSV, for
 a spreadsheet, or JSON:
 
@@ -1041,7 +1062,7 @@ Once you paste and send it, OpenAI receives what the prompt says. IT can turn Ex
 ## Open in window
 
 The menu bar panel stays pinned under the icon, at a fixed size, and closes when you click
-elsewhere. Click **Open in window** at the bottom to open the same screens in a normal window.
+elsewhere. Click **Window** at the bottom to open the same screens in a normal window.
 You can drag it, resize it to any size (the screens fill it) and minimise it, and it stays open
 while you work. It remembers its position and size. **⌃⌥⌘S** opens it from any
 app.

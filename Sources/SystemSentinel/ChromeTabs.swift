@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Foundation
 import SentinelCore
 
@@ -98,6 +99,15 @@ enum ChromeTabs {
     static func manageExtensions(id: String? = nil) -> Result<Void, ChromeError> {
         // Only a well-formed id goes into the script.
         let url = id.map { ChromeExtensions.isID($0) ? "chrome://extensions/?id=\($0)" : "chrome://extensions/" } ?? "chrome://extensions/"
+        return open(url)
+    }
+
+    /// Opens Chrome's Performance settings: Memory Saver, how hard it works, and the sites it
+    /// must always keep active. Chrome gives other apps no way to change these itself.
+    static func openPerformanceSettings() -> Result<Void, ChromeError> { open("chrome://settings/performance") }
+
+    /// Opens one of Chrome's own pages in a new tab. Only fixed addresses come here.
+    private static func open(_ url: String) -> Result<Void, ChromeError> {
         let script = """
         tell application "\(app)"
             activate
@@ -106,6 +116,104 @@ enum ChromeTabs {
         end tell
         """
         return run(script).map { _ in () }
+    }
+
+    /// Reads Chrome's Task Manager through Accessibility: which tab or add-on each process
+    /// serves, and its memory. Opens the Task Manager behind other windows (Chrome is not
+    /// brought forward) and closes it again, unless it was already open.
+    static func readTaskManager() async -> Result<[ChromeTasks.Task], ChromeError> {
+        // Your own Chrome, started from the Dock or Finder: not one a tool such as an AI agent's
+        // browser (chrome-devtools-mcp, Puppeteer) started for itself, which has the same name.
+        let all = NSRunningApplication.runningApplications(withBundleIdentifier: "com.google.Chrome")
+        guard let chrome = all.first(where: { ProcessDetail.parent($0.processIdentifier) == 1 }) ?? all.first else {
+            return .failure(.message("Chrome is not running."))
+        }
+        let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        guard AXIsProcessTrustedWithOptions(prompt) else {
+            return .failure(.message("Allow System Sentinel in System Settings > Privacy & Security > Accessibility, then try again. Chrome only shows which tab uses what in its own Task Manager, and this reads it."))
+        }
+        let app = AXUIElementCreateApplication(chrome.processIdentifier)
+        let wasOpen = taskWindow(app) != nil
+        if !wasOpen {
+            guard let item = taskManagerMenuItem(app) else { return .failure(.message("Chrome's Window menu has no Task Manager.")) }
+            AXUIElementPerformAction(item, kAXPressAction as CFString)
+        }
+        var rows: [[String]] = []
+        // The window comes at once; Chrome fills in the memory figures within a second or two.
+        for _ in 0..<30 {
+            try? await Task.sleep(for: .milliseconds(100))
+            guard let w = taskWindow(app), let table = find(w, role: "AXTable") else { continue }
+            rows = children(table).filter { string($0, kAXRoleAttribute) == "AXRow" }.map { r in children(r).map { string($0, kAXTitleAttribute) ?? "" } }
+            let tasks = ChromeTasks.parse(rows: rows)
+            if !tasks.isEmpty, tasks.filter({ $0.kind != .other }).allSatisfy({ $0.bytes != nil }) { break }
+        }
+        if !wasOpen, let w = taskWindow(app), let close = attribute(w, kAXCloseButtonAttribute) {
+            AXUIElementPerformAction(close as! AXUIElement, kAXPressAction as CFString)
+        }
+        let tasks = ChromeTasks.parse(rows: rows)
+        return tasks.isEmpty ? .failure(.message("Chrome's Task Manager showed nothing to read.")) : .success(tasks)
+    }
+
+    /// Closes the first tab with this title (from the Task Manager, which has titles, not ids).
+    static func close(title: String) -> Result<Void, ChromeError> {
+        guard case .success(let tabs) = list(), let t = tabs.first(where: { $0.title == title }) else {
+            return .failure(.message("That tab is no longer open."))
+        }
+        return close(t)
+    }
+
+    static func show(title: String) -> Result<Void, ChromeError> {
+        guard case .success(let tabs) = list(), let t = tabs.first(where: { $0.title == title }) else {
+            return .failure(.message("That tab is no longer open."))
+        }
+        return show(t)
+    }
+
+    /// Chrome's Memory Saver setting, read from its files (not changed).
+    static func memorySaver() -> ChromeTasks.MemorySaver? {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Google/Chrome")
+        guard let data = try? Data(contentsOf: dir.appendingPathComponent("Local State")),
+              var saver = ChromeTasks.memorySaver(localState: data) else { return nil }
+        // How hard it works is a per-profile setting: the profile used last.
+        if saver.level == nil,
+           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let profile = (root["profile"] as? [String: Any])?["last_used"] as? String,
+           let prefs = try? Data(contentsOf: dir.appendingPathComponent(profile).appendingPathComponent("Preferences")),
+           let level = ChromeTasks.memorySaverLevel(preferences: prefs) {
+            saver.level = level
+        }
+        return saver
+    }
+
+    // MARK: Accessibility helpers
+
+    private static func attribute(_ e: AXUIElement, _ name: String) -> AnyObject? {
+        var v: AnyObject?
+        return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+    }
+    private static func string(_ e: AXUIElement, _ name: String) -> String? { attribute(e, name) as? String }
+    private static func children(_ e: AXUIElement) -> [AXUIElement] { attribute(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
+
+    private static func taskWindow(_ app: AXUIElement) -> AXUIElement? {
+        (attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).first { string($0, kAXTitleAttribute)?.lowercased() == "task manager" }
+    }
+
+    /// Window > Task Manager ("Task manager" in British English).
+    private static func taskManagerMenuItem(_ app: AXUIElement) -> AXUIElement? {
+        guard let bar = attribute(app, kAXMenuBarAttribute) else { return nil }
+        for menu in children(bar as! AXUIElement) {
+            for list in children(menu) {
+                if let item = children(list).first(where: { string($0, kAXTitleAttribute)?.lowercased() == "task manager" }) { return item }
+            }
+        }
+        return nil
+    }
+
+    private static func find(_ e: AXUIElement, role: String, depth: Int = 0) -> AXUIElement? {
+        if string(e, kAXRoleAttribute) == role { return e }
+        guard depth < 14 else { return nil }
+        for c in children(e) { if let f = find(c, role: role, depth: depth + 1) { return f } }
+        return nil
     }
 
     private static func run(_ source: String) -> Result<String, ChromeError> {

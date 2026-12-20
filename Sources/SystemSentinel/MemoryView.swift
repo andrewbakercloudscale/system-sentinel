@@ -12,6 +12,7 @@ struct MemoryView: View {
             if let m = model.memory {
                 MemoryHero(memory: m, swapSince: model.memo.value("swapSince", ttl: 30) { MemoryAnalysis.summary(model.memoryHistory.points).swapSince })
                 CleanUp(model: model, memory: m)
+                if ChromeTabsCard.shown(model) { ChromeTabsCard(model: model) }
                 InsightList(model: model, only: model.insights.filter { $0.id == "memory" } + model.memoryInsights,
                             title: "Memory insights")
                 MemoryTimeline(model: model)
@@ -79,7 +80,10 @@ private struct MemoryHero: View {
 
     private var colors: [Color] {
         // The colour is the pressure: green Normal, amber Warning, red Critical.
+        // Normal pressure with a quarter of RAM in swap is not fine: amber, as the grade says.
+        let swapHeavy = memory.swapUsed >= memory.total / 4
         switch memory.pressure {
+        case .normal where swapHeavy: return [Color(hex: "#b45309"), Color(hex: "#c2410c")]
         case .normal: return [Color(hex: "#15803d"), Color(hex: "#0f766e")]
         case .warning: return [Color(hex: "#b45309"), Color(hex: "#c2410c")]
         case .critical: return [Color(hex: "#b91c1c"), Color(hex: "#9f1239")]
@@ -616,9 +620,30 @@ private struct WhatIsRunning: View {
                     .compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
                     .textSelection(.enabled)
+                // A Chrome that another program started for itself (an AI agent's browser): its
+                // tabs are not in your windows, and quitting that program closes it.
+                if j.what.contains("Chrome"), !app.name.contains("Chrome") {
+                    Text("A Chrome that \(app.name) started for itself, not your own Chrome. Quitting \(app.name) closes it.")
+                        .font(.caption).foregroundStyle(Color(hex: "#d97706")).fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 6)
             Text(gb(j.bytes)).font(.caption.weight(.bold)).monospacedDigit()
+            if let path = j.pids.lazy.compactMap({ model.sample(pid: $0)?.path }).first {
+                WhatIsIt(model: model, name: j.what, path: path)
+            }
+            if j.what.contains("Chrome") {
+                if app.name.contains("Chrome") {
+                    outline("Which tabs?", color: Tab.memory.color) {
+                        model.focus = "chrome-tabs"
+                        Task { await ChromeTabsStore.shared.read(model) }
+                    }
+                    .tip("Read Chrome's Task Manager for the tabs and add-ons in these processes, each with Close")
+                }
+            } else if let label = model.launchLabel(j.pids) {
+                outline("Disable…", color: Theme.heat(100)) { confirmDisable(label, j) }
+                    .tip("Stop this background job and keep it from starting again at login. Asks first")
+            }
             if !stoppable.isEmpty {
                 Button { model.confirmAndPerform(.kill(pids: stoppable, label: "Stop \(j.what)")) } label: {
                     Text("Stop").font(.caption.weight(.semibold)).foregroundStyle(Theme.heat(100))
@@ -633,6 +658,27 @@ private struct WhatIsRunning: View {
         }
         .padding(6)
         .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.04)))
+    }
+
+    private func outline(_ title: String, color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(color)
+                .padding(.horizontal, 8).padding(.vertical, 2)
+                .overlay(Capsule().strokeBorder(color, lineWidth: 1.2))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+    }
+
+    /// Background jobs only (launch agents): turned off with launchctl, and back on the same way.
+    private func confirmDisable(_ label: String, _ j: ProcessDetail.Job) {
+        Confirm.ask("Disable \(j.what)?", "A background job (\(label)) that launchd starts at login and restarts if it stops.",
+                    symbol: "pause.circle.fill", tint: Theme.heat(100),
+                    points: ["It stops now and does not start again at login.", "The app that installed it may stop working fully, or turn it back on."],
+                    undo: "To turn it back on, run in Terminal: launchctl enable gui/\(getuid())/\(label)", button: "Disable", destructive: true) {
+            model.disableLaunchJob(label, name: j.what)
+        }
     }
 }
 
