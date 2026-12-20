@@ -159,12 +159,17 @@ extension EnvironmentValues {
 struct CardSaveBar: View {
     let save: CardSave
     let tint: Color
+    @Environment(\.confirmSurface) private var surface
 
     var body: some View {
         HStack(spacing: 8) {
             Label("Unsaved changes", systemImage: "pencil.circle.fill").font(.callout.weight(.semibold)).foregroundStyle(tint)
             Spacer()
-            Button("Revert", action: save.revert).tip("Throw away the changes in this panel")
+            Button("Revert") {
+                Confirm.ask("Throw away your changes?", "The settings in this panel go back to how they were saved.",
+                            symbol: "arrow.uturn.backward.circle.fill", tint: tint, button: "Revert", destructive: true, surface: surface, then: save.revert)
+            }
+            .tip("Throw away the changes in this panel. Asks first")
             Button(action: save.save) { Label("Save", systemImage: "checkmark").frame(minWidth: 60) }
                 .buttonStyle(.borderedProminent).tint(Theme.rules)
         }

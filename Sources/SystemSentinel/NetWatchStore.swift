@@ -434,6 +434,7 @@ struct SupportSendRow: View {
 
 /// The Network tab's "Something wrong with my network?" card.
 struct NetWatchCard: View {
+    @Environment(\.confirmSurface) private var surface
     @ObservedObject var store = NetWatchStore.shared
     @ObservedObject var network: NetworkStore
     @State private var copied = false
@@ -589,7 +590,14 @@ struct NetWatchCard: View {
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 if Managed.packetCapture == nil {
-                    RowButton(title: "Remove helper", symbol: "trash", color: Theme.heat(100)) { store.removeHelper() }
+                    RowButton(title: "Remove helper", symbol: "trash", color: Theme.heat(100)) {
+                        Confirm.ask("Remove the packet capture helper?", "The Full network check needs it; the Light check does not.",
+                                    symbol: "trash.fill", points: ["The helper stops and is removed from Login Items.",
+                                                                   "Full checks are not offered until it is set up again."],
+                                    undo: "Set up packet capture again (an admin approves it once more).", button: "Remove helper", destructive: true, surface: surface) {
+                            store.removeHelper()
+                        }
+                    }
                 }
             case .requiresApproval:
                 Text("Packet capture helper: waiting for an admin to allow it in Login Items.").font(.callout)
@@ -605,7 +613,14 @@ struct NetWatchCard: View {
                 Text("The Full check needs a capture helper an admin approves once (or your IT installs it). The Light check needs nothing.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                RowButton(title: "Set up packet capture…", symbol: "lock.shield", color: tint, filled: true) { store.installHelper() }
+                RowButton(title: "Set up packet capture…", symbol: "lock.shield", color: tint, filled: true) {
+                    Confirm.ask("Set up packet capture?", "Adds a small helper so the Full check can record network headers.",
+                                symbol: "lock.shield.fill", tint: tint,
+                                points: ["Headers only (who talked to whom, sizes, timing): never the content.",
+                                         "It stays on this Mac. Nothing is uploaded.",
+                                         "macOS then asks an admin to allow it in System Settings > Login Items."],
+                                undo: "Remove helper, on this card.", button: "Set up", surface: surface) { store.installHelper() }
+                }
                     .tip("Adds the capture helper; macOS then asks an admin to allow it in System Settings > Login Items")
             }
         }

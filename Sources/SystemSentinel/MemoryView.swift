@@ -462,7 +462,11 @@ private struct LargestApps: View {
                 }
             }
             if current != nil {
-                Button("No rule") { model.setMemoryRule(nil, for: a) }
+                Button("No rule") {
+                    Confirm.ask("Remove the auto-quit rule for \(target.name)?", "System Sentinel stops quitting it by itself when it grows.",
+                                symbol: "bolt.slash.fill", tint: Tab.memory.color, points: ["It can grow as large as it likes again; you are still told about it."],
+                                undo: "Pick a limit again in this menu.", button: "Remove rule") { model.setMemoryRule(nil, for: a) }
+                }
             }
         } label: {
             Label(current == nil ? "Rule" : "Rule set", systemImage: "slider.horizontal.3")

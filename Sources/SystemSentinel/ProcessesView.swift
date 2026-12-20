@@ -565,10 +565,10 @@ private struct ProcessRow: View {
             Button("Auto-kill") { model.confirmPolicy(.autoKill, for: s) }.disabled(!Safety.canAutoKill(s))
             Button("Auto-kill on battery") { model.confirmPolicy(.autoKillOnBattery, for: s) }.disabled(!Safety.canAutoKill(s))
             Button("Auto-kill when battery under 30%") { model.confirmPolicy(.autoKillBelow(percent: 30), for: s) }.disabled(!Safety.canAutoKill(s))
-            Button("Ignore during work hours (9:00–17:00)") { model.setPolicy(.ignoreDuring(from: 9, to: 17), for: s) }
-            Button("Ignore overnight (22:00–07:00)") { model.setPolicy(.ignoreDuring(from: 22, to: 7), for: s) }
+            Button("Ignore during work hours (9:00–17:00)") { model.confirmIgnore(.ignoreDuring(from: 9, to: 17), for: s) }
+            Button("Ignore overnight (22:00–07:00)") { model.confirmIgnore(.ignoreDuring(from: 22, to: 7), for: s) }
             Button("Ignore for 1 hour") { model.setPolicy(.ignore(until: Date().addingTimeInterval(3600)), for: s) }
-            Button("Always ignore") { model.setPolicy(.ignore(until: nil), for: s) }
+            Button("Always ignore") { model.confirmIgnore(.ignore(until: nil), for: s) }
         }
         Divider()
         if let app = NSRunningApplication(processIdentifier: s.pid), app.bundleURL != nil {

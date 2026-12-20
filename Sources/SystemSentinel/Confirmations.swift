@@ -178,6 +178,21 @@ extension Model {
         }
     }
 
+    /// A lasting ignore rule: no alerts for it, every day, until removed.
+    func confirmIgnore(_ p: Policy, for s: ProcessSample) {
+        let when: String
+        switch p {
+        case .ignoreDuring(let from, let to): when = String(format: "every day from %02d:00 to %02d:00", from, to)
+        default: when = "from now on"
+        }
+        Confirm.ask("\(p.label) \(s.displayName)?", "No alerts about it \(when), however hard it runs.",
+                    symbol: "moon.fill", tint: Theme.rules,
+                    points: ["It still shows in the lists; only the alerts stop.", "Auto-kill and other rules for it are replaced."],
+                    undo: "Right-click it and pick Alert me (default), or remove the rule on Settings, then Rules.", button: "Ignore") {
+            self.setPolicy(p, for: s)
+        }
+    }
+
     func confirmMemoryRule(_ limit: UInt64, for a: MemoryApp) {
         let t = ruleTarget(a)
         Confirm.ask("Quit \(t.name) over \(limit >> 30) GB?",

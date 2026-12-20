@@ -461,14 +461,20 @@ struct MenuView: View {
                 NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
             }
             FooterButton(title: "Quit", symbol: "power", color: Theme.heat(100)) {
+                Confirm.ask("Quit System Sentinel?", "Watching stops until you open it again.", symbol: "power.circle.fill",
+                            points: ["No alerts, rules or automatic clean-up while it is closed.", "Its history is saved first."],
+                            undo: "Open System Sentinel again (it also starts at login, if set).", button: "Quit") { Self.quitApp(model) }
+            }
+        }
+    }
+
+    static func quitApp(_ model: Model) {
                 model.sentinel.dailyUsage.save()
                 model.sentinel.recentUsage.save()
                 model.powerHistory.save()
                 model.memoryHistory.save()
                 model.energyUsage.save()
                 NSApplication.shared.terminate(nil)
-            }
-        }
     }
 }
 
@@ -534,8 +540,11 @@ struct RulesView: View {
                         Spacer()
                         rulePill(policy)
                         FooterButton(title: "Remove", symbol: "trash", color: Theme.heat(100)) {
-                            model.sentinel.policies.set(.alert, for: path)
-                            model.objectWillChange.send()
+                            Confirm.ask("Remove the rule for \((path as NSString).lastPathComponent)?", "It goes back to the default: alert me.",
+                                        symbol: "trash.fill", undo: "Set it again: right-click the process on the Processes tab.", button: "Remove rule", destructive: true) {
+                                model.sentinel.policies.set(.alert, for: path)
+                                model.objectWillChange.send()
+                            }
                         }
                     }
                     .padding(.vertical, 2)
@@ -553,8 +562,11 @@ struct RulesView: View {
                             Spacer()
                             Pill(text: rule.label, symbol: "bolt.fill", color: Theme.heat(100))
                             FooterButton(title: "Remove", symbol: "trash", color: Theme.heat(100)) {
-                                model.memoryRules.set(nil, for: key)
-                                model.objectWillChange.send()
+                                Confirm.ask("Remove the auto-quit rule for \(rule.name)?", "System Sentinel stops quitting it by itself when it grows.",
+                                            symbol: "trash.fill", undo: "Set it again from the app's menu on the Memory tab.", button: "Remove rule", destructive: true) {
+                                    model.memoryRules.set(nil, for: key)
+                                    model.objectWillChange.send()
+                                }
                             }
                         }
                         .padding(.vertical, 2)

@@ -124,7 +124,12 @@ struct DigView: View {
                     .tip("Chrome's own list names the tab or add-on behind each process")
                 }
                 RowButton(title: "Quit \(app.name)", symbol: "xmark.circle.fill", color: Theme.heat(100), filled: !role.isChrome) {
-                    model.confirmAndPerform(.quit(pids: app.pids, name: app.name))
+                    var points = ["\(app.name) is asked to quit the normal way, as ⌘Q would, so it can save first."]
+                    if let m = model.memoryText(app.pids) { points.append(m) }
+                    Confirm.ask("Quit \(app.name)?", "All of its windows close.", symbol: "xmark.circle.fill", tint: Theme.heat(100),
+                                points: points, undo: "Open \(app.name) again to undo.", button: "Quit", surface: DigWindow.surface(app.key)) {
+                        model.perform(.quit(pids: app.pids, name: app.name))
+                    }
                 }
                 .tip("Ask it to quit, so it can save first, and give its memory back")
             }
@@ -261,10 +266,12 @@ struct DigView: View {
 enum DigWindow {
     private static var windows: [String: NSWindow] = [:]
 
+    static func surface(_ key: String) -> String { "dig-\(key)" }
+
     static func show(_ model: Model, app: Model.MemoryApp) {
         let key = app.key
         if windows[key] == nil {
-            let host = NSHostingController(rootView: DigView(model: model, app: app))
+            let host = NSHostingController(rootView: DigView(model: model, app: app).tipsAndConfirmations(TipCenter(), surface: surface(key)))
             host.sizingOptions = []
             let w = NSWindow(contentViewController: host)
             w.setContentSize(NSSize(width: 640, height: 720))
