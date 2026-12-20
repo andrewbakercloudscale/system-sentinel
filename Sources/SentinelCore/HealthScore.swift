@@ -89,7 +89,7 @@ public enum HealthScore {
 
         // Who held the most while it was bad: minutes under pressure, slowed, or with a lot in swap.
         var culprits: [Culprit] = []
-        if overall > .ok || nowGrade > .ok {
+        do {
             let bad = recent.filter { $0.pressure >= MemoryStatus.Pressure.warning.rawValue || $0.swapIn >= MemoryAnalysis.thrashRate || $0.swap >= ram / 8 }
             let use = bad.count >= 5 ? bad : recent
             var sum: [String: (name: String, bytes: Double, away: Double, peak: UInt64)] = [:]
@@ -158,12 +158,114 @@ public enum HealthScore {
         if busy > 0 { text += ", over 70% for \(duration(busy))" }
 
         var culprits: [Culprit] = []
-        if overall > .ok || nowGrade > .ok {
-            culprits = shares.filter { $0.average >= 5 }.sorted { $0.average > $1.average }.prefix(3).map {
+        do {
+            culprits = shares.filter { $0.average >= 2 }.sorted { $0.average > $1.average }.prefix(3).map {
                 Culprit(key: $0.key, name: $0.name, detail: "\(pct($0.average)) of the Mac's \(what) on average")
             }
         }
         return Verdict(now: nowGrade, nowText: nowText, overall: overall, overallText: sentence([text]), span: span, culprits: culprits)
+    }
+
+    // MARK: Scores out of 100
+
+    /// The time the score covers, picked above the rings.
+    public enum Span: Int, CaseIterable, Identifiable, Sendable {
+        case now, day, week, month
+        public var id: Int { rawValue }
+        public var label: String { ["Now", "24 h", "7 days", "30 days"][rawValue] }
+        public var hours: Int { [0, 24, 24 * 7, 24 * 30][rawValue] }
+        public var seconds: TimeInterval { Double(hours) * 3600 }
+    }
+
+    /// One ring: a score out of 100 (100 is fine), its grade, a line on what it is made of, and
+    /// the programs behind it. `score` is nil when there is not enough history for the span.
+    public struct Ring: Equatable, Sendable {
+        public var score: Int?
+        public var grade: Grade
+        public var summary: String
+        public var culprits: [Culprit]
+    }
+
+    /// 80 and up is OK, 50 to 79 Strained, under 50 Poor.
+    public static func grade(_ score: Int) -> Grade { score >= 80 ? .ok : score >= 50 ? .strained : .poor }
+
+    /// One minute of memory, out of 100: swap held costs up to 30 points (from a sixteenth of
+    /// RAM to half of it); pressure caps it at 50, critical at 20, reading back from swap at 25.
+    public static func memoryScore(pressure: Int, swap: UInt64, swapIn: Double, ram: UInt64) -> Double {
+        let lo = Double(ram) / 16, hi = Double(ram) / 2
+        var s = 100 - 30 * min(max((Double(swap) - lo) / (hi - lo), 0), 1)
+        if pressure >= MemoryStatus.Pressure.warning.rawValue { s = min(s, 50) }
+        if pressure >= MemoryStatus.Pressure.critical.rawValue { s = min(s, 20) }
+        if swapIn >= MemoryAnalysis.thrashRate { s = min(s, 25) }
+        return s
+    }
+
+    /// One reading of load (percent of the whole Mac), out of 100: full marks to 30% busy,
+    /// then down to 20 at flat out.
+    public static func loadScore(_ percent: Double) -> Double {
+        percent <= 30 ? 100 : max(100 - (percent - 30) / 70 * 80, 20)
+    }
+
+    /// Many readings to one score: the worst tenth counts for more than the average, so an
+    /// afternoon of swapping shows in a day that was otherwise fine.
+    public static func combine(_ scores: [Double]) -> Int? {
+        guard !scores.isEmpty else { return nil }
+        let mean = scores.reduce(0, +) / Double(scores.count)
+        let worst = scores.sorted().prefix(max(scores.count / 10, 1))
+        let low = worst.reduce(0, +) / Double(worst.count)
+        return Int((0.4 * mean + 0.6 * low).rounded())
+    }
+
+    /// Memory now or over `span`. `nowApps`: the largest apps this moment, for Now.
+    public static func memoryRing(points: [MemoryHistory.Point], current m: MemoryStatus, span: Span,
+                                  nowApps: [MemoryHistory.App] = [], at now: Date) -> Ring {
+        let gb = ReportDocument.bytes
+        let ram = max(m.total, 1)
+        if span == .now {
+            let v = memory(points: points, current: m, at: now, window: 3600)
+            let reading = MemoryAnalysis.traffic(points, seconds: 300, at: now)
+            let score = Int(memoryScore(pressure: m.pressure.rawValue, swap: m.swapUsed,
+                                        swapIn: reading.minutes >= 3 ? reading.outOf : 0, ram: ram).rounded())
+            let apps = nowApps.filter { $0.bytes >= 512 << 20 }.sorted { $0.bytes > $1.bytes }.prefix(3).map { a in
+                Culprit(key: a.key, name: a.name, detail: gb(a.bytes) + ((a.outOfRAM ?? 0) >= 256 << 20 ? ", \(gb(a.outOfRAM ?? 0)) of it compressed or in swap" : ""))
+            }
+            return Ring(score: score, grade: grade(score), summary: v.nowText, culprits: apps)
+        }
+        let start = Int(now.timeIntervalSince1970 - span.seconds)
+        let recent = points.filter { $0.t >= start }
+        let v = memory(points: points, current: m, at: now, window: span.seconds)
+        guard recent.count >= 30, var score = combine(recent.map {
+            memoryScore(pressure: $0.pressure, swap: $0.swap, swapIn: $0.swapIn, ram: ram)
+        }) else {
+            return Ring(score: nil, grade: .ok, summary: "Not enough history yet", culprits: [])
+        }
+        // A program that shot up past what the Mac holds is never an OK day.
+        if !MemoryAnalysis.spikes(recent, ram: ram, window: span.seconds, at: now).isEmpty { score = min(score, 79) }
+        return Ring(score: score, grade: grade(score), summary: v.overallText, culprits: v.culprits)
+    }
+
+    /// CPU or graphics over `span`, from hourly readings (percent of the whole Mac, nil where
+    /// the app was not running), or right now from `nowPercent`.
+    public static func loadRing(what: String, span: Span, nowPercent: Double?, hourly: [Double?], shares: [Share]) -> Ring {
+        let pct: (Double) -> String = { "\(Int($0.rounded()))%" }
+        let top = shares.filter { $0.average >= 2 }.sorted { $0.average > $1.average }.prefix(3).map {
+            Culprit(key: $0.key, name: $0.name, detail: "\(pct($0.average)) of the Mac's \(what)\(span == .now ? "" : " on average")")
+        }
+        if span == .now {
+            guard let n = nowPercent else { return Ring(score: nil, grade: .ok, summary: "Not read yet", culprits: []) }
+            let score = Int(loadScore(n).rounded())
+            return Ring(score: score, grade: grade(score), summary: n >= 80 ? "\(pct(n)) busy: close to flat out" : "\(pct(n)) busy", culprits: top)
+        }
+        let read = hourly.compactMap { $0 }
+        guard read.count >= 3, let score = combine(read.map(loadScore)) else {
+            return Ring(score: nil, grade: .ok, summary: "Not enough history yet", culprits: [])
+        }
+        let avg = read.reduce(0, +) / Double(read.count)
+        let busiest = read.max() ?? 0
+        var text = "Average \(pct(avg)), busiest hour \(pct(busiest))"
+        let hot = read.filter { $0 >= 70 }.count
+        if hot > 0 { text += ", \(hot) hour\(hot == 1 ? "" : "s") over 70%" }
+        return Ring(score: score, grade: grade(score), summary: text, culprits: top)
     }
 
     // MARK: Words

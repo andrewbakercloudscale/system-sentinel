@@ -2,97 +2,174 @@ import SentinelCore
 import SwiftUI
 
 extension Model {
-    /// Memory, CPU and graphics: graded now and over time, with who is behind a bad grade.
-    /// Worked out at most every 30 seconds: the memory part reads a day of minutes.
-    func healthScores() -> (memory: HealthScore.Verdict?, cpu: HealthScore.Verdict, gpu: HealthScore.Verdict?) {
-        memo.value("healthScores", ttl: 30) {
+    /// Memory, CPU and graphics as scores out of 100 for `span`, with who is behind each.
+    /// Worked out at most every 30 seconds per span: the longer spans read a month of minutes.
+    func healthRings(_ span: HealthScore.Span) -> (memory: HealthScore.Ring?, cpu: HealthScore.Ring, gpu: HealthScore.Ring?) {
+        memo.value("healthRings-\(span.rawValue)", ttl: 30) {
             let now = Date()
             let c = max(cores, 1)
-            let mem = memory.map { HealthScore.memory(points: memoryHistory.points, current: $0, at: now) }
-
-            let usage = sentinel.recentUsage
-            let covered = usage.coverageHourly(at: now, hours: 6)
-            let minutes = zip(usage.totalHourly(at: now, hours: 6), covered).map { v, cov in cov > 0 ? v / c : nil }
-            let shares = usage.summaries(at: now, hours: 6, group: Model.appKey, name: Model.appName)
-                .map { HealthScore.Share(key: $0.key, name: $0.name, average: $0.average / c) }
-            let cpu = HealthScore.load(what: "CPU", minutes: minutes, nowPercent: machineLoad, shares: shares, span: "6 h")
-
-            var gpuVerdict: HealthScore.Verdict?
-            if let g = gpu {
-                var byApp: [String: (name: String, share: Double)] = [:]
-                for (pid, share) in gpuShares {
-                    guard let s = sample(pid: pid) else { continue }
-                    let key = Model.appKey(s.path)
-                    byApp[key, default: (Model.appName(key), 0)].share += share
-                }
-                gpuVerdict = HealthScore.load(what: "graphics", minutes: gpuHistory.map { Optional($0.busy) }, nowPercent: g,
-                                              shares: byApp.map { .init(key: $0.key, name: $0.value.name, average: $0.value.share) }, span: "hour")
+            let mem = memory.map {
+                HealthScore.memoryRing(points: memoryHistory.points, current: $0, span: span,
+                                       nowApps: memoryApps.map { .init(key: $0.key, name: $0.name, bytes: $0.bytes, outOfRAM: $0.outOfRAM) },
+                                       at: now)
             }
-            return (mem, cpu, gpuVerdict)
+
+            // An hour counts when the app was running for at least 10 minutes of it.
+            func hourly(_ values: [Double], _ coverage: [Double], scale: Double) -> [Double?] {
+                zip(values, coverage).map { v, cov in cov >= 600 ? v / scale : nil }
+            }
+            let cpuShares: [HealthScore.Share]
+            let cpuHourly: [Double?]
+            if span == .now {
+                cpuShares = sentinel.recentUsage.summaries(at: now, buckets: 5, group: Model.appKey, name: Model.appName)
+                    .map { .init(key: $0.key, name: $0.name, average: $0.average / c) }
+                cpuHourly = []
+            } else {
+                let u = sentinel.dailyUsage
+                cpuShares = u.summaries(at: now, hours: span.hours, group: Model.appKey, name: Model.appName)
+                    .map { .init(key: $0.key, name: $0.name, average: $0.average / c) }
+                cpuHourly = hourly(u.totalHourly(at: now, hours: span.hours), u.coverageHourly(at: now, hours: span.hours), scale: c)
+            }
+            let cpu = HealthScore.loadRing(what: "CPU", span: span, nowPercent: machineLoad, hourly: cpuHourly, shares: cpuShares)
+
+            var gpuRing: HealthScore.Ring?
+            if let g = gpu {
+                let shares: [HealthScore.Share]
+                var gHourly: [Double?] = []
+                if span == .now {
+                    shares = gpuApps.map { .init(key: $0.key, name: $0.name, average: $0.cpu) }
+                } else {
+                    shares = gpuUsage.summaries(at: now, hours: span.hours, name: Model.appName)
+                        .filter { $0.key != DailyUsage.gpuBusyKey }
+                        .map { .init(key: $0.key, name: Model.memoryName($0.key), average: $0.average) }
+                    gHourly = hourly(gpuUsage.hourly(for: DailyUsage.gpuBusyKey, at: now, hours: span.hours),
+                                     gpuUsage.coverageHourly(at: now, hours: span.hours), scale: 1)
+                }
+                gpuRing = HealthScore.loadRing(what: "graphics", span: span, nowPercent: g, hourly: gHourly, shares: shares)
+            }
+            return (mem, cpu, gpuRing)
         }
     }
 }
 
-/// At the top of Overview, Memory and Processes: is the Mac fine now, and has it been fine
-/// over the day? "Pressure: Normal" alone hid an afternoon of swapping.
+/// At the top of Overview, Memory and Processes: a score out of 100 for memory, CPU and
+/// graphics, now or over 24 hours, 7 or 30 days. Click a ring for what is behind it.
+/// "Pressure: Normal" alone hid an afternoon of swapping.
 struct HealthStrip: View {
     @ObservedObject var model: Model
+    @State private var span: HealthScore.Span = .now
+    @State private var open: String?
+
+    private struct Item: Identifiable {
+        let id: String
+        let symbol: String
+        let ring: HealthScore.Ring
+        let tab: Tab?
+    }
 
     var body: some View {
-        let s = model.healthScores()
-        VStack(spacing: 6) {
-            if let m = s.memory { line("Memory", symbol: "memorychip.fill", m, tab: .memory) }
-            line("CPU", symbol: "cpu.fill", s.cpu, tab: .processes)
-            if let g = s.gpu { line("Graphics", symbol: "square.stack.3d.down.right.fill", g, tab: nil) }
+        let s = model.healthRings(span)
+        let items = [s.memory.map { Item(id: "Memory", symbol: "memorychip.fill", ring: $0, tab: .memory) },
+                     Item(id: "CPU", symbol: "cpu.fill", ring: s.cpu, tab: .processes),
+                     s.gpu.map { Item(id: "Graphics", symbol: "square.stack.3d.down.right.fill", ring: $0, tab: nil) }]
+            .compactMap { $0 }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Text("Health").font(.headline)
+                Spacer(minLength: 0)
+                Picker("", selection: $span) {
+                    ForEach(HealthScore.Span.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .tip("Score now, or over the last 24 hours, 7 days or 30 days")
+            }
+            HStack(spacing: 0) {
+                ForEach(items) { item in
+                    Button {
+                        withAnimation(.easeOut(duration: 0.15)) { open = open == item.id ? nil : item.id }
+                    } label: { ring(item) }
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity)
+                    .tip(open == item.id ? "Hide the details" : "What is behind the \(item.id) score")
+                }
+            }
+            if let id = open, let item = items.first(where: { $0.id == id }) {
+                details(item)
+            }
         }
-        .padding(10)
+        .padding(12)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
         .id("health")
     }
 
-    private func line(_ name: String, symbol: String, _ v: HealthScore.Verdict, tab: Tab?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Label(name, systemImage: symbol).font(.callout.weight(.bold)).foregroundStyle(Self.color(v.worst)).frame(width: 104, alignment: .leading)
-                chip("Now", v.now)
-                chip("Last \(v.span)", v.overall)
-                Spacer(minLength: 0)
-                if let tab, v.worst > .ok {
-                    Button { model.goTab = tab.title } label: {
-                        Label("See why", systemImage: "arrow.right.circle.fill").font(.callout.weight(.semibold)).foregroundStyle(Self.color(v.worst))
-                    }
-                    .buttonStyle(.plain)
-                    .tip("Open \(tab.title)")
-                }
+    private func ring(_ item: Item) -> some View {
+        let r = item.ring
+        let color = r.score == nil ? Color.secondary : Self.color(r.grade)
+        return VStack(spacing: 6) {
+            ZStack {
+                Circle().stroke(color.opacity(0.22), lineWidth: 8)
+                Circle().trim(from: 0, to: CGFloat(r.score ?? 0) / 100)
+                    .stroke(color, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Text(r.score.map(String.init) ?? "–")
+                    .font(.system(size: 24, weight: .bold, design: .rounded)).monospacedDigit()
             }
-            Text("\(v.nowText). Last \(v.span): \(v.overallText.prefix(1).lowercased() + v.overallText.dropFirst()).")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if !v.culprits.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(v.culprits) { c in
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Image(systemName: "arrow.turn.down.right").font(.callout).foregroundStyle(Self.color(v.worst))
-                            Text(c.name).font(.callout.weight(.semibold))
-                            Text(c.detail).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
-                        }
-                    }
-                }
+            .frame(width: 72, height: 72)
+            .overlay(Circle().stroke(Color.primary.opacity(open == item.id ? 0.5 : 0), lineWidth: 2).padding(-6))
+            HStack(spacing: 4) {
+                Image(systemName: item.symbol)
+                Text(item.id)
             }
+            .font(.callout.weight(.semibold))
+            .frame(height: 18)
+            Text(r.score == nil ? "No data yet" : r.grade.label)
+                .font(.callout.weight(.semibold)).foregroundStyle(color)
         }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
     }
 
-    private func chip(_ label: String, _ g: HealthScore.Grade) -> some View {
-        Text("\(label): \(g.label)")
-            .font(.callout.weight(.semibold)).foregroundStyle(.white)
-            .padding(.horizontal, 9).padding(.vertical, 3)
-            .background(Capsule().fill(Self.color(g).gradient))
-            .fixedSize()
+    private func details(_ item: Item) -> some View {
+        let r = item.ring
+        let color = Self.color(r.grade)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("\(item.id), \(span == .now ? "now" : "last \(span.label)")\(r.score.map { ": \($0) of 100" } ?? "")")
+                    .font(.callout.weight(.bold)).foregroundStyle(color)
+                Spacer(minLength: 0)
+                if let tab = item.tab {
+                    Button { model.goTab = tab.title } label: {
+                        Label("Open \(tab.title)", systemImage: "arrow.right.circle.fill").font(.callout.weight(.semibold)).foregroundStyle(color)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Text(r.summary.hasSuffix(".") ? r.summary : r.summary + ".")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if !r.culprits.isEmpty {
+                Text(r.grade > .ok ? "Most of it:" : "Using the most:").font(.callout.weight(.semibold)).padding(.top, 2)
+                ForEach(r.culprits) { c in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "arrow.turn.down.right").font(.callout).foregroundStyle(color)
+                        Text(c.name).font(.callout.weight(.semibold))
+                        Text(c.detail).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                    }
+                }
+            }
+            Text("Scores are out of 100: 80 and up is OK, 50 to 79 Strained, under 50 Poor.")
+                .font(.callout).foregroundStyle(.secondary).padding(.top, 2)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 9).fill(Self.color(r.grade).opacity(0.08)))
     }
 
     static func color(_ g: HealthScore.Grade) -> Color {
         switch g {
-        case .ok: return Color(hex: "#15803d")
-        case .strained: return Color(hex: "#d97706")
+        case .ok: return Color(light: "#15803d", dark: "#4ade80")
+        case .strained: return Color(light: "#c2410c", dark: "#fb923c")
         case .poor: return Theme.heat(100)
         }
     }

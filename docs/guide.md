@@ -398,10 +398,12 @@ cannot be added to a MacBook later.
 Memory pressure is what matters, not how full memory looks: macOS fills spare memory with
 caches on purpose. The tab shows:
 
-- **Now and over the day** (also at the top of Overview and Processes): memory, CPU and
-  graphics each graded **OK**, **Strained** or **Poor**, now and over the last 24 hours (6 for
-  CPU, 1 for graphics), with the programs that held the most while it was bad. "Pressure:
-  Normal" with a quarter of RAM in swap counts as Strained, and the Memory card turns amber.
+- **Health** (also at the top of Overview and Processes): three rings, Memory, CPU and
+  Graphics, each a score out of 100 (80 and up **OK**, 50 to 79 **Strained**, under 50
+  **Poor**). The toggle picks the time: **Now** (the default), **24 h**, **7 days** or
+  **30 days**. Click a ring for what it means, what used the most in that time, and a button
+  to that tab. A long stretch of swap or pressure, or one app jumping by many GB, pulls the
+  score down even if the rest of the time was fine.
 
 - **Memory:** pressure (Normal, Under pressure or Critical), used, compressed and swap.
 - **Memory and swap over time:** 1 hour, 6 hours, 24 hours or 7 days, and 14, 28 or 90 days

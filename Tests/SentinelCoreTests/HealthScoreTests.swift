@@ -77,6 +77,56 @@ final class HealthScoreTests: XCTestCase {
         XCTAssertEqual(calm.overall, .ok)
         XCTAssertEqual(calm.worst, .poor)
     }
+
+    // MARK: Rings
+
+    func testMemoryRingNowAndOverTheDay() {
+        let chrome = MemoryHistory.App(key: "chrome", name: "Google Chrome", bytes: 9 * GB, outOfRAM: 4 * GB)
+        // A day mostly fine, with two hours under pressure and 12 GB in swap.
+        let p = points(1440) { i in point(i, n: 1440, swap: i > 1200 && i < 1320 ? 12 * GB : 1 * GB,
+                                           pressure: i > 1200 && i < 1320 ? 1 : 0, apps: [chrome]) }
+        let quietNow = HealthScore.memoryRing(points: p, current: status(), span: .now,
+                                              nowApps: [chrome, .init(key: "x", name: "Tiny", bytes: 100 << 20)], at: now)
+        XCTAssertEqual(quietNow.score, 100)
+        XCTAssertEqual(quietNow.grade, .ok)
+        XCTAssertEqual(quietNow.culprits.map(\.name), ["Google Chrome"])
+        XCTAssertTrue(quietNow.culprits[0].detail.contains("compressed or in swap"))
+
+        let day = HealthScore.memoryRing(points: p, current: status(), span: .day, at: now)
+        XCTAssertEqual(day.grade, .strained, "score \(day.score ?? -1)")
+        XCTAssertEqual(day.culprits.first?.name, "Google Chrome")
+
+        // 7 days with only a day of history still scores; 10 minutes is too little for a day.
+        XCTAssertNotNil(HealthScore.memoryRing(points: p, current: status(), span: .week, at: now).score)
+        XCTAssertNil(HealthScore.memoryRing(points: points(10) { point($0, n: 10) }, current: status(), span: .day, at: now).score)
+    }
+
+    func testMemoryScoreSteps() {
+        let ram = 32 * GB
+        XCTAssertEqual(HealthScore.memoryScore(pressure: 0, swap: 0, swapIn: 0, ram: ram), 100)
+        XCTAssertEqual(HealthScore.memoryScore(pressure: 0, swap: 16 * GB, swapIn: 0, ram: ram), 70)
+        XCTAssertEqual(HealthScore.memoryScore(pressure: 1, swap: 0, swapIn: 0, ram: ram), 50)
+        XCTAssertEqual(HealthScore.memoryScore(pressure: 2, swap: 0, swapIn: 0, ram: ram), 20)
+        XCTAssertEqual(HealthScore.memoryScore(pressure: 0, swap: 0, swapIn: 8 * 1_048_576, ram: ram), 25)
+    }
+
+    func testLoadRing() {
+        let shares: [HealthScore.Share] = [.init(key: "a", name: "Xcode", average: 22), .init(key: "b", name: "Mail", average: 1)]
+        let now = HealthScore.loadRing(what: "CPU", span: .now, nowPercent: 90, hourly: [], shares: shares)
+        XCTAssertEqual(now.score, 31)
+        XCTAssertEqual(now.grade, .poor)
+        XCTAssertEqual(now.culprits.map(\.name), ["Xcode"])
+
+        let calmWeek = HealthScore.loadRing(what: "CPU", span: .week, nowPercent: 90, hourly: Array(repeating: 10, count: 100) + [nil], shares: shares)
+        XCTAssertEqual(calmWeek.score, 100)
+        XCTAssertEqual(calmWeek.summary, "Average 10%, busiest hour 10%")
+
+        let busyDay = HealthScore.loadRing(what: "CPU", span: .day, nowPercent: 5, hourly: Array(repeating: 80, count: 6) + Array(repeating: 10, count: 18), shares: [])
+        XCTAssertEqual(busyDay.grade, .strained, "score \(busyDay.score ?? -1)")
+        XCTAssertTrue(busyDay.summary.contains("6 hours over 70%"))
+
+        XCTAssertNil(HealthScore.loadRing(what: "CPU", span: .month, nowPercent: 5, hourly: [nil, 3], shares: []).score)
+    }
 }
 
 final class ChromeTasksTests: XCTestCase {
