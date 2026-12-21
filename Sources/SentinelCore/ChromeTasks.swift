@@ -193,7 +193,9 @@ public enum ChromeTasks {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tuning = root["performance_tuning"] as? [String: Any] else { return nil }
         let state = (tuning["high_efficiency_mode"] as? [String: Any])?["state"] as? Int
-        let level = (tuning["memory_saver_mode"] as? [String: Any])?["aggressiveness"] as? Int
+        // Chrome 159 keeps how hard it works next to the switch; older ones in memory_saver_mode.
+        let level = (tuning["high_efficiency_mode"] as? [String: Any])?["aggressiveness"] as? Int
+            ?? (tuning["memory_saver_mode"] as? [String: Any])?["aggressiveness"] as? Int
         guard let state else { return nil }
         return MemorySaver(on: state != 0, level: level)
     }

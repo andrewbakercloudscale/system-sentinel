@@ -203,6 +203,8 @@ final class ChromeTasksTests: XCTestCase {
         XCTAssertEqual(ChromeTasks.memorySaver(localState: on)?.levelName, "Balanced")
         let max = Data(#"{"performance_tuning":{"high_efficiency_mode":{"state":2},"memory_saver_mode":{"aggressiveness":2}}}"#.utf8)
         XCTAssertEqual(ChromeTasks.memorySaver(localState: max)?.levelName, "Maximum")
+        let now = Data(#"{"performance_tuning":{"high_efficiency_mode":{"aggressiveness":2,"state":2}}}"#.utf8)
+        XCTAssertEqual(ChromeTasks.memorySaver(localState: now)?.levelName, "Maximum")
         XCTAssertEqual(ChromeTasks.memorySaver(localState: Data(#"{"performance_tuning":{"high_efficiency_mode":{"state":0}}}"#.utf8))?.on, false)
         XCTAssertNil(ChromeTasks.memorySaver(localState: Data("{}".utf8)))
     }

@@ -248,7 +248,10 @@ enum ChromeTabs {
         let app = AXUIElementCreateApplication(browser)
         // Opening the Task Manager brings that Chrome forward: put back whatever was in front.
         let front = NSWorkspace.shared.frontmostApplication
-        defer { if let front, front.processIdentifier != browser { front.activate() } }
+        defer { if let front, front.processIdentifier != browser, front.processIdentifier != getpid() {
+            front.activate()
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(front.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        } }
         let wasOpen = taskWindow(app) != nil
         if !wasOpen {
             guard let item = taskManagerMenuItem(app) else { return .failure(.message("Chrome's Window menu has no Task Manager.")) }

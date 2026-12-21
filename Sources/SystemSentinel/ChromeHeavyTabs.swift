@@ -74,6 +74,11 @@ final class ChromeTabsStore: ObservableObject {
         let trusted = watch ? ChromeTabs.trusted : ChromeTabs.askTrust()
         if !trusted && watch { reading = false; return }
         needsAccess = !trusted
+        // Opening a Chrome's Task Manager brings that Chrome forward, which closes the panel
+        // under the icon. Note what was showing, so it comes back once the reading is done.
+        let panelWasOpen = !watch && NSApp.windows.contains { $0.isVisible && String(describing: type(of: $0)).contains("MenuBarExtra") }
+        let windowWasOpen = !watch && PopOut.isOpen
+        defer { if trusted, panelWasOpen || windowWasOpen { Self.comeBack(model, panel: panelWasOpen) } }
         var out: [ChromeReading] = []
         for b in ChromeTabs.instances() {
             if !trusted {
@@ -105,6 +110,18 @@ final class ChromeTabsStore: ObservableObject {
         readAt = Date()
         reading = false
         if !watch { checkGenuine(model) }
+    }
+
+    /// Puts System Sentinel back in front after a reading: the window, or the panel under the icon.
+    private static func comeBack(_ model: Model, panel: Bool) {
+        // macOS lets an app in front refuse to give way; through Accessibility it cannot.
+        NSApp.activate(ignoringOtherApps: true)
+        AXUIElementSetAttributeValue(AXUIElementCreateApplication(getpid()), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        if !panel { PopOut.show(model); return }
+        let open = NSApp.windows.contains { $0.isVisible && String(describing: type(of: $0)).contains("MenuBarExtra") }
+        if !open {
+            IconWatch.statusButton?.performClick(nil)
+        }
     }
 
     /// Without Accessibility: your Chrome's tabs by name (AppleScript, macOS asks once under
@@ -255,7 +272,14 @@ struct ChromeHeavyTabs: View {
             saverNote
             genuineNote
         }
-        .onAppear { if store.saver == nil { store.saver = ChromeTabs.memorySaver() } }
+        // Read again while showing, so a change made in Chrome's settings appears within seconds.
+        .task {
+            while !Task.isCancelled {
+                let now = ChromeTabs.memorySaver()
+                if now != store.saver { store.saver = now }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
     }
 
     /// Why the sizes are per process, not per tab, and the one switch that fixes it.
