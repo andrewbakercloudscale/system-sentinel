@@ -484,6 +484,13 @@ Messages and other apps' data, so those are left out. Grant it once in System Se
 Privacy & Security, Full Disk Access to measure everything and stop macOS asking about each
 folder.
 
+macOS applies the switch only when System Sentinel starts again, so after Open settings the
+banner offers **Reopen** (it asks first). Still blocked after reopening? The switch belongs to an
+older copy (signed differently): macOS keeps that entry, shows it on and greys the app out under
++, but does not apply it. Select System Sentinel in the list, click −, add it again with +,
+switch it on and Reopen. Deleting an app never removes its entry; − does. On managed Macs the
+privacy profile (`scripts/make-pppc.sh`) grants it by Developer ID and avoids all of this.
+
 ---
 
 ## Network

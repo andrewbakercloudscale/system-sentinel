@@ -99,6 +99,10 @@ final class Permissions: ObservableObject {
     func refresh() {
         lastRefresh = Date()
         let fda = Self.hasFullDiskAccess()
+        if fda, fdaOpened || fdaStale {
+            for k in ["perm.fdaOpened", "perm.fdaReopened"] { UserDefaults.standard.removeObject(forKey: k) }
+            fdaOpened = false
+        }
         var list: [Item] = [
             Item(id: "fda", title: "Full Disk Access",
                  why: "Measures the Trash, Mail, Messages and other apps' data, and stops macOS asking about Desktop, Documents and Downloads one folder at a time. Without it, Storage leaves those folders out.",
@@ -204,7 +208,46 @@ final class Permissions: ObservableObject {
         }
     }
 
-    func openFullDiskAccess() { Permissions.showFullDiskAccess() }
+    func openFullDiskAccess() {
+        UserDefaults.standard.set(true, forKey: "perm.fdaOpened")
+        fdaOpened = true
+        Permissions.showFullDiskAccess()
+    }
+
+    /// Full Disk Access was opened from here once. macOS applies the switch only when the app
+    /// next starts, so until then the banner offers Reopen instead of sending you back.
+    @Published var fdaOpened = UserDefaults.standard.bool(forKey: "perm.fdaOpened")
+
+    /// Reopened for Full Disk Access and still blocked: the switch in System Settings belongs
+    /// to an older copy (one signed differently, or before it was notarised). macOS keeps that
+    /// entry, shows it as on, and greys the app out under +, but does not apply it to this copy.
+    /// Removing the entry with - and adding the app again with + makes a new one that matches.
+    var fdaStale: Bool { UserDefaults.standard.bool(forKey: "perm.fdaReopened") }
+
+    static let staleAdvice = "Still blocked after reopening, so the switch belongs to an older copy of System Sentinel. In Full Disk Access select System Sentinel, click − to remove it, then + to add it again from Applications, switch it on and click Reopen."
+
+    /// Quits and opens System Sentinel again, so a Full Disk Access switch takes effect. A
+    /// detached shell waits for this process to end, then opens the app; quitting removes the
+    /// crash marker, so the watchdog does not open a second copy.
+    static func reopen() {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "while /bin/kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do /bin/sleep 0.3; done; /usr/bin/open \"$0\"",
+                       Bundle.main.bundlePath]
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return }
+        UserDefaults.standard.set(true, forKey: "perm.fdaReopened")
+        NSApplication.shared.terminate(nil)
+    }
+
+    static func confirmReopen() {
+        Confirm.ask("Reopen System Sentinel?", "macOS turns on Full Disk Access for an app only when it starts again.",
+                    symbol: "arrow.clockwise.circle.fill",
+                    points: ["Switch System Sentinel on in Full Disk Access first.", "It quits, saves its history and opens again in a few seconds."],
+                    undo: "Nothing to undo: it opens again by itself.", button: "Reopen") { reopen() }
+    }
 
     /// How notifications appear: banners, alerts, or only in Notification Centre.
     @Published var alertStyle: UNAlertStyle?
@@ -233,7 +276,7 @@ final class Permissions: ObservableObject {
         case "fda":
             let ok = Permissions.hasFullDiskAccess()
             tested[item.id] = ok ? (true, "Read the Trash and Safari's folder: access works.")
-                                 : (false, "Still blocked. Turn System Sentinel on in Full Disk Access, then quit and reopen it.")
+                                 : (false, fdaStale ? Self.staleAdvice : "Still blocked. Turn System Sentinel on in Full Disk Access, then click Reopen: macOS applies it only when the app starts again.")
         case "location":
             // Location only matters for reading the Wi-Fi name, so test exactly that.
             let state = locationState
@@ -268,7 +311,11 @@ final class Permissions: ObservableObject {
     /// Opens System Settings at the Full Disk Access list, in front. System Sentinel is already
     /// in that list (it looked for its access at launch), so turning on its switch is all it takes.
     static func showFullDiskAccess() {
-        showSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+        let url = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+        showSettings(url)
+        // Seen on a work Mac: System Settings opened at Privacy & Security, not the list.
+        // Asked again once it is up, it goes to the list; already there, nothing changes.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { NSWorkspace.shared.open(URL(string: url)!) }
     }
 
     /// System Sentinel's own page in Notifications settings.
@@ -416,12 +463,17 @@ struct PermissionsBanner: View {
 
     var body: some View {
         let missing = permissions.missing
+        // Only Full Disk Access left, and its settings were opened: the switch is probably on
+        // already, waiting for the app to start again. Sending you back there again is the loop.
+        let waiting = permissions.fdaOpened && missing.map(\.id) == ["fda"]
         HStack(spacing: 12) {
             Image(systemName: "checkmark.shield.fill").font(.system(size: 24, weight: .semibold)).foregroundStyle(.white)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Finish setting up: \(missing.count) permission\(missing.count == 1 ? "" : "s") to go").font(.headline).foregroundStyle(.white)
-                Text("Grant them once now so macOS does not interrupt you later: \(missing.map(\.title).joined(separator: ", ")).")
-                    .font(.caption).foregroundStyle(.white.opacity(0.92)).lineLimit(2)
+                Text(waiting ? (permissions.fdaStale ? Permissions.staleAdvice
+                                                     : "Switched System Sentinel on in Full Disk Access? macOS applies it only when System Sentinel opens again: click Reopen.")
+                             : "Grant them once now so macOS does not interrupt you later: \(missing.map(\.title).joined(separator: ", ")).")
+                    .font(.caption).foregroundStyle(.white.opacity(0.92)).lineLimit(waiting ? 4 : 2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 6)
             Button { permissions.dismissed = true } label: {
@@ -439,14 +491,33 @@ struct PermissionsBanner: View {
             }
             .buttonStyle(.plain)
             .tip("Every permission on one screen: what each is for, and which are allowed")
-            Button { permissions.requestAll() } label: {
-                Label("Grant all", systemImage: "hand.raised.fill")
-                    .font(.callout.weight(.semibold)).foregroundStyle(tint)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(Capsule().fill(.white))
+            if waiting {
+                Button { permissions.openFullDiskAccess() } label: {
+                    Label("Open settings", systemImage: "gearshape")
+                        .font(.callout.weight(.medium)).foregroundStyle(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(Capsule().strokeBorder(.white.opacity(0.8), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .tip("Open Full Disk Access in System Settings, to check System Sentinel's switch is on")
+                Button { Permissions.confirmReopen() } label: {
+                    Label("Reopen", systemImage: "arrow.clockwise")
+                        .font(.callout.weight(.semibold)).foregroundStyle(tint)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Capsule().fill(.white))
+                }
+                .buttonStyle(.plain)
+                .tip("Quit and open System Sentinel again, so macOS applies Full Disk Access. Asks first")
+            } else {
+                Button { permissions.requestAll() } label: {
+                    Label("Grant all", systemImage: "hand.raised.fill")
+                        .font(.callout.weight(.semibold)).foregroundStyle(tint)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Capsule().fill(.white))
+                }
+                .buttonStyle(.plain)
+                .tip("Ask macOS for each missing permission in turn, then open Full Disk Access in System Settings")
             }
-            .buttonStyle(.plain)
-            .tip("Ask macOS for each missing permission in turn, then open Full Disk Access in System Settings")
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .background(RoundedRectangle(cornerRadius: 10).fill(tint))
@@ -475,6 +546,10 @@ struct PermissionsCard: View {
                     Spacer(minLength: 8)
                     if p.state != .granted {
                         Button(p.state == .denied || p.id == "fda" ? "Open settings" : "Allow") { permissions.request(p) }
+                        if p.id == "fda", permissions.fdaOpened {
+                            Button("Reopen") { Permissions.confirmReopen() }
+                                .tip("Switched on already? macOS applies Full Disk Access when System Sentinel opens again. Asks first")
+                        }
                     }
                     Button("Test") { permissions.test(p) }
                         .tip(p.id == "notifications" ? "Sends a test notification." : "Checks that the permission works now.")
@@ -590,7 +665,13 @@ struct PermissionsSheet: View {
             case .denied:
                 Button(p.id == "fda" ? "Open Settings" : "Fix in Settings") { permissions.request(p) }
             case .notAsked:
-                Button(p.id == "fda" ? "Open Settings" : "Allow") { permissions.request(p) }
+                HStack(spacing: 6) {
+                    Button(p.id == "fda" ? "Open Settings" : "Allow") { permissions.request(p) }
+                    if p.id == "fda", permissions.fdaOpened {
+                        Button("Reopen") { Permissions.confirmReopen() }
+                            .tip("Switched on already? macOS applies Full Disk Access when System Sentinel opens again. Asks first")
+                    }
+                }
             case .unknown:
                 Button("Allow") { permissions.request(p) }
                     .tip("macOS can only say once the app is running; Allow opens it in the background and asks")
