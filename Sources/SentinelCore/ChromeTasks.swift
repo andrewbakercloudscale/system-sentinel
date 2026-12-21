@@ -94,7 +94,10 @@ public enum ChromeTasks {
                 let tail = String(t.title[r.upperBound...])
                 let head = String(t.title[..<r.lowerBound])
                 let lower = tail.lowercased()
-                if let b = bytes(tail), head.lowercased().hasSuffix("memory usage") {
+                // "Inactive tab - 89.4 MB freed up": asleep, and how much that gave back.
+                if lower.hasSuffix(" freed up"), bytes(String(tail.dropLast(" freed up".count))) != nil {
+                    t.title = head; changed = true
+                } else if let b = bytes(tail), head.lowercased().hasSuffix("memory usage") {
                     t.bytes = b
                     t.title = String(head.dropLast("memory usage".count)).trimmingSuffix(sep)
                     changed = true
@@ -150,7 +153,8 @@ public enum ChromeTasks {
     public static func heavy(_ tasks: [Task], footprint: (Int32) -> UInt64?) -> [Heavy] {
         var order: [Int32] = []
         var byPid: [Int32: Heavy] = [:]
-        for t in tasks where t.kind != .other {
+        // Chrome's own pages framed inside a tab (the New Tab page's parts) are not the person's.
+        for t in tasks where t.kind != .other && !(t.kind == .subframe && (t.title.hasPrefix("chrome-untrusted://") || t.title.hasPrefix("chrome://"))) {
             if var h = byPid[t.pid] {
                 if !h.titles.contains(t.title) { h.titles.append(t.title) }
                 // A tab wins over the frames inside it when they share a process.

@@ -165,6 +165,16 @@ final class ChromeTasksTests: XCTestCase {
         XCTAssertTrue(c.crashed)
         XCTAssertEqual(ChromeTasks.stripTab("Admin · Weekly Allowance"), ChromeTasks.StripTab(title: "Admin · Weekly Allowance"))
         XCTAssertTrue(ChromeTasks.stripTab("YouTube - Audio playing").audio)
+        let i = ChromeTasks.stripTab("Admin · Weekly Allowance - Inactive tab - 89.4 MB freed up")
+        XCTAssertEqual(i.title, "Admin · Weekly Allowance")
+        XCTAssertTrue(i.asleep)
+    }
+
+    func testChromesOwnSubframesAreLeftOut() {
+        let t = ChromeTasks.parse(rows: [["Tab: New tab", "40 MB", "0", "0", "44969"],
+                                         ["Subframe: chrome-untrusted://new-tab-page/", "", "", "", ""],
+                                         ["Subframe: https://ads.example", "", "", "", ""]])
+        XCTAssertEqual(ChromeTasks.heavy(t) { _ in nil }.first?.titles, ["New tab", "https://ads.example"])
     }
 
     func testBytes() {
