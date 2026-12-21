@@ -172,9 +172,9 @@ struct HealthStrip: View {
             if item.id == "Memory", ChromeTabs.isRunning, r.culprits.contains(where: { $0.name.contains("Chrome") }) || model.memoryApps.contains(where: { $0.name.contains("Chrome") && $0.bytes >= 1 << 30 }) {
                 Button { withAnimation(.easeOut(duration: 0.15)) { showTabs.toggle() } } label: {
                     Label(showTabs ? "Hide Chrome's tabs" : "Which Chrome tabs?", systemImage: showTabs ? "chevron.up.circle.fill" : "rectangle.on.rectangle")
-                        .font(.callout.weight(.semibold)).foregroundStyle(color)
+                        .font(.callout.weight(.semibold))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.bordered).tint(color)
                 .padding(.top, 4)
                 .tip("Every tab in every Chrome, the heavy ones first, with Show, Sleep and Close")
                 if showTabs { ChromeHeavyTabs(model: model).padding(.top, 2) }

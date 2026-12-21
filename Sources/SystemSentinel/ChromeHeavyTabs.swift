@@ -74,6 +74,11 @@ final class ChromeTabsStore: ObservableObject {
         var out: [ChromeReading] = []
         for b in ChromeTabs.instances() {
             let strip = ChromeTabs.stripTabs(b.pid)
+            // Nothing alive to measure: opening its Task Manager would only bring that Chrome forward.
+            if !strip.isEmpty, strip.allSatisfy(\.crashed) {
+                out.append(ChromeReading(browser: b, heavy: [], strip: strip))
+                continue
+            }
             switch await ChromeTabs.readTaskManager(b.pid) {
             case .success(let tasks):
                 var heavy = ChromeTasks.heavy(tasks) { MemoryStatus.footprint($0) }
@@ -239,6 +244,9 @@ struct ChromeHeavyTabs: View {
                 Text("Chrome's Task Manager did not say which tab \(r.unnamed.count == 1 ? "its page process serves" : "\(r.unnamed.count) of its page processes serve") (it calls them just \"Renderer\"). Together they hold \(gb(r.unnamedBytes)); the largest \(r.unnamed.prefix(3).map { gb($0.bytes) }.joined(separator: ", ")). The tabs below without a size are among them.")
                     .font(.callout.weight(.semibold)).foregroundStyle(r.unnamedBytes >= ChromeTasks.heavyBytes ? Theme.heat(100) : Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            } else if !r.strip.isEmpty, r.strip.allSatisfy(\.crashed) {
+                Text("\(r.strip.count == 1 ? "Its only tab has" : "All \(r.strip.count) of its tabs have") crashed (Chrome shows \"Aw, Snap!\"), so \(r.strip.count == 1 ? "it holds" : "they hold") no memory. This happened before the reading, not because of it. Reload in that window to bring \(r.strip.count == 1 ? "it" : "them") back\(r.browser.own ? "" : ", or quit the program that started this Chrome").")
+                    .font(.callout.weight(.semibold)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else if r.loadedTabs == 0 && !r.strip.isEmpty {
                 Text("None of \(r.strip.count == 1 ? "its tab" : "its \(r.strip.count) tabs") is loaded right now, so they hold no memory. What this Chrome holds is its own browser, graphics and helper processes.")
                     .font(.callout.weight(.semibold)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
