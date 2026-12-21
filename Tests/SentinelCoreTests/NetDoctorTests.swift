@@ -83,6 +83,11 @@ final class NetDoctorTests: XCTestCase {
         XCTAssertTrue(lines[0].hasSuffix("failed after 3 ms"), lines[0])
         XCTAssertTrue(lines[1].hasSuffix("no answer after 6.0 s (timed out)"), lines[1])
         XCTAssertEqual(DNSHistory.describe(f, limit: 1).last, "and 1 earlier")
+        let table = DNSHistory.table(f)
+        XCTAssertEqual(table.columns, ["When", "Result", "Cause", "DNS servers"])
+        XCTAssertEqual(table.rows.map { $0[1] }, ["✗ Failed after 3 ms", "✗ Timed out after 6.0 s"])
+        XCTAssertEqual(table.rows[0][3], "not recorded")
+        XCTAssertEqual(DNSHistory.table(f, limit: 1).rows.last?.first, "and 1 earlier")
     }
 
     func testFailedLookupNamesWhatEachServerSaid() {
@@ -198,6 +203,13 @@ final class NetDoctorTests: XCTestCase {
                    "net-dns-flaky", "net-bufferbloat", "net-slowline", "net-inspection", "net-hotspot"] {
             XCTAssertTrue(ids.contains(id), id)
         }
+        XCTAssertEqual(list.first { $0.id == "net-dns-flaky" }?.title, "DNS failed 12 times in the last day")
+        XCTAssertEqual(list.first { $0.id == "net-dns-flaky" }?.tables.first?.rows.count, 12, "one row a lookup, no \"and 0 earlier\"")
+        var down = DNSHistory()
+        for i in 0..<5 { down.record(ok: false, ms: 80, at: now.addingTimeInterval(Double(-i * 60)), offline: true) }
+        let quiet = NetworkAnalysis.doctorInsights(dns: d, history: down, speed: nil, inspection: nil, tools: tools,
+                                                   link: NetworkLink(interface: "en0", gateway: "172.20.10.1"), hotspotUsed: nil, hotspotSince: nil, hotspotApps: [], at: now)
+        XCTAssertFalse(quiet.map(\.id).contains("net-dns-flaky"), "the network being down is not a DNS problem")
         let hosts = list.first { $0.id == "net-hosts" }!
         XCTAssertTrue(hosts.title.contains("git.corp") && !hosts.title.contains("anthropic"), "loopback redirects are left out")
         let hotspot = list.first { $0.id == "net-hotspot" }!

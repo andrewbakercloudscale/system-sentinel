@@ -219,6 +219,24 @@ public struct DNSHistory: Codable, Equatable, Sendable {
         return lines
     }
 
+    /// The failed lookups as a table, newest first: when, what happened, why, which servers.
+    public static func table(_ failed: [Point], limit: Int = 15, title: String = "Failed lookups, newest first") -> InsightTable {
+        var rows = failed.prefix(limit).map { p -> [String] in
+            let at = Date(timeIntervalSince1970: TimeInterval(p.t)).formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
+            let result: String
+            if let ms = p.ms {
+                result = ms >= 5000 ? "✗ Timed out after \(String(format: "%.1f", Double(ms) / 1000)) s" : "✗ Failed after \(ms) ms"
+            } else {
+                result = "✗ No answer"
+            }
+            let cause = p.offline == true ? "! Network down" : p.ms == nil ? "Not recorded" : "DNS"
+            let servers = p.servers.map { $0.isEmpty ? "none" : $0.joined(separator: "; ") } ?? "not recorded"
+            return [at, result, cause, servers]
+        }
+        if failed.count > limit { rows.append(["and \(failed.count - limit) earlier", "", "", ""]) }
+        return InsightTable(title: title, columns: ["When", "Result", "Cause", "DNS servers"], rows: rows)
+    }
+
     /// Slow means over a second: a page visibly waits.
     public func slow(since: Date) -> Int {
         points.filter { $0.t >= Int(since.timeIntervalSince1970) && $0.ok && ($0.ms ?? 0) >= 1000 }.count
@@ -503,13 +521,17 @@ extension NetworkAnalysis {
             }
         }
         let day = now.addingTimeInterval(-86_400)
-        let fails = history.failures(since: day)
+        // A lookup that failed while the internet did not answer either is the network being
+        // down, not DNS: counted apart, so a train ride or a closed lid does not blame DNS.
+        let failedPoints = history.failed(since: day)
+        let down = failedPoints.filter { $0.offline == true }.count
+        let fails = failedPoints.count - down
         if fails >= 3 {
             var x = Insight(id: "net-dns-flaky", tone: fails >= 10 ? .warning : .info, symbol: "waveform.path.badge.minus",
-                            title: "DNS failed \(fails) times in the last day",
+                            title: "DNS failed \(fails) times in the last day" + (down > 0 ? ", and \(down) more while the network was down" : ""),
                             detail: "Lookups that fail now and then are why a page sometimes will not load and then does on reload. The DNS chart below shows when.")
-            x.why = "System Sentinel looks up \(DNSHistory.probeName) every few minutes through the Mac's own resolver, as a browser would. These failed:\n"
-                + DNSHistory.describe(history.failed(since: day)).map { "• " + $0 }.joined(separator: "\n")
+            x.why = "System Sentinel looks up \(DNSHistory.probeName) every few minutes through the Mac's own resolver, as a browser would. The table lists the ones that failed."
+            x.tables = [DNSHistory.table(failedPoints)]
             out.append(x)
         }
         if let s = speed, now.timeIntervalSince(s.at) < 86_400 {

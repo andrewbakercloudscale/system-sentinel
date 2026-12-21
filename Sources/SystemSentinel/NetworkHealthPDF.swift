@@ -439,8 +439,7 @@ enum NetworkHealthPDF {
                 ["Slowest 5%", times.isEmpty ? "–" : "\(times[min(times.count - 1, Int(Double(times.count) * 0.95))]) ms"],
             ]))
             if !failed.isEmpty {
-                table(InsightTable(title: "Failed lookups, newest first", columns: ["What happened"],
-                                   rows: DNSHistory.describe(failed, limit: 15).map { [$0] }))
+                table(DNSHistory.table(failed))
             }
 
             // Speed and HTTPS
