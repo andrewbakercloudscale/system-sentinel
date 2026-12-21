@@ -333,7 +333,8 @@ The packet capture helper makes no connections. It only listens, for the length 
 - Follow `docs/ROLLOUT.md`.
 - Deploy `System-Sentinel-VERSION.pkg` from the GitHub release through MDM, with the profile above.
 - Pre-approve the privacy prompts with the profile `scripts/make-pppc.sh` writes. It is tied
-  to the publisher's signature. It never approves Terminal.
+  to the publisher's signature. It never approves Terminal. Add `--accessibility` so the Chrome
+  tabs card can say which tab holds what memory.
 - To keep GitHub out of the path entirely, serve updates from your own bucket, build the app
   yourself or on each Mac, and sign it with your own certificate: `docs/SELF-HOSTING.md`.
 - Releases from 1.0.14 on are signed with "Developer ID Application: Andrew Baker (6FFVAKTKNB)"

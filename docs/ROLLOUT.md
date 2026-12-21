@@ -34,7 +34,10 @@ similar). Settings are explained in `docs/ENTERPRISE.md`, signing in `docs/SIGNI
       the release's app. It writes `dist/SystemSentinel-Privacy.mobileconfig`, which
       pre-approves Apple Events to Finder (empty the Trash), Google Chrome (its tab list) and
       System Events (bring a Chrome tab forward). Add `--full-disk-access` only if people need
-      Storage to size every folder. It never approves Terminal. The profile names the app's
+      Storage to size every folder. Add `--accessibility` so the Chrome tabs card can say which
+      tab holds what memory (it reads Chrome's own Task Manager); without it people see their
+      tabs by name and Chrome's page processes by size, but not which is which, and a work Mac
+      often blocks them from turning it on themselves. It never approves Terminal. The profile names the app's
       signature (Team ID `6FFVAKTKNB`), so make it from a release of 1.0.14 or later.
 - [ ] **Fleet metrics profile (optional):** only if you run the fleet console in your own AWS
       account (`metrics/INSTALL-AWS.md`). `metrics/make-setup.sh` writes it. It sets the

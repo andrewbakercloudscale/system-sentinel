@@ -12,6 +12,9 @@ struct ChromeReading: Identifiable {
     var heavy: [ChromeTasks.Heavy]
     var strip: [ChromeTasks.StripTab]
     var problem: String?
+    /// Read without Accessibility: tab names from Chrome over AppleScript, sizes only per page
+    /// process, with no way to tell which process serves which tab.
+    var limited = false
     /// Page processes of this Chrome that its Task Manager did not name (it shows some only as
     /// "Renderer"), largest first, by this Mac's own measure.
     var unnamed: [(pid: Int32, bytes: UInt64)] = []
@@ -48,6 +51,8 @@ final class ChromeTabsStore: ObservableObject {
     @Published var readings: [ChromeReading]?
     @Published var reading = false
     @Published var problem: String?
+    /// Accessibility is off, so the reading is the limited one.
+    @Published var needsAccess = false
     @Published var note: String?
     @Published var readAt: Date?
     @Published var saver: ChromeTasks.MemorySaver?
@@ -66,13 +71,15 @@ final class ChromeTabsStore: ObservableObject {
         problem = nil
         if !watch { note = nil }
         saver = ChromeTabs.memorySaver()
-        if !watch, !ChromeTabs.askTrust() {
-            problem = ChromeTabs.axHelp
-            reading = false
-            return
-        }
+        let trusted = watch ? ChromeTabs.trusted : ChromeTabs.askTrust()
+        if !trusted && watch { reading = false; return }
+        needsAccess = !trusted
         var out: [ChromeReading] = []
         for b in ChromeTabs.instances() {
+            if !trusted {
+                out.append(limitedReading(b, model))
+                continue
+            }
             let strip = ChromeTabs.stripTabs(b.pid)
             // Nothing alive to measure: opening its Task Manager would only bring that Chrome forward.
             if !strip.isEmpty, strip.allSatisfy(\.crashed) {
@@ -98,6 +105,26 @@ final class ChromeTabsStore: ObservableObject {
         readAt = Date()
         reading = false
         if !watch { checkGenuine(model) }
+    }
+
+    /// Without Accessibility: your Chrome's tabs by name (AppleScript, macOS asks once under
+    /// Automation) and every page process by size, from this Mac's own process list.
+    private func limitedReading(_ b: ChromeInstance, _ model: Model) -> ChromeReading {
+        let pages = model.sentinel.latest
+            .filter { $0.path.contains("Renderer") && ProcessDetail.parent($0.pid) == b.pid }
+            .map { (pid: $0.pid, bytes: MemoryStatus.footprint($0.pid) ?? UInt64($0.rssKB) * 1024) }
+            .sorted { $0.bytes > $1.bytes }
+        var strip: [ChromeTasks.StripTab] = []
+        var problem: String?
+        if b.own {
+            switch ChromeTabs.list() {
+            case .success(let tabs): strip = tabs.map { ChromeTasks.StripTab(title: $0.title) }
+            case .failure(let e): problem = e.text
+            }
+        }
+        var r = ChromeReading(browser: b, heavy: [], strip: strip, problem: problem, unnamed: pages)
+        r.limited = true
+        return r
     }
 
     func forget(_ pid: Int32) {
@@ -216,6 +243,7 @@ struct ChromeHeavyTabs: View {
             if let p = store.problem {
                 Text(p).font(.callout).foregroundStyle(Theme.heat(100)).fixedSize(horizontal: false, vertical: true)
             }
+            if store.needsAccess { accessNote }
             if let n = store.note {
                 Label(n, systemImage: "moon.zzz.fill").font(.callout.weight(.semibold)).foregroundStyle(tint)
                     .fixedSize(horizontal: false, vertical: true)
@@ -230,6 +258,21 @@ struct ChromeHeavyTabs: View {
         .onAppear { if store.saver == nil { store.saver = ChromeTabs.memorySaver() } }
     }
 
+    /// Why the sizes are per process, not per tab, and the one switch that fixes it.
+    private var accessNote: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Which tab uses what needs Accessibility", systemImage: "lock.shield").font(.callout.weight(.bold)).foregroundStyle(amber)
+            Text("Chrome only says which tab uses what memory in its own Task Manager, and System Sentinel needs Accessibility to read it. Until then you see your tabs by name and Chrome's page processes by size, but not which is which. Turn System Sentinel on in the list, then press Read again. On a work Mac that blocks the switch, ask IT for the System Sentinel privacy profile.")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+            Button {
+                if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { NSWorkspace.shared.open(u) }
+            } label: { Label("Open Accessibility settings", systemImage: "gearshape") }
+                .buttonStyle(.bordered).tint(amber)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8).fill(amber.opacity(0.12)))
+    }
+
     @ViewBuilder
     private func section(_ r: ChromeReading, many: Bool) -> some View {
         let heavy = r.heavy.filter { $0.bytes >= ChromeTasks.heavyBytes }
@@ -240,6 +283,10 @@ struct ChromeHeavyTabs: View {
             }
             if let p = r.problem {
                 Text(p).font(.callout).foregroundStyle(Theme.heat(100)).fixedSize(horizontal: false, vertical: true)
+            } else if r.limited {
+                Text(r.unnamed.isEmpty ? "No page processes running." : "\(r.unnamed.count) page process\(r.unnamed.count == 1 ? "" : "es") hold\(r.unnamed.count == 1 ? "s" : "") \(gb(r.unnamedBytes)); the largest \(r.unnamed.prefix(3).map { gb($0.bytes) }.joined(separator: ", ")).\(r.browser.own ? "" : " Its tabs can only be named with Accessibility on.")")
+                    .font(.callout.weight(.semibold)).foregroundStyle(r.unnamedBytes >= ChromeTasks.heavyBytes ? Theme.heat(100) : Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if r.unnamedPages {
                 Text("Chrome's Task Manager did not say which tab \(r.unnamed.count == 1 ? "its page process serves" : "\(r.unnamed.count) of its page processes serve") (it calls them just \"Renderer\"). Together they hold \(gb(r.unnamedBytes)); the largest \(r.unnamed.prefix(3).map { gb($0.bytes) }.joined(separator: ", ")). The tabs below without a size are among them.")
                     .font(.callout.weight(.semibold)).foregroundStyle(r.unnamedBytes >= ChromeTasks.heavyBytes ? Theme.heat(100) : Color.secondary)
@@ -258,7 +305,7 @@ struct ChromeHeavyTabs: View {
             }
             ForEach(r.heavy.prefix(15)) { row($0, browser: r.browser) }
             if r.heavy.count > 15 { Text("and \(r.heavy.count - 15) smaller ones").font(.callout).foregroundStyle(.secondary) }
-            ForEach(Array(r.unlisted.enumerated()), id: \.offset) { _, t in unloadedRow(t, browser: r.browser, named: !r.unnamedPages) }
+            ForEach(Array(r.unlisted.enumerated()), id: \.offset) { _, t in unloadedRow(t, browser: r.browser, named: !r.unnamedPages && !r.limited) }
         }
     }
 

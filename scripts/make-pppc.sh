@@ -4,6 +4,7 @@
 #
 #   bash scripts/make-pppc.sh                               # build/System Sentinel.app
 #   bash scripts/make-pppc.sh "/Applications/System Sentinel.app" --full-disk-access
+#   bash scripts/make-pppc.sh --accessibility               # also name Chrome's tabs by memory
 #
 # Writes dist/SystemSentinel-Privacy.mobileconfig. Works with Developer ID builds (1.0.14 on: the
 # requirement names the Team ID) and with self-signed ones (it names the certificate). A profile
@@ -12,15 +13,19 @@
 # Approves Apple Events to Finder (empty the Trash), Google Chrome (its tabs) and System
 # Events (bring a Chrome tab forward). Never Terminal: approving it would let the app run any
 # shell command without anyone seeing a prompt. Full Disk Access only with --full-disk-access,
-# for the Storage tab to size folders the person has not opened yet.
+# for the Storage tab to size folders the person has not opened yet. Accessibility only with
+# --accessibility, for the Chrome tabs card to read Chrome's Task Manager (which tab holds what
+# memory) and its tab strip; without it people see tab names and process sizes, not which is which.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 APP="build/System Sentinel.app"
 FDA=0
+AX=0
 for a in "$@"; do
     case "$a" in
         --full-disk-access) FDA=1 ;;
+        --accessibility) AX=1 ;;
         *) APP="$a" ;;
     esac
 done
@@ -108,6 +113,19 @@ cat <<EOF
                 </array>
 EOF
 fi
+if [[ $AX == 1 ]]; then
+cat <<EOF
+                <key>Accessibility</key>
+                <array>
+                    <dict>
+                        <key>Identifier</key><string>$BUNDLE</string>
+                        <key>IdentifierType</key><string>bundleID</string>
+                        <key>CodeRequirement</key><string>$(xml "$REQ")</string>
+                        <key>Authorization</key><string>Allow</string>
+                    </dict>
+                </array>
+EOF
+fi
 cat <<EOF
             </dict>
         </dict>
@@ -120,3 +138,4 @@ plutil -lint -s "$OUT"
 echo "== $OUT"
 echo "   for: $REQ"
 [[ $FDA == 1 ]] && echo "   includes Full Disk Access" || true
+[[ $AX == 1 ]] && echo "   includes Accessibility (Chrome tabs by memory)" || true

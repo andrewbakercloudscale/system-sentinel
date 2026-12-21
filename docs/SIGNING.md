@@ -75,11 +75,13 @@ designated requirement, so Developer ID builds update to Developer ID builds.
 
 ## Privacy profile
 
-    bash scripts/make-pppc.sh [APP] [--full-disk-access]
+    bash scripts/make-pppc.sh [APP] [--full-disk-access] [--accessibility]
 
 writes `dist/SystemSentinel-Privacy.mobileconfig`, tied to the app's own signature: the Team
 ID from 1.0.14 on. A profile made from an older build does not match; make a new one. It
 approves Apple Events to Finder, Google Chrome and System Events, never Terminal.
+`--accessibility` also approves Accessibility, so the Chrome tabs card can read which tab holds
+what memory from Chrome's Task Manager.
 
 ## 4. Roll out
 

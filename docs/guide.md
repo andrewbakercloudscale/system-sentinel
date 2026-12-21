@@ -428,6 +428,11 @@ caches on purpose. The tab shows:
   - page processes Chrome's Task Manager did not name (it sometimes shows them only as
     "Renderer"), with how much they hold together, so the total is never hidden.
 
+  **Without Accessibility** (declined, or blocked on a work Mac) it still lists your tabs by
+  name (macOS asks once to let it talk to Chrome) and Chrome's page processes by size, but
+  cannot say which is which. **Open Accessibility settings** goes straight to the switch;
+  IT can turn it on for everyone with `scripts/make-pppc.sh --accessibility`.
+
   **Sleep** opens Chrome's Discards page, where **Urgent discard** on that tab's row frees its
   memory and keeps it in the tab strip; Chrome lets no other app do this itself. **Close…**
   asks first and keeps the tab's address under **Closed here**, with **Reopen** and

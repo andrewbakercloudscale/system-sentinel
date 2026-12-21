@@ -193,7 +193,7 @@ enum ChromeTabs {
 
     /// Brings that tab to the front, in whichever Chrome has it.
     static func show(browser: Int32, title: String) -> Result<Void, ChromeError> {
-        guard trusted else { return .failure(.message(axHelp)) }
+        guard trusted else { return byScript(title) { show($0) } }
         guard let (w, t) = tabButton(browser, title: title) else { return .failure(.message("That tab is no longer open.")) }
         AXUIElementPerformAction(t, kAXPressAction as CFString)
         AXUIElementPerformAction(w, kAXRaiseAction as CFString)
@@ -203,12 +203,22 @@ enum ChromeTabs {
 
     /// Closes that one tab with its own close button. Chrome and the other tabs keep running.
     static func close(browser: Int32, title: String) -> Result<Void, ChromeError> {
-        guard trusted else { return .failure(.message(axHelp)) }
+        guard trusted else { return byScript(title) { close($0) } }
         guard let (_, t) = tabButton(browser, title: title) else { return .failure(.message("That tab is no longer open.")) }
         guard let x = children(t).first(where: { string($0, kAXRoleAttribute) == "AXButton" }) else {
             return .failure(.message("Chrome did not offer a close button for that tab."))
         }
         return AXUIElementPerformAction(x, kAXPressAction as CFString) == .success ? .success(()) : .failure(.message("Chrome did not close the tab."))
+    }
+
+    /// Without Accessibility: the same, over AppleScript, which reaches your own Chrome only.
+    private static func byScript(_ title: String, _ act: (ChromeTab) -> Result<Void, ChromeError>) -> Result<Void, ChromeError> {
+        switch list() {
+        case .failure(let e): return .failure(e)
+        case .success(let tabs):
+            guard let t = tabs.first(where: { $0.title == title }) else { return .failure(.message("That tab is no longer open.")) }
+            return act(t)
+        }
     }
 
     static let axHelp = "Allow System Sentinel in System Settings > Privacy & Security > Accessibility, then try again. Chrome only says which tab uses what in its own Task Manager and tab strip, and this reads them."
