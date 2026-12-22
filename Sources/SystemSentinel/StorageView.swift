@@ -795,13 +795,14 @@ private struct PackagesCard: View {
     @ObservedObject var model: Model
     @ObservedObject var store: StorageStore
     @AppStorage("packagesKind") private var kind = "Unused apps"
-    static let kinds = ["Unused apps", "Installers", "node_modules"]
+    static let kinds = ["Unused apps", "Installers", "Disc images", "node_modules"]
 
     var body: some View {
         let now = Date()
         let (items, sub): ([FoundItem], (FoundItem) -> String) = {
             switch kind {
-            case "Installers": return (store.found.installers, { shortPath($0.path) })
+            case "Installers": return (StorageAnalysis.items(.installers, in: store.found, at: now), { shortPath($0.path) })
+            case "Disc images": return (StorageAnalysis.items(.discImages, in: store.found, at: now), { shortPath($0.path) })
             case "node_modules": return (store.found.nodeModules, { "project changed \(ago($0.modified)) · npm install brings it back" })
             default: return (store.found.unusedApps, { "last opened \(ago($0.used))" })
             }
@@ -819,7 +820,8 @@ private struct PackagesCard: View {
                 Text(store.foundAt == nil ? "Searching…" : "None found.").font(.caption).foregroundStyle(.secondary)
             }
             ForEach(stale.prefix(12)) { i in ItemRow(store: store, item: i, subtitle: sub(i), key: "packages") }
-            if stale.count > 1 {
+            // Disc images one at a time: some are still in use by a virtual machine.
+            if stale.count > 1, kind != "Disc images" {
                 HStack {
                     Spacer()
                     RowButton(title: "Move all \(stale.count) (\(gb(total))) to Trash", symbol: "trash", color: Theme.heat(100), filled: true,
@@ -835,7 +837,8 @@ private struct PackagesCard: View {
 
     private var explain: String {
         switch kind {
-        case "Installers": return "Disk images (.dmg), installer packages (.pkg) and .iso files anywhere in your home folder. Once installed, they are rarely needed."
+        case "Installers": return "Disk images (.dmg) and installer packages (.pkg) anywhere in your home folder: the download an app came in. Once the app is installed, it runs without them."
+        case "Disc images": return "Copies of whole discs or memory cards (.iso, .img). Virtual machines install Windows or Linux from them and may still use one as their CD drive, so check each before moving it."
         case "node_modules": return "Dependency folders in JavaScript projects not touched for 3 months. Running npm install in the project brings them back."
         default: return "Apps in Applications not opened for 6 months, by Spotlight's record. Apps from the App Store can be downloaded again for free."
         }

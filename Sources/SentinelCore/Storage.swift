@@ -632,13 +632,21 @@ public enum StorageAnalysis {
 
     /// The groups of found files an insight can act on.
     public enum Kind: String, Sendable {
-        case installers, oldDownloads, oldNodeModules, unusedApps, oldMovies
+        case installers, discImages, oldDownloads, oldNodeModules, unusedApps, oldMovies
+    }
+
+    /// Copies of whole discs (.iso, .img): often what a virtual machine installs from, or a
+    /// Raspberry Pi card image, so still in use after the app is installed. Not app installers.
+    public static let discImageExtensions: Set<String> = ["iso", "img"]
+    public static func isDiscImage(_ i: FoundItem) -> Bool {
+        discImageExtensions.contains((i.path as NSString).pathExtension.lowercased())
     }
 
     /// The files behind an insight, the same ones its headline counts.
     public static func items(_ kind: Kind, in found: Found, at now: Date) -> [FoundItem] {
         switch kind {
-        case .installers: return found.installers
+        case .installers: return found.installers.filter { !isDiscImage($0) }
+        case .discImages: return found.installers.filter(isDiscImage)
         case .oldDownloads: return found.downloads.filter { Clutter.isStale($0.used ?? $0.modified, days: 90, at: now) }
         case .oldNodeModules: return found.nodeModules.filter { Clutter.isStale($0.modified, days: 90, at: now) }
         case .unusedApps: return found.unusedApps
@@ -705,13 +713,24 @@ public enum StorageAnalysis {
             x.fixes = [.emptyTrash]
             out.append(x)
         }
-        let installers = found.installers.reduce(UInt64(0)) { $0 + $1.bytes }
+        let packages = items(.installers, in: found, at: now)
+        let installers = packages.reduce(UInt64(0)) { $0 + $1.bytes }
         if installers >= 1 << 30 {
             var x = Insight(id: "disk-installers", tone: .info, symbol: "shippingbox.fill",
-                            title: "\(gb(installers)) of installers and disk images",
-                            detail: "\(found.installers.count) .dmg, .pkg and .iso files: the download an app came in, like the box it was shipped in. The app keeps working without it.")
-            x.about = "A .dmg is a disk image: a downloaded file that opens like a USB stick, with the app inside to drag to Applications. A .pkg is an installer that puts an app in place for you. A .iso is a copy of a whole disc. Once the app is installed, none of them is needed to run it; you can download it again if you ever need to reinstall."
-            x.fixes = [.trashFound(.installers, count: found.installers.count), .review(card: "packages:Installers", label: "Review")]
+                            title: "\(gb(installers)) of app installers",
+                            detail: "\(packages.count) .dmg and .pkg files: the download an app came in, like the box it was shipped in. The app keeps working without it.")
+            x.about = "A .dmg is a disk image: a downloaded file that opens like a USB stick, with the app inside to drag to Applications. A .pkg is an installer that puts an app in place for you. Once the app is installed, neither is needed to run it; you can download it again if you ever need to reinstall."
+            x.fixes = [.trashFound(.installers, count: packages.count), .review(card: "packages:Installers", label: "Review")]
+            out.append(x)
+        }
+        let discs = items(.discImages, in: found, at: now)
+        let discBytes = discs.reduce(UInt64(0)) { $0 + $1.bytes }
+        if discBytes >= 1 << 30 {
+            var x = Insight(id: "disk-discimages", tone: .info, symbol: "opticaldisc.fill",
+                            title: "\(gb(discBytes)) of disc images",
+                            detail: "\(discs.count) .iso and .img file\(discs.count == 1 ? "" : "s"): copies of a whole disc, often what Windows or Linux in a virtual machine was installed from. Keep any you still use; move the rest to a drive.")
+            x.about = "An .iso or .img is a copy of a whole disc or memory card in one file. Virtual machines (Parallels, VMware, UTM) install Windows or Linux from them, and Raspberry Pi cards are written from them. Unlike an app installer, one may still be needed: a virtual machine can keep using it as its CD drive."
+            x.fixes = [.archiveFound(.discImages, count: discs.count), .review(card: "packages:Disc images", label: "Review")]
             out.append(x)
         }
         let oldDownloads = items(.oldDownloads, in: found, at: now)

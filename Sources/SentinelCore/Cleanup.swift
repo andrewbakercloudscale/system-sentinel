@@ -402,7 +402,8 @@ public enum Cleanup {
             let apps = ctx.installedApps.map(squash).filter { $0.count >= 4 }
             return children(dir).compactMap { url in
                 let ext = url.pathExtension.lowercased()
-                guard Clutter.installerExtensions.contains(ext) || ext == "zip",
+                // Never disc images: a virtual machine may still be using one as its CD drive.
+                guard Clutter.installerExtensions.contains(ext) || ext == "zip", !StorageAnalysis.discImageExtensions.contains(ext),
                       let app = installerApp(url.lastPathComponent, apps: apps), !app.isEmpty else { return nil }
                 let m = measure(url, deadline: ctx.deadline)
                 let arrived = added(url) ?? m.newest
