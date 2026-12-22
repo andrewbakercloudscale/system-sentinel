@@ -444,7 +444,12 @@ caches on purpose. The tab shows:
   swap there is also **Restart**: it quits the app the normal way (as ⌘Q would), opens it
   again and says how much swap came back. macOS has no way to flush swap, so this is the only
   way to free it without restarting the Mac. The same button is on the "holds the most swap"
-  insight.
+  insight. Each action shows its size beside its title, big, so you see it before the words.
+- **iOS simulators** count as one group, though each is hundreds of small processes.
+  **Shut down the simulators** asks first, then shuts every booted one down; **What is
+  running?** lists each simulator with its total and its own **Shut Down**.
+- **AI helpers (MCP servers)** such as `chrome-devtools-mcp` are explained: an AI coding tool
+  starts one per open session, quitting Chrome leaves them running, and quitting them is safe.
 - **Where the memory is:** a bar of app memory, wired, compressed, cached files and free.
 - **How Mac memory works:** compression, swap and why free memory is wasted memory.
 - **Top 10 memory users:** over 24 hours, 7 days, or longer when Settings, History keeps it, each app's average and peak memory, and
@@ -465,6 +470,10 @@ How full the disk is, what is growing and what you can safely delete.
   days): the folders that grew.
 - **Quick cleanups:** the Trash, Downloads, caches, old simulators and installers, each with
   its size and a button. Things go to the Trash where they can, so you can put them back.
+  If **Empty Trash** fails it says why. When macOS refuses it control of Finder and it has
+  Full Disk Access, it empties the Trash itself.
+- **Disc images** (.iso, .img) are kept apart from app installers. They are offered to move
+  to a drive, and are never bulk-trashed or auto-cleaned.
 - **Automatic clean-up:** off until you tick what it may move (temporary files, old logs,
   developer caches, caches of closed apps, browser caches, old downloads, installers of
   installed apps, old `node_modules`). It runs daily, weekly (the default) or monthly, and at
