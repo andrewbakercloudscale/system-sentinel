@@ -489,7 +489,10 @@ banner offers **Reopen** (it asks first). Still blocked after reopening? The swi
 older copy (signed differently): macOS keeps that entry, shows it on and greys the app out under
 +, but does not apply it. Select System Sentinel in the list, click −, add it again with +,
 switch it on and Reopen. Deleting an app never removes its entry; − does. On managed Macs the
-privacy profile (`scripts/make-pppc.sh`) grants it by Developer ID and avoids all of this.
+privacy profile grants it by Developer ID and avoids all of this. Right-click **Help** >
+**Save privacy profile for IT (MDM)** (or **Profile for IT** in the diagnose window) saves one made
+from the running copy's own signature, ready to upload to Intune, Jamf or Kandji; `scripts/make-pppc.sh`
+writes the same file.
 
 Still stuck? While the banner shows Full Disk Access missing, **Diagnose Permission Issue** opens
 a report: the running copy and its signature, every other copy on the Mac, what each protected

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SentinelCore
 import SwiftUI
 
 /// Everything needed to see why macOS keeps saying Full Disk Access is off when its switch is
@@ -276,6 +277,8 @@ struct PermissionDiagnoseView: View {
             HStack(spacing: 10) {
                 if let saved { Text("Saved to Desktop: \(saved.lastPathComponent)").font(.callout) }
                 Spacer()
+                Button { PrivacyProfileSaver.save() } label: { Label("Profile for IT", systemImage: "building.2") }
+                    .help("Save the MDM privacy profile for this copy, for your IT team to push: it grants Full Disk Access centrally")
                 Button { load() } label: { Label("Run again", systemImage: "arrow.clockwise") }.disabled(loading)
                 Button {
                     NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
@@ -329,5 +332,50 @@ enum PermissionDiagnoseWindow {
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+/// Help > Save privacy profile for IT: the MDM (PPPC) profile for this exact copy's signature,
+/// so IT can pre-approve Full Disk Access and the Trash and Chrome permissions without the
+/// repository. Writes a file the person picks; changes nothing on this Mac.
+enum PrivacyProfileSaver {
+    static func save() {
+        let req = Updates.ownRequirement()
+        if let why = PrivacyProfile.problem(with: req) {
+            let a = NSAlert()
+            a.messageText = "No privacy profile for this copy"
+            a.informativeText = why
+            NSApp.activate(ignoringOtherApps: true)
+            a.runModal()
+            return
+        }
+        let fda = NSButton(checkboxWithTitle: "Full Disk Access (recommended: no switch to turn on, and stuck switches stop mattering)", target: nil, action: nil)
+        fda.state = .on
+        let ax = NSButton(checkboxWithTitle: "Accessibility (shows which Chrome tab uses which memory)", target: nil, action: nil)
+        ax.state = .off
+        let stack = NSStackView(views: [fda, ax])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+        let panel = NSSavePanel()
+        panel.title = "Save privacy profile for IT"
+        panel.message = "For your IT team to upload to MDM (Intune, Jamf, Kandji). It names this copy's signature"
+            + (PrivacyProfile.teamID(in: req!).map { ", Team ID \($0)" } ?? "")
+            + ". Always also approves emptying the Trash and listing Chrome tabs. Never Terminal."
+        panel.nameFieldStringValue = "SystemSentinel-Privacy.mobileconfig"
+        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")
+        panel.accessoryView = stack
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try PrivacyProfile.make(requirement: req!, fullDisk: fda.state == .on, accessibility: ax.state == .on,
+                                               receivers: PrivacyProfile.receivers())
+            try data.write(to: url, options: .atomic)
+            PermissionLog.note("privacy profile saved: fda=\(fda.state == .on) ax=\(ax.state == .on)", force: true)
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } catch {
+            let a = NSAlert(error: error)
+            a.runModal()
+        }
     }
 }

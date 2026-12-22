@@ -432,8 +432,10 @@ struct MenuView: View {
             .contextMenu {
                 Button("User guide") { NSWorkspace.shared.open(AboutView.guide) }
                 Button("Welcome tour") { WelcomeWindow.show(model) }
+                Divider()
+                Button("Save privacy profile for IT (MDM)…") { PrivacyProfileSaver.save() }
             }
-            .tip("The user guide on cloudscale.consulting: every screen explained, with pictures (Cmd ?). Right-click for the welcome tour")
+            .tip("The user guide on cloudscale.consulting: every screen explained, with pictures (Cmd ?). Right-click for the welcome tour, or the privacy profile for your IT team (MDM)")
             FooterButton(title: "Share", symbol: "square.and.arrow.up", color: Tab.network.color) {
                 ShareApp.show()
             }

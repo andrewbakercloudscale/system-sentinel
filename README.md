@@ -150,7 +150,7 @@ In short:
 4. **Configure the Macs:** `metrics/make-setup.sh --mdm jamf|intune|kandji|mosyle|workspaceone|other
    --issuer "Your issuing CA"` writes the settings profile; your MDM issues each Mac a certificate
    named after its serial; push [SystemSentinel-Managed.mobileconfig](docs/SystemSentinel-Managed.mobileconfig),
-   the `.pkg` from the releases, and optionally a privacy profile from `scripts/make-pppc.sh`.
+   the `.pkg` from the releases, and optionally a privacy profile from `scripts/make-pppc.sh` (or right-click Help > Save privacy profile for IT in the app).
 5. **Mark your security tools** on the console's Security page ("Your security tools"): 46
    are known by name; add your own by part of the program's name. Macs never send paths, so
    matching is by name only.
