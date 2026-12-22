@@ -145,12 +145,16 @@ final class WiFiTestStore: ObservableObject {
         Task.detached(priority: .utility) {
             let found = (try? CWWiFiClient.shared().interface()?.scanForNetworks(withSSID: nil)) ?? []
             let current = CWWiFiClient.shared().interface()?.bssid()
-            let list = found.compactMap { n -> WiFiNeighbour? in
+            let masked = await MainActor.run { Model.publicShots }
+            var list = found.compactMap { n -> WiFiNeighbour? in
                 guard let c = n.wlanChannel, n.bssid == nil || n.bssid != current else { return nil }
                 let band: Double? = {
                     switch c.channelBand { case .band2GHz: 2.4; case .band5GHz: 5; case .band6GHz: 6; default: nil }
                 }()
                 return WiFiNeighbour(ssid: n.ssid, channel: c.channelNumber, band: band, rssi: n.rssiValue)
+            }
+            if masked {
+                list = list.enumerated().map { i, x in WiFiNeighbour(ssid: x.ssid == nil ? nil : "Nearby network \(i + 1)", channel: x.channel, band: x.band, rssi: x.rssi) }
             }
             await MainActor.run {
                 self.scanning = false

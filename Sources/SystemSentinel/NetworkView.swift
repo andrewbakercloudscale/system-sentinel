@@ -325,7 +325,7 @@ private struct IssueDetail: View {
                     }
                     GridRow {
                         Text("Network").foregroundStyle(.secondary)
-                        Text(r.network + (r.otherNetworks.isEmpty ? "" : ", then " + r.otherNetworks.joined(separator: ", ")))
+                        Text(Model.publicShots ? "Wi-Fi “Office Wi-Fi”" : r.network + (r.otherNetworks.isEmpty ? "" : ", then " + r.otherNetworks.joined(separator: ", ")))
                     }
                 }
                 .font(.callout)
@@ -361,7 +361,7 @@ private struct EarlierIssues: View {
             ForEach(records) { r in
                 VStack(alignment: .leading, spacing: 1) {
                     Text(r.title).font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-                    Text("\(IssueText.when(r.started)) to \(IssueText.when(r.ended ?? r.lastSeen)) (\(IssueText.span(from: r.started, to: r.ended ?? r.lastSeen))) · \(r.network)")
+                    Text("\(IssueText.when(r.started)) to \(IssueText.when(r.ended ?? r.lastSeen)) (\(IssueText.span(from: r.started, to: r.ended ?? r.lastSeen))) · \(Model.publicShots ? "Wi-Fi “Office Wi-Fi”" : r.network)")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -869,7 +869,7 @@ private struct DNSDoctorCard: View {
                     HStack(spacing: 8) {
                         Circle().fill(s.status == nil ? Theme.heat(100) : ((s.ms ?? 0) >= 300 ? Color(hex: "#d97706") : Tab.battery.color)).frame(width: 8, height: 8)
                         Text(s.address).font(.callout.monospaced()).textSelection(.enabled)
-                        Text(s.domain.map { "only for \($0)" } ?? (i == 0 ? "asked first" : "fallback")).font(.caption).foregroundStyle(.secondary)
+                        Text(s.domain.map { "only for \(Model.publicShots ? "corp.example and 5 more work domains" : $0)" } ?? (i == 0 ? "asked first" : "fallback")).font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         Text(s.status == nil ? "no answer" : "\(s.ms ?? 0) ms").font(.callout.weight(.semibold)).monospacedDigit()
                             .foregroundStyle(s.status == nil ? Theme.heat(100) : .primary)
@@ -884,7 +884,7 @@ private struct DNSDoctorCard: View {
                     Text("Add a work name to check (an intranet or Jira host) in Settings, Network.").font(.caption).foregroundStyle(.secondary)
                 }
                 if !d.splitDomains.isEmpty {
-                    Text("Sent to the VPN's servers: \(d.splitDomains.joined(separator: ", "))").font(.caption).foregroundStyle(.secondary)
+                    Text("Sent to the VPN's servers: \(Model.publicShots ? "corp.example, intranet.example" : d.splitDomains.joined(separator: ", "))").font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if !d.hosts.isEmpty {

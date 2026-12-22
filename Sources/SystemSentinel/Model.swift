@@ -302,6 +302,10 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     static let snapshotDir: String? = argument("--snapshot")
     /// The Processes filter a snapshot starts with, to picture the filtered list and Kill selected.
     static let snapshotFilter: String = snapshotDir == nil ? "" : (argument("--snapshot-filter") ?? "")
+    /// `--public` with `--snapshot`: pictures for the website. Wi-Fi network names, this Mac's
+    /// and the neighbours', are replaced, so no home or office network is named.
+    nonisolated static let publicShots = CommandLine.arguments.contains("--snapshot") && CommandLine.arguments.contains("--public")
+    nonisolated static func publicName(_ ssid: String?) -> String? { publicShots ? ssid.map { _ in "Office Wi-Fi" } : ssid }
     /// `--after <seconds>`: how long to sample before rendering. Longer fills the last-hour chart
     /// and sparklines; the README screenshots use several minutes.
     static let snapshotDelay: Double = argument("--after").flatMap(Double.init) ?? 22
@@ -371,6 +375,8 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         if let dir = Model.snapshotDir {
             TweakStore.shared.refresh()
             if let name = Model.argument("--dnsmap") { DNSMapStore.shared.input = name; DNSMapStore.shared.start() }
+            // `--wifitest 60`: a real Wi-Fi test first, so its card has results (use --after 80).
+            if let s = Model.argument("--wifitest").flatMap(Int.init) { WiFiTestStore.shared.start(seconds: s) }
             if let seconds = Model.argument("--live").flatMap(Double.init) {
                 LiveTest.run(self, seconds: seconds, into: dir)
             } else {
