@@ -20,10 +20,17 @@ enum LiveTest {
         win.isReleasedWhenClosed = false
         var shown = 0
         func show(_ i: Int) {
+            // Swapping the content lets the window take each tab's own size and drift; keep it put.
+            let frame = win.frame
             win.contentView = NSHostingView(rootView: MenuView(model: model, tab: tabs[i % tabs.count], inWindow: true))
+            if shown > 0 { win.setFrame(frame, display: true) }
             shown += 1
         }
         show(0)
+        // Centred on the screen in use, not 80 points from the bottom left corner, where it
+        // half hid behind the left edge and other windows during every release.
+        win.setContentSize(NSSize(width: MenuView.width, height: min(820, (NSScreen.main?.visibleFrame.height ?? 900) - 60)))
+        win.center()
         win.orderFrontRegardless()
         // Timing one screen: in front and active, as when someone is using it (animations run).
         if only != nil { NSApp.activate(ignoringOtherApps: true); win.makeKeyAndOrderFront(nil) }
