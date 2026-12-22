@@ -181,7 +181,15 @@ enum PermissionLog {
             }
         }
         s.append(pppc.isEmpty ? "  none" : pppc.joined(separator: "\n"))
-        s.append(sp.contains { $0.contains(bundleID) } ? "  System Sentinel IS named in a profile" : "  System Sentinel is not named in any profile")
+        let named = sp.indices.filter { sp[$0].contains(bundleID) }
+        s.append(named.isEmpty ? "  System Sentinel is not named in any profile" : "  System Sentinel IS named in a profile. Each place, with the lines around it (CodeRequirement must name Team ID 6FFVAKTKNB to match this app):")
+        var shown = -1
+        for i in named where i > shown {
+            let lo = max(0, i - 25), hi = min(sp.count, i + 15)
+            s.append("  --- profile lines \(lo)-\(hi):")
+            for l in sp[max(lo, shown + 1)..<hi] { s.append("    " + l.trimmingCharacters(in: .whitespaces)) }
+            shown = hi - 1
+        }
         s.append("")
         // A fresh check with macOS's full privacy log on, so its answer and reason are captured.
         let from = Date().addingTimeInterval(-2)
