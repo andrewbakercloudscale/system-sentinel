@@ -68,6 +68,7 @@ public enum FixAction: Equatable, Sendable, Identifiable {
 
     public var title: String {
         switch self {
+        case .quit(_, let name) where name == LoadFamily.simulators: return "Shut down the simulators"
         case .quit(_, let name): return "Quit \(name)"
         case .restart(_, let name): return "Restart \(name)"
         case .kill(_, let label): return label

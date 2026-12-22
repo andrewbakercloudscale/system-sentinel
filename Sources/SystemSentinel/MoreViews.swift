@@ -46,7 +46,7 @@ struct FixButtons: View {
                 .buttonStyle(.plain)
                 .tip(help(f))
                 }
-                if case .quit(let pids, let name) = f {
+                if case .quit(let pids, let name) = f, name != LoadFamily.simulators {
                     Button { forceQuit(pids, name) } label: {
                         Label("Force Quit", systemImage: "bolt.fill")
                             .font(.caption.weight(.semibold)).foregroundStyle(Theme.heat(100))
@@ -74,6 +74,7 @@ struct FixButtons: View {
 
     private func help(_ f: FixAction) -> String {
         switch f {
+        case .quit(_, let name) where name == LoadFamily.simulators: return "Shuts down every booted iPhone and iPad simulator, as Xcode does. Asks first."
         case .quit(_, let name): return "Quit \(name) the normal way, so it can save. A minute later you see what it changed."
         case .restart(_, let name): return "Quit \(name) the normal way and open it again, which frees its swap. Asks first."
         case .kill(let pids, _): return "Stop \(pids.count == 1 ? "this process" : "these \(pids.count) processes")."

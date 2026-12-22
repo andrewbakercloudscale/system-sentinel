@@ -520,6 +520,9 @@ private struct CleanUp: View {
 
     /// Plain words for helpers whose names say nothing to most people, said before what quitting frees.
     static func whatItIs(_ name: String, copies: Int) -> String {
+        if name == LoadFamily.simulators {
+            return "Pretend iPhones and iPads that Xcode, or an AI coding session, started to run or test an app. Each one holds several GB and keeps running, unseen, until shut down. Shutting them down is safe: one starts again when an app is next run in it. "
+        }
         let n = name.lowercased()
         guard n.hasSuffix("-mcp") || n.hasPrefix("mcp-") || n.contains("-mcp-") || n.hasSuffix(" mcp") else { return "" }
         let what = n.contains("chrome") || n.contains("browser") || n.contains("playwright") || n.contains("puppeteer")
@@ -534,8 +537,9 @@ private struct CleanUp: View {
         Card(title: "Free up memory", symbol: "wand.and.stars", tint: Tab.memory.color) {
             if let top = model.memoryApps.max(by: { $0.outOfRAM < $1.outOfRAM }), top.outOfRAM >= 256 << 20 {
                 let t = model.ruleTarget(top)
-                let canQuit = t.sample.pid != getpid() && Safety.canKillManually(t.sample)
-                action(symbol: "xmark.app.fill", title: "Quit \(t.name)",
+                let sims = t.name == LoadFamily.simulators
+                let canQuit = sims || (t.sample.pid != getpid() && Safety.canKillManually(t.sample))
+                action(symbol: sims ? "iphone.slash" : "xmark.app.fill", title: sims ? "Shut down the iOS simulators" : "Quit \(t.name)",
                        text: CleanUp.whatItIs(t.name, copies: top.pids.count) + "Frees about \(gb(model.ruleBytes(t))), including \(gb(top.outOfRAM)) compressed or in swap: the most of any app. Quitting an app frees its part of swap; only a restart empties all of it\(model.canRestart(t.pids) ? "; Restart quits it and opens it again" : ""). The rest are under Memory by app.",
                        extra: top.pids.count > 1 && !Model.isVM(top.key) ? AnyView(WhatIsRunning(model: model, app: top)) : nil,
                        button: canQuit ? AnyView(HStack(spacing: 6) {
@@ -544,7 +548,7 @@ private struct CleanUp: View {
                                    model.confirmAndPerform(.restart(pids: t.pids, name: t.name))
                                }
                            }
-                           button("Quit", symbol: "xmark.circle.fill", color: Theme.heat(100)) {
+                           button(sims ? "Shut Down" : "Quit", symbol: "xmark.circle.fill", color: Theme.heat(100)) {
                                model.confirmAndPerform(.quit(pids: t.pids, name: t.name))
                            }
                        }) : nil)

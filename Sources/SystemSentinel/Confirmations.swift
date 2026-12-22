@@ -231,6 +231,13 @@ extension Model {
     /// Storage fixes ask inside `perform`, where their sizes are known.
     func confirmAndPerform(_ f: FixAction) {
         switch f {
+        case .quit(let pids, let name) where name == LoadFamily.simulators:
+            var points = ["Every booted iPhone and iPad simulator shuts down, as Device, Shut Down in the Simulator app does.",
+                          "Apps running in them stop; anything they had not saved is lost. Xcode boots one again when it next runs an app."]
+            if let m = memoryText(pids) { points.append(m) }
+            Confirm.ask("Shut down the iOS simulators?", "A developer tool (Xcode, or an AI coding session) started them to run or test an app.",
+                        symbol: "iphone.slash", points: points,
+                        undo: "Open the Simulator app, or run the app from Xcode, to start one again.", button: "Shut Down") { self.perform(f) }
         case .quit(let pids, let name):
             var points = ["\(name) is asked to quit the normal way, as ⌘Q would, so it can save first."]
             if let m = memoryText(pids) { points.append(m) }

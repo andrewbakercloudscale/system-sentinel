@@ -186,6 +186,7 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     /// grouped by the script it runs: Xcode's Python running a background service is that
     /// service, not "Xcode". Multiprocessing workers go with their parent.
     func memoryKey(_ s: ProcessSample) -> String {
+        if LoadFamily.isSimulator(s.path) { return "job:" + LoadFamily.simulators }
         guard AppIdentity.isInterpreter(s.path) else {
             if s.path.contains("/Contents/Developer/") || s.path.hasPrefix("/Library/Developer/CommandLineTools/") { return "job:" + LoadFamily.devTools }
             return Model.appKey(s.path)
@@ -902,6 +903,8 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
 
     func perform(_ fix: FixAction) {
         switch fix {
+        case .quit(let pids, let name) where name == LoadFamily.simulators:
+            shutDownSimulators(pids)
         case .quit(let pids, let name):
             quit(pids: pids, name: name)
         case .restart(let pids, let name):
@@ -980,6 +983,25 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     }
 
     /// Quits the app politely so it can save; processes that are not apps are stopped.
+    /// Shuts down every booted simulator the way Xcode does, then quits the Simulator app.
+    func shutDownSimulators(_ pids: [Int32]) {
+        startImpact(LoadFamily.simulators, pids: pids)
+        Task.detached {
+            let out = ProcessTracer.run("/usr/bin/xcrun", ["simctl", "shutdown", "all"], timeout: 120)
+            await MainActor.run {
+                NSWorkspace.shared.runningApplications
+                    .filter { $0.bundleIdentifier == "com.apple.iphonesimulator" }
+                    .forEach { $0.terminate() }
+                if out == nil {
+                    self.showToast(Toast(ok: false, title: "The simulators were not shut down",
+                                         detail: "xcrun simctl did not finish. Quit the Simulator app, or run xcrun simctl shutdown all in Terminal."))
+                } else {
+                    self.showToast(Toast(ok: true, title: "iOS simulators shut down", detail: "Their memory and swap are freed over the next minute."))
+                }
+            }
+        }
+    }
+
     func quit(pids: [Int32], name: String) {
         startImpact(name, pids: pids)
         var apps: [NSRunningApplication] = []
@@ -1706,6 +1728,9 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         if let label = launchLabel(a.pids) {
             let helpers = a.pids.count > 1 ? " with \(a.pids.count - 1) worker processes" : ""
             return "\(a.name)\(helpers): a background service (\(label)) that launchd keeps running, on \((a.sample.path as NSString).lastPathComponent). Quitting it only brings it straight back; Restart stops and starts it, which frees its memory and loses the job it is doing."
+        }
+        if a.name == LoadFamily.simulators {
+            return "Pretend iPhones and iPads that Xcode, or an AI coding session, started to test an app: \(a.pids.count) small processes, none big alone, so they hide. They keep running, unseen, until shut down. Shutting them down is safe; one starts again when an app is next run in it."
         }
         if a.key.hasPrefix("job:") {
             return "\(a.name), run by \((a.sample.path as NSString).lastPathComponent)\(a.pids.count > 1 ? " in \(a.pids.count) processes" : ""). Quitting stops it."

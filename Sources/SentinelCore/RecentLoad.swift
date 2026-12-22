@@ -339,6 +339,14 @@ public enum LoadFamily {
     public static let kernel = "kernel_task"
     public static let security = "Company security software"
     public static let devTools = "Compilers and build tools (Xcode toolchain)"
+    /// Every process of every booted iOS simulator: each is dozens of small processes
+    /// (launchd_sim, SpringBoard, the apps), so apart none looks big.
+    public static let simulators = "iOS simulators"
+    /// A process that belongs to an iOS, watchOS or tvOS simulator.
+    public static func isSimulator(_ path: String) -> Bool {
+        path.contains("/Library/Developer/CoreSimulator/") || path.contains("/CoreSimulator.framework/")
+            || path.contains(".simruntime/") || path.contains("/Applications/Simulator.app/")
+    }
 
     static let updateNames: Set<String> = ["softwareupdated", "softwareupdate", "mobileassetd", "nsurlsessiond", "installd",
                                            "system_installd", "storedownloadd", "UpdateBrainService", "SoftwareUpdateNotificationManager"]
