@@ -394,10 +394,13 @@ private struct ThroughputChart: View {
 
     var body: some View {
         let pts = store.throughput.points
-        let since = Date().addingTimeInterval(-3600)
-        let peak = store.throughput.peak(since: since)
+        let now = Date()
+        let since = now.addingTimeInterval(-3600)
+        // Each way's own peak: the busiest moment overall hid a download peak behind an upload one.
+        let shown = pts.filter { $0.at >= since }
+        let peakDown = shown.map(\.down).max(), peakUp = shown.map(\.up).max()
         Card(title: "Speed, last hour", symbol: "chart.xyaxis.line", tint: netTint,
-             trailing: AnyView(Text(peak.map { "peak ↓ \(IORow.netRate($0.down))  ↑ \(IORow.netRate($0.up))" } ?? "").font(.caption).foregroundStyle(.secondary))) {
+             trailing: AnyView(Text(peakDown.map { d in "peak ↓ \(IORow.netRate(d))  ↑ \(IORow.netRate(peakUp ?? 0))" } ?? "").font(.caption).foregroundStyle(.secondary))) {
             if pts.count < 3 {
                 Text("Measuring. The chart fills in over the next minutes.").font(.caption).foregroundStyle(.secondary).frame(height: 110)
             } else {
@@ -417,13 +420,18 @@ private struct ThroughputChart: View {
                         AxisValueLabel { if let d = v.as(Double.self) { Text(Fmt.tick(d, " Mbit/s")).font(.system(size: 9)) } }
                     }
                 }
-                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisValueLabel(format: .dateTime.hour().minute()).font(.system(size: 9)) } }
+                // The whole hour along the bottom, so a chart started minutes ago does not look like an hour.
+                .chartXScale(domain: since ... now)
+                .chartXAxis { AxisMarks(values: .stride(by: .minute, count: 15)) { _ in AxisGridLine().foregroundStyle(Color.primary.opacity(0.08)); AxisValueLabel(format: .dateTime.hour().minute()).font(.system(size: 9)) } }
                 .frame(height: 110)
                 HStack(spacing: 14) {
                     Label("Download", systemImage: "circle.fill").foregroundStyle(netTint)
                     Label("Upload", systemImage: "circle.fill").foregroundStyle(Color(hex: "#d97706"))
                     Spacer()
-                    Text("Wi-Fi and Ethernet, every 3 s").foregroundStyle(.secondary)
+                    if let first = pts.first?.at, first > since.addingTimeInterval(60) {
+                        Text("Measured since \(first.formatted(date: .omitted, time: .shortened)), when System Sentinel started").foregroundStyle(.secondary)
+                    }
+                    Text("Wi-Fi and Ethernet, every 3 s on this tab, 15 s otherwise").foregroundStyle(.secondary)
                 }
                 .font(.caption)
             }

@@ -24,7 +24,7 @@ final class WiFiTestStore: ObservableObject {
     @Published private(set) var live = WiFiTest()
     private var liveViewers = 0
     private var liveGen = 0
-    static let liveWindow = 120.0
+    static let liveWindow = 300.0
     /// Live readings count seconds from here, so a pause (a test, the tab closed) leaves a gap.
     private let liveEpoch = Date()
 
@@ -231,7 +231,7 @@ struct WiFiTestCard: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Circle().fill(WiFiTestCharts.green).frame(width: 8, height: 8)
-                Text("Live now\(l.ssid.map { " on \($0)" } ?? ""): the last 2 minutes").font(.callout.weight(.bold))
+                Text("Live now\(l.ssid.map { " on \($0)" } ?? ""): the last 5 minutes").font(.callout.weight(.bold))
                 if let r = l.samples.last?.rssi {
                     Text("\(r) dBm").font(.callout.weight(.bold)).monospacedDigit().foregroundStyle(WiFiTestCharts.signalColor(r))
                 }
