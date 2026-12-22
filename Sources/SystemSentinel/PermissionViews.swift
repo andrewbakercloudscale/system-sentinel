@@ -99,6 +99,7 @@ final class Permissions: ObservableObject {
     func refresh() {
         lastRefresh = Date()
         let fda = Self.hasFullDiskAccess()
+        PermissionLog.note("check: Full Disk Access " + (fda ? "granted" : "not granted"))
         if fda, fdaOpened || fdaStale {
             for k in ["perm.fdaOpened", "perm.fdaReopened"] { UserDefaults.standard.removeObject(forKey: k) }
             fdaOpened = false
@@ -211,6 +212,7 @@ final class Permissions: ObservableObject {
     func openFullDiskAccess() {
         UserDefaults.standard.set(true, forKey: "perm.fdaOpened")
         fdaOpened = true
+        PermissionLog.note("opened Full Disk Access settings", force: true)
         Permissions.showFullDiskAccess()
     }
 
@@ -224,7 +226,7 @@ final class Permissions: ObservableObject {
     /// Removing the entry with - and adding the app again with + makes a new one that matches.
     var fdaStale: Bool { UserDefaults.standard.bool(forKey: "perm.fdaReopened") }
 
-    static let staleAdvice = "Still blocked after reopening, so the switch belongs to an older copy of System Sentinel. In Full Disk Access select System Sentinel, click − to remove it, then + to add it again from Applications, switch it on and click Reopen."
+    static let staleAdvice = "Still blocked after reopening, so the switch belongs to an older copy of System Sentinel. Fix: in Full Disk Access select System Sentinel, click − to remove it, click + and add System Sentinel from Applications, switch it on, then click Reopen."
 
     /// Quits and opens System Sentinel again, so a Full Disk Access switch takes effect. A
     /// detached shell waits for this process to end, then opens the app; quitting removes the
@@ -237,8 +239,9 @@ final class Permissions: ObservableObject {
         p.standardInput = FileHandle.nullDevice
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return }
+        do { try p.run() } catch { PermissionLog.note("reopen failed: \(error.localizedDescription)", force: true); return }
         UserDefaults.standard.set(true, forKey: "perm.fdaReopened")
+        PermissionLog.note("reopen: quitting to start again", force: true)
         NSApplication.shared.terminate(nil)
     }
 
@@ -485,7 +488,17 @@ struct PermissionsBanner: View {
                 Text(waiting ? (permissions.fdaStale ? Permissions.staleAdvice
                                                      : "Switched System Sentinel on in Full Disk Access? macOS applies it only when System Sentinel opens again: click Reopen.")
                              : "Grant them once now so macOS does not interrupt you later: \(missing.map(\.title).joined(separator: ", ")).")
-                    .font(.caption).foregroundStyle(.white.opacity(0.92)).lineLimit(waiting ? 4 : 2).fixedSize(horizontal: false, vertical: true)
+                    .font(.callout).foregroundStyle(.white).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                if missing.contains(where: { $0.id == "fda" }) {
+                    Button { PermissionDiagnoseWindow.show() } label: {
+                        Label("Diagnose Permission Issue", systemImage: "stethoscope")
+                            .font(.callout.weight(.medium)).foregroundStyle(.white)
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(Capsule().strokeBorder(.white.opacity(0.8), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain).padding(.top, 4)
+                    .tip("Shows why Full Disk Access is not taking effect: which copy is running, how it is signed, other copies, what macOS logged, and every launch and reopen")
+                }
             }
             Spacer(minLength: 6)
             Button { permissions.dismissed = true } label: {

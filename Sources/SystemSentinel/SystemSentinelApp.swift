@@ -1149,6 +1149,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if !CommandLine.arguments.contains("--snapshot") {
+            PermissionLog.note("launch \(Model.appVersion) from \(Bundle.main.bundlePath) pid \(getpid())", force: true)
+        }
         #if DEBUG
         // Development only: a 20 s check, then its PDF to the given path, to check the layout.
         if let i = CommandLine.arguments.firstIndex(of: "--net-pdf-demo"), i + 1 < CommandLine.arguments.count {
