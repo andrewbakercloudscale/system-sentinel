@@ -540,7 +540,8 @@ private struct CleanUp: View {
                 let sims = t.name == LoadFamily.simulators
                 let canQuit = sims || (t.sample.pid != getpid() && Safety.canKillManually(t.sample))
                 action(symbol: sims ? "iphone.slash" : "xmark.app.fill", title: sims ? "Shut down the iOS simulators" : "Quit \(t.name)",
-                       text: CleanUp.whatItIs(t.name, copies: top.pids.count) + "Frees about \(gb(model.ruleBytes(t))), including \(gb(top.outOfRAM)) compressed or in swap: the most of any app. Quitting an app frees its part of swap; only a restart empties all of it\(model.canRestart(t.pids) ? "; Restart quits it and opens it again" : ""). The rest are under Memory by app.",
+                       amount: gb(model.ruleBytes(t)), amountNote: top.outOfRAM >= 1 << 30 ? "\(gb(top.outOfRAM)) of it compressed or in swap" : "to free",
+                       text: CleanUp.whatItIs(t.name, copies: top.pids.count) + "The most of any app outside RAM. Quitting an app frees its part of swap; only a restart empties all of it\(model.canRestart(t.pids) ? "; Restart quits it and opens it again" : ""). The rest are under Memory by app.",
                        extra: top.pids.count > 1 && !Model.isVM(top.key) ? AnyView(WhatIsRunning(model: model, app: top)) : nil,
                        button: canQuit ? AnyView(HStack(spacing: 6) {
                            if model.canRestart(t.pids) {
@@ -557,22 +558,31 @@ private struct CleanUp: View {
                        text: "The only thing that frees app memory and swap while the Mac runs. Use the Quit buttons under Memory by app, largest first.",
                        button: nil)
             }
-            action(symbol: "doc.on.doc.fill", title: "Free cached files (purge)",
+            action(symbol: "doc.on.doc.fill", title: "Free cached files (purge)", amount: gb(m.cached), amountNote: "cached",
                    text: "Drops \(gb(m.cached)) of cached files from memory. Asks for your password. It does not empty swap (macOS has no command for that), and macOS refills the cache as you work, so it rarely makes the Mac faster.",
                    button: AnyView(button(model.purging ? "Purging…" : "Purge", symbol: "arrow.3.trianglepath", color: Color(hex: "#d97706")) { model.purgeCaches() }
                     .disabled(model.purging)))
-            action(symbol: "restart.circle.fill", title: "Restart to clear swap",
+            action(symbol: "restart.circle.fill", title: "Restart to clear swap", amount: gb(m.swapUsed), amountNote: "in swap",
                    text: "Empties all of swap at once; quitting apps only frees their part. \(up.map { "This Mac has been up \(Fmt.days($0)) with \(gb(m.swapUsed)) in swap." } ?? "")",
                    button: AnyView(button("Restart…", symbol: "restart", color: Tab.processes.color) { model.askToRestart() }
                     .tip("Opens macOS's own Restart dialog: nothing restarts until you confirm")))
         }
     }
 
-    private func action(symbol: String, title: String, text: String, extra: AnyView? = nil, button: AnyView?) -> some View {
+    /// `amount` sits beside the title, big, so the size is seen before the words: "9.9 GB".
+    private func action(symbol: String, title: String, amount: String? = nil, amountNote: String? = nil, text: String, extra: AnyView? = nil, button: AnyView?) -> some View {
         HStack(alignment: .top, spacing: 10) {
             SymbolTile(symbol: symbol, color: Tab.memory.color, size: 24)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.callout.weight(.semibold))
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(title).font(.callout.weight(.semibold))
+                    if let amount {
+                        Text(amount).font(.title3.weight(.bold)).monospacedDigit().foregroundStyle(Tab.memory.color)
+                    }
+                    if let amountNote {
+                        Text(amountNote).font(.callout).foregroundStyle(.secondary)
+                    }
+                }
                 Text(metrics: text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if let extra { extra }
             }
@@ -602,17 +612,52 @@ private struct WhatIsRunning: View {
     @ObservedObject var model: Model
     let app: Model.MemoryApp
     @State private var jobs: [ProcessDetail.Job]?
+    @State private var devices: [Model.SimDevice]?
+
+    /// One booted simulator: its total, and its own Shut Down.
+    private func deviceRow(_ d: Model.SimDevice) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(d.name).font(.callout.weight(.semibold)).lineLimit(1)
+                Text([d.runtime, "\(d.pids.count) processes", d.outOfRAM >= 1 << 20 ? "\(gb(d.outOfRAM)) compressed or in swap" : nil]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 6)
+            Text(gb(d.bytes)).font(.callout.weight(.bold)).monospacedDigit()
+            if let udid = d.udid {
+                outline("Shut Down", color: Theme.heat(100)) {
+                    Confirm.ask("Shut down \(d.name)?", "A pretend \(d.name) that Xcode, or an AI coding session, started to test an app.",
+                                symbol: "iphone.slash", tint: Theme.heat(100),
+                                points: ["Frees about \(gb(d.bytes)), \(gb(d.outOfRAM)) of it in swap.", "Apps running in it stop; anything unsaved in them is lost."],
+                                undo: "Run the app from Xcode, or open it in the Simulator app, to start it again.", button: "Shut Down", destructive: true) {
+                        model.shutDownSimulator(udid, name: d.name)
+                        devices = devices?.filter { $0.udid != udid }
+                    }
+                }
+                .tip("Shut down only this simulator. Asks first")
+            }
+        }
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.04)))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
-                withAnimation(.easeOut(duration: 0.15)) { jobs = jobs == nil ? model.jobs(app.pids) : nil }
+                withAnimation(.easeOut(duration: 0.15)) {
+                    if app.name == LoadFamily.simulators { devices = devices == nil ? model.simulatorDevices(app.pids) : nil }
+                    else { jobs = jobs == nil ? model.jobs(app.pids) : nil }
+                }
             } label: {
-                Label(jobs == nil ? "What is running?" : "Hide", systemImage: jobs == nil ? "chevron.down" : "chevron.up")
+                Label(jobs == nil && devices == nil ? "What is running?" : "Hide", systemImage: jobs == nil ? "chevron.down" : "chevron.up")
                     .font(.caption.weight(.semibold)).foregroundStyle(Tab.memory.color)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            if let devices {
+                ForEach(devices) { d in deviceRow(d) }
+            }
             if let jobs {
                 ForEach(jobs.prefix(10)) { j in row(j) }
                 if jobs.count > 10 {

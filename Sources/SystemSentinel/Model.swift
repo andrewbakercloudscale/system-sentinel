@@ -983,6 +983,73 @@ final class Model: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     }
 
     /// Quits the app politely so it can save; processes that are not apps are stopped.
+    /// One booted simulator's processes: everything under its launchd_sim.
+    struct SimDevice: Identifiable {
+        let udid: String?
+        let name: String
+        let runtime: String?
+        var pids: [Int32]
+        var bytes: UInt64
+        var outOfRAM: UInt64
+        var id: String { udid ?? name }
+    }
+
+    /// The simulator group rolled up per device, largest first. Processes outside any device
+    /// (CoreSimulatorService, the Simulator app) are "Simulator services".
+    func simulatorDevices(_ pids: [Int32]) -> [SimDevice] {
+        var byLaunchd: [Int32: [Int32]] = [:]
+        var loose: [Int32] = []
+        for pid in pids {
+            var p = pid, hops = 0, found: Int32?
+            while hops < 12, let s = sample(pid: p) {
+                if (s.path as NSString).lastPathComponent == "launchd_sim" { found = p; break }
+                if s.ppid <= 1 { break }
+                p = s.ppid; hops += 1
+            }
+            if let f = found { byLaunchd[f, default: []].append(pid) } else { loose.append(pid) }
+        }
+        func measure(_ ps: [Int32]) -> (UInt64, UInt64) {
+            ps.reduce((UInt64(0), UInt64(0))) { acc, pid in
+                let b = processUsage[pid]?.footprint ?? MemoryStatus.footprint(pid) ?? UInt64(sample(pid: pid)?.rssKB ?? 0) * 1024
+                let inRAM = processUsage[pid]?.resident ?? MemoryStatus.resident(pid) ?? b
+                let r = memory?.real(footprint: b, away: b > inRAM ? b - inRAM : 0) ?? (bytes: b, away: b > inRAM ? b - inRAM : 0)
+                return (acc.0 + r.bytes, acc.1 + r.away)
+            }
+        }
+        var out: [SimDevice] = byLaunchd.map { launchd, ps in
+            let args = ProcessDetail.arguments(launchd)
+            let devPath = args.lazy.compactMap { a -> String? in
+                guard let r = a.range(of: "/CoreSimulator/Devices/") else { return nil }
+                let rest = a[r.upperBound...]
+                return String(a[..<r.upperBound]) + String(rest.prefix { $0 != "/" })
+            }.first
+            let plist = devPath.flatMap { NSDictionary(contentsOfFile: $0 + "/device.plist") }
+            let udid = devPath.map { ($0 as NSString).lastPathComponent }
+            let runtime = (plist?["runtime"] as? String).map {
+                $0.replacingOccurrences(of: "com.apple.CoreSimulator.SimRuntime.", with: "")
+                  .replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: #"(\d+) (\d+)$"#, with: "$1.$2", options: .regularExpression)
+            }
+            let (b, away) = measure(ps)
+            return SimDevice(udid: udid, name: plist?["name"] as? String ?? "Simulator", runtime: runtime, pids: ps, bytes: b, outOfRAM: away)
+        }
+        if !loose.isEmpty {
+            let (b, away) = measure(loose)
+            out.append(SimDevice(udid: nil, name: "Simulator services", runtime: "shared by all simulators", pids: loose, bytes: b, outOfRAM: away))
+        }
+        return out.sorted { $0.bytes > $1.bytes }
+    }
+
+    func shutDownSimulator(_ udid: String, name: String) {
+        Task.detached {
+            let out = ProcessTracer.run("/usr/bin/xcrun", ["simctl", "shutdown", udid], timeout: 120)
+            await MainActor.run {
+                self.showToast(out == nil
+                    ? Toast(ok: false, title: "\(name) was not shut down", detail: "Quit it in the Simulator app, or run xcrun simctl shutdown \(udid) in Terminal.")
+                    : Toast(ok: true, title: "\(name) shut down", detail: "Its memory and swap are freed over the next minute."))
+            }
+        }
+    }
+
     /// Shuts down every booted simulator the way Xcode does, then quits the Simulator app.
     func shutDownSimulators(_ pids: [Int32]) {
         startImpact(LoadFamily.simulators, pids: pids)
