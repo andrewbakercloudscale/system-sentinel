@@ -328,6 +328,12 @@ final class NetworkTests: XCTestCase {
         let d = NetworkAnalysis.insights(link: ztn, health: down, problems: [], apps: [], at: now)
         XCTAssertEqual(d.first?.id, "net-down")
         XCTAssertTrue(d.first?.detail.contains("Zscaler is connected") ?? false)
+        // The outage is one finding: no "100% packet loss" or "lookups failing" beside it.
+        var off = LinkHealth(routerMs: 4, routerLoss: 0, internetLoss: 100, dnsOK: false, at: now)
+        off.packets = PacketHealth()
+        let o = NetworkAnalysis.insights(link: ztn, health: off, problems: [], apps: [], at: now).map(\.id)
+        XCTAssertTrue(o.contains("net-down"))
+        XCTAssertFalse(o.contains("net-packets") || o.contains("net-dns"), "\(o)")
     }
 
     func testTCPPing() throws {

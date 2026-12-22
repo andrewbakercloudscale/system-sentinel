@@ -1221,7 +1221,11 @@ public enum NetworkAnalysis {
                     : "Some company and guest networks drop ICMP at the firewall. A TCP handshake times the same round trip a web page sees."
                 out.append(x)
             }
-            if let p = h.packets {
+            // Internet down: every packet is lost and every lookup fails. That is the outage
+            // above, not two more problems, so they are not listed again.
+            let down = h.internetLoss == 100
+            if down {
+            } else if let p = h.packets {
                 out.append(packetInsight(link: link, health: h, packets: p))
             } else if h.fragments, let p = h.pathMTU, let i = h.interfaceMTU {
                 var x = Insight(id: "net-mtu", tone: p < 1400 ? .warning : .info, symbol: "square.split.2x1",
@@ -1234,7 +1238,7 @@ public enum NetworkAnalysis {
                 x.fixes = [.openSettings(.network)]
                 out.append(x)
             }
-            if !h.dnsOK || (h.dnsMs ?? 0) >= 300 {
+            if !down, !h.dnsOK || (h.dnsMs ?? 0) >= 300 {
                 out.append(Insight(id: "net-dns", tone: .warning, symbol: "text.magnifyingglass",
                                    title: h.dnsOK ? "Name lookups are slow: \(Int(h.dnsMs ?? 0)) ms" : "Name lookups are failing",
                                    detail: "Every new website waits for this first. Flushing the DNS cache (Checkup, Quick fixes) often helps; otherwise try DNS 1.1.1.1."))
