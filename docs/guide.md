@@ -491,6 +491,11 @@ older copy (signed differently): macOS keeps that entry, shows it on and greys t
 switch it on and Reopen. Deleting an app never removes its entry; − does. On managed Macs the
 privacy profile (`scripts/make-pppc.sh`) grants it by Developer ID and avoids all of this.
 
+Still stuck? While the banner shows Full Disk Access missing, **Diagnose Permission Issue** opens
+a report: the running copy and its signature, every other copy on the Mac, what each protected
+place answered, macOS's privacy log for the app, and each launch and reopen (from
+`permissions.log` in Application Support). **Copy all** or **Save to Desktop** to send it.
+
 ---
 
 ## Network
