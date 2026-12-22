@@ -23,7 +23,7 @@ final class MTRStore: ObservableObject {
     @Published private(set) var tunnel: String?
     /// The target's answer each round, for the over-time chart and the minute-by-minute windows.
     @Published private(set) var samples: [MTRSample] = []
-    @AppStorage("mtrDuration.v2") var duration = "2 min"
+    @AppStorage("mtrDuration.v3") var duration = "5 min"
     /// Rounds the running test will do, fixed when it starts.
     @Published private(set) var planned = 60
 
@@ -39,7 +39,7 @@ final class MTRStore: ObservableObject {
         ("apple.com", "Apple's website, served from Akamai or Apple's network"),
     ]
     static func seconds(_ d: String) -> Int {
-        switch d { case "1 min": 60; case "5 min": 300; case "15 min": 900; case "1 hour": 3600; default: 120 }
+        switch d { case "1 min": 60; case "5 min": 300; case "15 min": 900; case "1 hour": 3600; case "2 min": 120; default: 300 }
     }
     private var generation = 0
 

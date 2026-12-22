@@ -59,7 +59,7 @@ private struct NetworkReportBar: View {
     @ObservedObject var check = NetWatchStore.shared
     @ObservedObject var wifi = WiFiTestStore.shared
     @State private var asking = false
-    @State private var seconds = 120
+    @State private var seconds = 300
     @ObservedObject var run = HealthReportRun.shared
     @State private var wait: String?
 
@@ -101,8 +101,8 @@ private struct NetworkReportBar: View {
                 Text("How long should the tests run?").font(.callout.weight(.semibold))
                 HStack(spacing: 8) {
                     ChipPicker(options: Self.lengths.map(\.1),
-                               selection: Binding(get: { Self.lengths.first { $0.0 == seconds }?.1 ?? "2 min" },
-                                                  set: { v in seconds = Self.lengths.first { $0.1 == v }?.0 ?? 120 }),
+                               selection: Binding(get: { Self.lengths.first { $0.0 == seconds }?.1 ?? "5 min" },
+                                                  set: { v in seconds = Self.lengths.first { $0.1 == v }?.0 ?? 300 }),
                                color: netTint)
                         .fixedSize()
                     Spacer(minLength: 12)
@@ -151,7 +151,7 @@ private struct NetworkReportBar: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { wait = nil }
             return
         }
-        seconds = 120
+        seconds = 300
         asking = true
     }
 

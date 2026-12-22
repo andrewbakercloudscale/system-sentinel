@@ -502,7 +502,7 @@ Is the connection healthy, and which app is using it.
   Netskope, GlobalProtect and others) and the speed now. **Network issues** below it lists
   each problem found, with what to do.
 - **Network health report:** under the header, **Run All Tests** asks how long
-  (1, 2, 5, 10, 15 or 30 minutes; 2 by default), then **Start tests** runs a network check
+  (1, 2, 5, 10, 15 or 30 minutes; 5 by default), then **Start tests** runs a network check
   (Diagnose my network) and, on Wi-Fi, a Wi-Fi test together. **Stop** (red, with the time
   run) ends both early. Running the tests saves nothing: when both finish, look through the
   results, then **Export to PDF** (green, beside it) asks where to save the PDF; **Share…** and
@@ -537,7 +537,7 @@ Is the connection healthy, and which app is using it.
   counted apart and not blamed on DNS. **Map a name…** opens the [DNS map](#dns-map).
 - **Wi-Fi test: strength and consistency:** a **Live now** graph of the signal and the router
   delay over the last 2 minutes is always shown while the card is on screen; it is not recorded.
-  To record the Wi-Fi into the report, pick 1, 2, 5 or 15 minutes (2 by default) and **Start test** on the
+  To record the Wi-Fi into the report, pick 1, 2, 5 or 15 minutes (5 by default) and **Start test** on the
   right, or use **Run All Tests**. Once a second it reads the signal, noise and link speed and pings the router (the
   Wi-Fi alone, not the internet line); then it scans the networks around. You get **No
   problem** or **Problem**, graphs of the signal and the router delay on green, amber and red
@@ -547,7 +547,7 @@ Is the connection healthy, and which app is using it.
   copies it as text.
 - **Route test (mtr):** to 1.1.1.1, 8.8.8.8, google.com, cloudflare.com, apple.com or a name
   you type,
-  for 1, 2, 5 or 15 minutes or an hour (2 by default): loss, delay and jitter at every hop, who owns each hop's
+  for 1, 2, 5 or 15 minutes or an hour (5 by default): loss, delay and jitter at every hop, who owns each hop's
   network, a chart of when it happened and a report to send your provider.
 - **Speed test:** macOS's own `networkQuality`, about 20 seconds, against Apple's servers.
   Runs only when you click **Run**. It warns first on a phone hotspot or metered connection.

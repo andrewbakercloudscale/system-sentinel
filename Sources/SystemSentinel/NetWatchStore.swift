@@ -17,7 +17,7 @@ final class NetWatchStore: ObservableObject {
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var seconds = 0
     /// The length of the running check, fixed when it starts.
-    @Published private(set) var planned = 120
+    @Published private(set) var planned = 300
     /// Whether the running check captures packets.
     @Published private(set) var capturing = false
     @Published private(set) var watch = NetWatch.Watch()
@@ -36,8 +36,8 @@ final class NetWatchStore: ObservableObject {
     @AppStorage("netWatch.flavour") var flavourRaw = Flavour.light.rawValue
     var flavour: Flavour { Flavour(rawValue: flavourRaw) ?? .light }
     /// Seconds; a short check by default, up to half an hour for trouble that comes and goes.
-    // A new key: every Mac starts at 2 minutes, whatever an older version kept.
-    @AppStorage("netWatch.duration.v2") var duration = 120
+    // A new key: every Mac starts at 5 minutes, whatever an older version kept.
+    @AppStorage("netWatch.duration.v3") var duration = 300
     private var finishEarly = false
 
     private var generation = 0

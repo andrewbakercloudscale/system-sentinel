@@ -15,9 +15,9 @@ final class WiFiTestStore: ObservableObject {
     @Published private(set) var running = false
     @Published private(set) var scanning = false
     @Published private(set) var started: Date?
-    @Published private(set) var planned = 120
+    @Published private(set) var planned = 300
     @Published private(set) var failed: String?
-    @AppStorage("wifiTestDuration.v2") var duration = "2 min"
+    @AppStorage("wifiTestDuration.v3") var duration = "5 min"
     private var generation = 0
     /// The always-on graph: the last two minutes, read once a second while the Wi-Fi card is on
     /// screen and no test runs. Not recorded: a test, or Run All Tests, records into the report.
@@ -29,7 +29,7 @@ final class WiFiTestStore: ObservableObject {
     private let liveEpoch = Date()
 
     static let durations = ["1 min", "2 min", "5 min", "15 min"]
-    static func seconds(_ d: String) -> Int { d == "1 min" ? 60 : d == "5 min" ? 300 : d == "15 min" ? 900 : 120 }
+    static func seconds(_ d: String) -> Int { d == "1 min" ? 60 : d == "5 min" ? 300 : d == "15 min" ? 900 : d == "2 min" ? 120 : 300 }
     /// The length shown while a test runs: the one it was started with.
     static func label(_ s: Int) -> String { durations.first { seconds($0) == s } ?? "\(s / 60) min" }
 
