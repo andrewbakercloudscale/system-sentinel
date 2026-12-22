@@ -574,15 +574,11 @@ private struct CleanUp: View {
         HStack(alignment: .top, spacing: 10) {
             SymbolTile(symbol: symbol, color: Tab.memory.color, size: 24)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(title).font(.callout.weight(.semibold))
-                    if let amount {
-                        Text(amount).font(.title3.weight(.bold)).monospacedDigit().foregroundStyle(Tab.memory.color)
-                    }
-                    if let amountNote {
-                        Text(amountNote).font(.callout).foregroundStyle(.secondary)
-                    }
-                }
+                // One Text, so a narrow window wraps it instead of pushing the card wider.
+                (Text(title).font(.callout.weight(.semibold))
+                 + Text(amount.map { "  " + $0 } ?? "").font(.title3.weight(.bold)).foregroundColor(Tab.memory.color)
+                 + Text(amountNote.map { "  " + $0 } ?? "").font(.callout).foregroundColor(.secondary))
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(metrics: text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if let extra { extra }
             }
@@ -618,10 +614,10 @@ private struct WhatIsRunning: View {
     private func deviceRow(_ d: Model.SimDevice) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(d.name).font(.callout.weight(.semibold)).lineLimit(1)
+                Text(d.name).font(.callout.weight(.semibold)).lineLimit(1).truncationMode(.tail)
                 Text([d.runtime, "\(d.pids.count) processes", d.outOfRAM >= 1 << 20 ? "\(gb(d.outOfRAM)) compressed or in swap" : nil]
                     .compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 6)
             Text(gb(d.bytes)).font(.callout.weight(.bold)).monospacedDigit()
@@ -650,7 +646,8 @@ private struct WhatIsRunning: View {
                     else { jobs = jobs == nil ? model.jobs(app.pids) : nil }
                 }
             } label: {
-                Label(jobs == nil && devices == nil ? "What is running?" : "Hide", systemImage: jobs == nil ? "chevron.down" : "chevron.up")
+                let open = jobs != nil || devices != nil
+                Label(open ? "Hide" : "What is running?", systemImage: open ? "chevron.down" : "chevron.right")
                     .font(.caption.weight(.semibold)).foregroundStyle(Tab.memory.color)
                     .contentShape(Rectangle())
             }
