@@ -601,8 +601,111 @@ public struct DNSProbe: Equatable, Sendable {
     public var againMs: Int?
     /// The servers macOS asks, in its order.
     public var servers: [Server]
-    public init(name: String, macMs: Int, resolved: Bool, againMs: Int? = nil, servers: [Server]) {
+    /// Where macOS sends lookups: `domain` nil is everything else; a domain is split DNS (a VPN
+    /// or company network answering its own names).
+    public struct Route: Equatable, Sendable {
+        public let domain: String?
+        public let servers: [String]
+        public init(domain: String?, servers: [String]) { self.domain = domain; self.servers = servers }
+    }
+    /// One name timed through macOS (nil: not found or failed) and asked of each of its servers.
+    public struct NameCheck: Equatable, Sendable {
+        public let name: String
+        public let macMs: Int?
+        public let servers: [Server]
+        public init(name: String, macMs: Int?, servers: [Server]) { self.name = name; self.macMs = macMs; self.servers = servers }
+    }
+    public var routes: [Route] = []
+    public var names: [NameCheck] = []
+    /// Earlier lookups of the test name that took 300 ms or more, newest first.
+    public var recentSlow: [DNSHistory.Point] = []
+
+    public init(name: String, macMs: Int, resolved: Bool, againMs: Int? = nil, servers: [Server],
+                routes: [Route] = [], names: [NameCheck] = [], recentSlow: [DNSHistory.Point] = []) {
         self.name = name; self.macMs = macMs; self.resolved = resolved; self.againMs = againMs; self.servers = servers
+        self.routes = routes; self.names = names; self.recentSlow = recentSlow
+    }
+
+    /// Slow through macOS: a page visibly waits.
+    public static let slowMs = 300
+
+    /// The routes in `scutil --dns`: everything else first, then each split DNS domain.
+    public static func routes(_ resolvers: [Resolver]) -> [Route] {
+        var out = [Route(domain: nil, servers: NetParse.mainServers(resolvers))]
+        var seen = Set<String>()
+        for r in resolvers where r.supplemental && !r.mdns && !r.servers.isEmpty {
+            guard let d = r.domain?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")), !d.isEmpty,
+                  !d.hasSuffix("arpa"), d != "local", seen.insert(d).inserted else { continue }
+            out.append(Route(domain: d, servers: r.servers))
+        }
+        return out
+    }
+
+    /// The servers macOS asks for `name`: the longest split DNS domain it falls under, else the main ones.
+    public static func servers(for name: String, routes: [Route]) -> [String] {
+        let n = name.lowercased()
+        let split = routes.filter { r in r.domain.map { n == $0 || n.hasSuffix("." + $0) } == true }
+            .max { ($0.domain?.count ?? 0) < ($1.domain?.count ?? 0) }
+        return split?.servers ?? routes.first { $0.domain == nil }?.servers ?? []
+    }
+
+    /// Names to time: ones most work Macs use all day, and each split DNS domain (up to 3).
+    public static func sampleNames(routes: [Route]) -> [String] {
+        ["www.google.com", "login.microsoftonline.com", "teams.microsoft.com", "outlook.office365.com", "www.youtube.com", "github.com"]
+            + routes.compactMap(\.domain).prefix(3)
+    }
+
+    /// Servers that were slow or silent for most names they were asked: the slow name server.
+    public var slowServers: [(address: String, slow: Int, of: Int)] {
+        var order: [String] = []
+        var tally: [String: (slow: Int, of: Int)] = [:]
+        for s in names.flatMap(\.servers) {
+            if tally[s.address] == nil { order.append(s.address) }
+            var t = tally[s.address] ?? (0, 0)
+            t.of += 1
+            if !s.answered && s.status != "NXDOMAIN" || (s.ms ?? 0) >= Self.quickMs { t.slow += 1 }
+            tally[s.address] = t
+        }
+        return order.compactMap { a in tally[a].flatMap { $0.of > 0 && $0.slow * 2 >= $0.of && $0.slow > 0 ? (a, $0.slow, $0.of) : nil } }
+    }
+
+    /// Names slow or failing through macOS, slowest first.
+    public var slowNames: [NameCheck] {
+        names.filter { ($0.macMs ?? Int.max) >= Self.slowMs }.sorted { ($0.macMs ?? Int.max) > ($1.macMs ?? Int.max) }
+    }
+
+    /// Where lookups go, each name's times, and the earlier slow ones.
+    public func tables(gateway: String?, vpn: String?) -> [InsightTable] {
+        var out: [InsightTable] = []
+        if !routes.isEmpty {
+            out.append(InsightTable(title: "Where name lookups go", columns: ["Names", "DNS servers, in order", "Who runs it"],
+                                    rows: routes.map { r in
+                                        [r.domain.map { "ending in \($0)" } ?? "Everything else",
+                                         r.servers.isEmpty ? "none" : r.servers.joined(separator: ", "),
+                                         r.servers.map { Self.owner($0, gateway: gateway, vpn: vpn) }.uniqued().joined(separator: "; ")]
+                                    }))
+        }
+        if !names.isEmpty {
+            func ms(_ m: Int) -> String { m >= 1000 ? String(format: "%.1f s", Double(m) / 1000) : "\(m) ms" }
+            out.append(InsightTable(title: "Names looked up just now (! slow, ✗ failed)", columns: ["Name", "Through macOS", "Each DNS server asked directly"],
+                                    rows: names.map { n in
+                                        let mac = n.macMs.map { ($0 >= Self.slowMs ? "! " : "") + ms($0) } ?? "✗ not found"
+                                        let direct = n.servers.map { s -> String in
+                                            guard let m = s.ms, let st = s.status else { return "✗ \(s.address) no answer" }
+                                            let mark = st != "NOERROR" && st != "NXDOMAIN" ? "✗ " : m >= Self.quickMs ? "! " : ""
+                                            return "\(mark)\(s.address) \(st == "NOERROR" ? ms(m) : "\(st) in \(ms(m))")"
+                                        }.joined(separator: "; ")
+                                        return [n.name, mac, direct.isEmpty ? "none" : direct]
+                                    }))
+        }
+        if !recentSlow.isEmpty {
+            out.append(InsightTable(title: "Slow lookups of \(name) in the last day, newest first", columns: ["When", "Took"],
+                                    rows: recentSlow.prefix(12).map { p in
+                                        [Date(timeIntervalSince1970: TimeInterval(p.t)).formatted(.dateTime.weekday(.abbreviated).hour().minute()),
+                                         p.ms.map { $0 >= 1000 ? String(format: "%.1f s", Double($0) / 1000) : "\($0) ms" } ?? "?"]
+                                    } + (recentSlow.count > 12 ? [["and \(recentSlow.count - 12) earlier", ""]] : [])))
+        }
+        return out
     }
 
     /// Under this a server answered quickly.
@@ -678,6 +781,22 @@ public struct DNSProbe: Equatable, Sendable {
             detail = "Every DNS server is slow (up to \(slowest) ms): \(servers.map { "\(who($0)) \(said($0))" }.joined(separator: "; ")). The delay is on the way to them: the router, the line or the provider."
             steps = ["Restart the router.", "Try DNS 1.1.1.1 in System Settings, Network, Details, DNS. If that is also slow, the internet line itself is slow."]
         }
+        let slowList = slowNames.filter { $0.name != name }
+        if !slowList.isEmpty {
+            detail += " Slow just now: " + slowList.prefix(4).map { n in
+                "\(n.name) " + (n.macMs.map { $0 >= 1000 ? String(format: "%.1f s", Double($0) / 1000) : "\($0) ms" } ?? "failed")
+            }.joined(separator: ", ") + "."
+        } else if !names.isEmpty {
+            detail += " The \(names.count) other names tried just now were quick."
+        }
+        let bad = slowServers
+        if !bad.isEmpty {
+            detail += " Slow DNS server: " + bad.map { "\($0.address) (\(Self.owner($0.address, gateway: gateway, vpn: vpn))), slow for \($0.slow) of \($0.of) names" }.joined(separator: "; ") + "."
+        }
         return (detail, why, steps)
     }
+}
+
+extension Array where Element: Hashable {
+    func uniqued() -> [Element] { var seen = Set<Element>(); return filter { seen.insert($0).inserted } }
 }

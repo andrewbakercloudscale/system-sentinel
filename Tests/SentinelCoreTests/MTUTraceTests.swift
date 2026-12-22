@@ -61,4 +61,47 @@ final class MTUTraceTests: XCTestCase {
         let all = DNSProbe(name: "www.apple.com", macMs: 1562, resolved: true, servers: [.init(address: "41.1.1.1", ms: 900, status: "NOERROR")])
         XCTAssertTrue(all.explain(gateway: nil, vpn: nil, at: Date()).detail.contains("Every DNS server is slow"))
     }
+
+    func testSlowDNSNamesDomainsServersAndRoutes() {
+        let scutil = """
+        DNS configuration
+
+        resolver #1
+          search domain[0] : corp.example
+          nameserver[0] : 10.71.0.1
+          flags    : Request A records
+
+        resolver #2
+          domain   : corp.example
+          nameserver[0] : 10.9.9.9
+          flags    : Supplemental, Request A records
+
+        resolver #3
+          domain   : local
+          options  : mdns
+        """
+        let routes = DNSProbe.routes(NetParse.resolvers(scutil))
+        XCTAssertEqual(routes, [.init(domain: nil, servers: ["10.71.0.1"]), .init(domain: "corp.example", servers: ["10.9.9.9"])])
+        XCTAssertEqual(DNSProbe.servers(for: "wiki.corp.example", routes: routes), ["10.9.9.9"])
+        XCTAssertEqual(DNSProbe.servers(for: "github.com", routes: routes), ["10.71.0.1"])
+        XCTAssertTrue(DNSProbe.sampleNames(routes: routes).contains("corp.example"))
+
+        var p = DNSProbe(name: "www.apple.com", macMs: 1320, resolved: true, againMs: 289,
+                         servers: [.init(address: "10.71.0.1", ms: 9, status: "NOERROR")], routes: routes,
+                         names: [.init(name: "www.apple.com", macMs: 1320, servers: [.init(address: "10.71.0.1", ms: 9, status: "NOERROR")]),
+                                 .init(name: "github.com", macMs: 40, servers: [.init(address: "10.71.0.1", ms: 8, status: "NOERROR")]),
+                                 .init(name: "corp.example", macMs: 2100, servers: [.init(address: "10.9.9.9", ms: 1900, status: "NOERROR")]),
+                                 .init(name: "teams.microsoft.com", macMs: nil, servers: [.init(address: "10.71.0.1", ms: nil, status: nil)])])
+        p.recentSlow = [.init(t: 1_700_000_000, ok: true, ms: 800)]
+        let e = p.explain(gateway: "10.71.0.1", vpn: "Zscaler", at: Date())
+        XCTAssertTrue(e.detail.contains("Slow just now: teams.microsoft.com failed, corp.example 2.1 s"), e.detail)
+        XCTAssertTrue(e.detail.contains("Slow DNS server: 10.9.9.9"), e.detail)
+        XCTAssertFalse(e.detail.contains("Slow DNS server: 10.71.0.1 "), e.detail)
+        let t = p.tables(gateway: "10.71.0.1", vpn: "Zscaler")
+        XCTAssertEqual(t.map(\.title).first, "Where name lookups go")
+        XCTAssertEqual(t[0].rows[1][0], "ending in corp.example")
+        XCTAssertEqual(t[1].rows[2], ["corp.example", "! 2.1 s", "! 10.9.9.9 1.9 s"])
+        XCTAssertEqual(t[1].rows[3][1], "✗ not found")
+        XCTAssertEqual(t[2].rows.first?[1], "800 ms")
+    }
 }

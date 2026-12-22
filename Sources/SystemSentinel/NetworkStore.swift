@@ -246,7 +246,7 @@ final class NetworkStore: ObservableObject {
             }
         }()
         // The network name needs Location access since macOS 14; without it, nil.
-        return (name, WiFiInfo(ssid: i.ssid(), rssi: i.rssiValue(), noise: i.noiseMeasurement(), txRate: i.transmitRate(),
+        return (name, WiFiInfo(ssid: Model.publicName(i.ssid()), rssi: i.rssiValue(), noise: i.noiseMeasurement(), txRate: i.transmitRate(),
                                channel: ch?.channelNumber, band: band, width: width))
     }
 
@@ -287,7 +287,9 @@ final class NetworkStore: ObservableObject {
             var servers: [String]?
             var probe: DNSProbe?
             if !resolved || dnsMs >= 300 {
-                let list = Array(NetParse.mainServers(NetParse.resolvers(sh("/usr/sbin/scutil", ["--dns"], timeout: 4))).prefix(4))
+                let resolvers = NetParse.resolvers(sh("/usr/sbin/scutil", ["--dns"], timeout: 4))
+                let routes = DNSProbe.routes(resolvers)
+                let list = Array(NetParse.mainServers(resolvers).prefix(4))
                 let answers = await withTaskGroup(of: (Int, String, DigResult?).self) { group in
                     for (n, a) in list.enumerated() {
                         group.addTask {
@@ -302,9 +304,34 @@ final class NetworkStore: ObservableObject {
                 let t1 = Date()
                 let again = !sh("/usr/bin/dscacheutil", ["-q", "host", "-a", "name", DNSHistory.probeName], timeout: 6).isEmpty
                 let againMs = Date().timeIntervalSince(t1) * 1000
+                // Which names are slow and which server: a handful of everyday names and each
+                // split DNS domain, through macOS and asked of each of their servers.
+                let checks = await withTaskGroup(of: (Int, DNSProbe.NameCheck).self) { group in
+                    for (n, name) in DNSProbe.sampleNames(routes: routes).enumerated() {
+                        group.addTask {
+                            let t = Date()
+                            let ok = !sh("/usr/bin/dscacheutil", ["-q", "host", "-a", "name", name], timeout: 6).isEmpty
+                            let mac = ok ? Int(Date().timeIntervalSince(t) * 1000) : nil
+                            let direct = Array(DNSProbe.servers(for: name, routes: routes).prefix(3)).map { a -> DNSProbe.Server in
+                                let d = NetParse.dig(sh("/usr/bin/dig", ["@\(a)", name, "+time=2", "+tries=1"], timeout: 4))
+                                return DNSProbe.Server(address: a, ms: d?.ms, status: d?.status)
+                            }
+                            return (n, DNSProbe.NameCheck(name: name, macMs: mac, servers: direct))
+                        }
+                    }
+                    var out: [(Int, DNSProbe.NameCheck)] = []
+                    for await x in group { out.append(x) }
+                    return out.sorted { $0.0 < $1.0 }.map(\.1)
+                }
+                let first = DNSProbe.NameCheck(name: DNSHistory.probeName, macMs: resolved ? Int(dnsMs) : nil,
+                                               servers: answers.map { DNSProbe.Server(address: $0.1, ms: $0.2?.ms, status: $0.2?.status) })
+                let slowBefore = await MainActor.run {
+                    Array(self.dnsHistory.points.filter { $0.ok && ($0.ms ?? 0) >= DNSProbe.slowMs && $0.t >= Int(Date().timeIntervalSince1970) - 86_400 }.reversed())
+                }
                 probe = DNSProbe(name: DNSHistory.probeName, macMs: Int(dnsMs), resolved: resolved,
                                  againMs: again ? Int(againMs) : nil,
-                                 servers: answers.map { DNSProbe.Server(address: $0.1, ms: $0.2?.ms, status: $0.2?.status) })
+                                 servers: answers.map { DNSProbe.Server(address: $0.1, ms: $0.2?.ms, status: $0.2?.status) },
+                                 routes: routes, names: [first] + checks, recentSlow: slowBefore)
             }
             let (r, icmp) = await (router, internet)
             // Zero trust networks drop pings: time TCP handshakes instead, as tcping does.

@@ -1244,6 +1244,7 @@ public enum NetworkAnalysis {
                     out[out.count - 1].why = e.why
                     out[out.count - 1].steps = e.steps
                     out[out.count - 1].fixes = [.openSettings(.network)]
+                    out[out.count - 1].tables = p.tables(gateway: link.gateway, vpn: link.vpn)
                 }
             }
         }

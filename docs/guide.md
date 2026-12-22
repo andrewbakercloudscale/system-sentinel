@@ -522,6 +522,12 @@ Is the connection healthy, and which app is using it.
   www.netflix.com), which shows whether the router clamps MSS to fit a PPPoE or VPN line.
   When name lookups fail or are slow, it asks each DNS server directly and says which one,
   who runs it (router, VPN, Cloudflare, the provider), or that the delay is on the Mac itself.
+  The **Name lookups are slow** finding then shows three tables: **Where name lookups go**
+  (everything else, and each work domain the VPN answers, with its servers and who runs
+  them), **Names looked up just now** (everyday names such as login.microsoftonline.com and
+  teams.microsoft.com, and each work domain, timed through macOS and asked of each server
+  directly, slow ones marked !) and the **slow lookups in the last day**. The finding names the
+  slowest names and any DNS server that was slow for most of them.
 - **DNS doctor** (every 10 minutes): each DNS server the Mac uses, asked directly; whether
   names resolve and how fast; whether a name that cannot exist still gets an answer (a
   provider or network rewriting failed lookups); a sign-in page in the way (hotel and airport
