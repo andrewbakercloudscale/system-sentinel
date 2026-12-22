@@ -137,7 +137,8 @@ enum PermissionLog {
         s.append("Executable: \(Bundle.main.executablePath ?? "?")  pid \(getpid())  started \(launched)")
         let translocated = Bundle.main.bundlePath.contains("/AppTranslocation/")
         s.append("App Translocation (running from a random read-only copy): \(translocated ? "YES: move the app to Applications" : "no")")
-        s.append("Quarantine flag: " + run("/usr/bin/xattr", ["-p", "com.apple.quarantine", Bundle.main.bundlePath]))
+        let q = run("/usr/bin/xattr", ["-p", "com.apple.quarantine", Bundle.main.bundlePath])
+        s.append("Quarantine flag (set on downloads until first opened): " + (q.contains("No such xattr") ? "none" : q))
         s.append("")
         s.append("Full Disk Access checks (read = allowed, blocked = macOS refused, missing = not on this Mac):")
         for p in Permissions.fdaProbe() {
@@ -198,6 +199,8 @@ enum PermissionLog {
 /// "Diagnose permission issue": the full report on screen, with what happened in order
 /// (launches, reopens, settings opened, each change in the checks), and Copy and Save.
 struct PermissionDiagnoseView: View {
+    /// A report already collected (snapshots), so the view does not collect its own.
+    var preset: String?
     @State private var text = ""
     @State private var loading = true
     @State private var copied = false
@@ -216,7 +219,7 @@ struct PermissionDiagnoseView: View {
             if loading {
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Collecting: reading macOS's privacy log takes up to a minute…").font(.callout) }
             }
-            ScrollView([.vertical, .horizontal]) {
+            ScrollView {
                 Text(text.isEmpty ? " " : text)
                     .font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(10)
@@ -239,7 +242,9 @@ struct PermissionDiagnoseView: View {
         }
         .padding(18)
         .frame(minWidth: 760, minHeight: 560)
-        .onAppear { load() }
+        .onAppear {
+            if let preset { text = preset; loading = false } else { load() }
+        }
     }
 
     private func load() {

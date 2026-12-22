@@ -957,6 +957,7 @@ enum Snapshot {
         // The "Dig in" window, on Chrome when it is running, else the largest app.
         let digApp = model.memoryApps.first { $0.name.contains("Chrome") } ?? model.memoryApps.first
         let dug = digApp.map { DigView.job(model, $0)() }
+        let permissionReport = PermissionLog.report()
         // The zoomed chart windows too.
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             var zooms: [(String, AnyView, NSSize)] = [
@@ -964,6 +965,7 @@ enum Snapshot {
                 ("zoom-lasthour", AnyView(LastHourChart(model: model, zoomed: true)), NSSize(width: 960, height: 600)),
                 ("optimise", AnyView(OptimiseView(model: model, store: .shared)), NSSize(width: 720, height: 1500)),
             ]
+            zooms.append(("permission-diagnose", AnyView(PermissionDiagnoseView(preset: permissionReport)), NSSize(width: 900, height: 700)))
             if let digApp, let dug { zooms.append(("dig", AnyView(DigView(model: model, app: digApp, loaded: dug)), NSSize(width: 640, height: 2000))) }
             for (name, view, size) in zooms {
                 let host = NSHostingView(rootView: view.padding(14).frame(width: size.width, height: size.height)

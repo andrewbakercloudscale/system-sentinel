@@ -381,7 +381,7 @@ final class Permissions: ObservableObject {
     }
 
     /// Places only Full Disk Access opens. Reading them never shows a prompt.
-    nonisolated static let fdaProbes = ["Library/Application Support/com.apple.TCC/TCC.db", "Library/Safari", "Library/Mail",
+    nonisolated static let fdaProbes = ["Library/Safari", "Library/Mail",
                                         "Library/Messages", ".Trash", "Library/Containers/com.apple.stocks"]
 
     /// What each probe gave: "read", "blocked" or "missing", for Diagnostics.
