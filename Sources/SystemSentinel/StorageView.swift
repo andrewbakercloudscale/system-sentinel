@@ -17,7 +17,7 @@ struct StorageView: View {
             if !store.insights.isEmpty {
                 InsightList(model: model, only: store.insights, title: "Storage insights")
             }
-            StorageTimeline(store: store)
+            StorageTimeline(store: store, cleanup: store.cleanup)
             WhatGrew(model: model, store: store).id("grew")
             QuickCleanups(store: store).id("cleanups")
             CleanupCard(store: store.cleanup, storage: store).id("autocleanup")
@@ -275,6 +275,8 @@ private struct FullAccessNote: View {
 
 private struct StorageTimeline: View {
     @ObservedObject var store: StorageStore
+    /// Its runs are marked on the chart and named beside the changes they made.
+    @ObservedObject var cleanup: CleanupStore
     @AppStorage("storageRange") private var range = "7 days"
     static let ranges: [(String, TimeInterval, Int)] = [("24 hours", 86_400, 600), ("7 days", 7 * 86_400, 3600),
                                                        ("30 days", 30 * 86_400, 6 * 3600), ("90 days", 90 * 86_400, 86_400)]
@@ -293,8 +295,9 @@ private struct StorageTimeline: View {
         Card(title: "Disk use over time", symbol: "chart.xyaxis.line", tint: storageTint,
              trailing: AnyView(ChipPicker(options: Self.ranges.map(\.0), selection: $range, color: storageTint))) {
             tiles(points)
-            chart(Self.buckets(points, size: size))
-            jumpList(StorageAnalysis.jumps(points))
+            let runs = cleanup.history.filter { $0.date >= Date().addingTimeInterval(-span) }
+            chart(Self.buckets(points, size: size), runs: runs)
+            jumpList(StorageAnalysis.jumps(points), runs: runs)
         }
     }
 
@@ -326,8 +329,17 @@ private struct StorageTimeline: View {
         }
     }
 
+    static func runName(_ e: CleanupHistoryEntry) -> String {
+        e.trigger == .manual ? "Clean-up you ran" : "Automatic clean-up"
+    }
+
+    /// The clean-up run inside a change's hour (10 minutes either side, for the sampling).
+    static func run(for j: StorageAnalysis.Jump, in runs: [CleanupHistoryEntry]) -> CleanupHistoryEntry? {
+        runs.last { $0.date >= j.from.addingTimeInterval(-600) && $0.date <= j.to.addingTimeInterval(600) }
+    }
+
     @ViewBuilder
-    private func chart(_ buckets: [Bucket]) -> some View {
+    private func chart(_ buckets: [Bucket], runs: [CleanupHistoryEntry]) -> some View {
         if buckets.count < 2 {
             Text("Collecting: disk use is recorded every 10 minutes and kept for 90 days.")
                 .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 60)
@@ -337,11 +349,22 @@ private struct StorageTimeline: View {
             let values = buckets.map(\.used)
             let lo = max(0, (values.min() ?? 0) - 10)
             let hi = (values.max() ?? 0) + 5
-            Chart(buckets) { b in
-                AreaMark(x: .value("Time", b.start, unit: unit), yStart: .value("GB", lo), yEnd: .value("GB", b.used))
-                    .foregroundStyle(storageTint.opacity(0.25))
-                LineMark(x: .value("Time", b.start, unit: unit), y: .value("GB", b.used))
-                    .foregroundStyle(storageTint)
+            Chart {
+                ForEach(buckets) { b in
+                    AreaMark(x: .value("Time", b.start, unit: unit), yStart: .value("GB", lo), yEnd: .value("GB", b.used))
+                        .foregroundStyle(storageTint.opacity(0.25))
+                    LineMark(x: .value("Time", b.start, unit: unit), y: .value("GB", b.used))
+                        .foregroundStyle(storageTint)
+                }
+                ForEach(runs) { e in
+                    RuleMark(x: .value("Time", e.date))
+                        .foregroundStyle(Tab.battery.color)
+                        .lineStyle(StrokeStyle(lineWidth: 2, dash: [5, 3]))
+                        .annotation(position: .top, alignment: .center, spacing: 2) {
+                            Text(Self.runName(e)).font(.caption.weight(.semibold)).foregroundStyle(Tab.battery.color)
+                                .fixedSize()
+                        }
+                }
             }
             .chartYScale(domain: lo...hi)
             .chartXScale(domain: now.addingTimeInterval(-span)...now)
@@ -356,12 +379,17 @@ private struct StorageTimeline: View {
                     AxisValueLabel(format: span > 86_400 ? .dateTime.month(.abbreviated).day() : .dateTime.hour().minute()).font(.system(size: 9))
                 }
             }
-            .frame(height: 130)
+            .frame(height: runs.isEmpty ? 130 : 150)
+            if !runs.isEmpty {
+                Label("Dashed green line: a clean-up ran then. History, under Automatic clean-up, lists what each one moved.",
+                      systemImage: "sparkles")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
     @ViewBuilder
-    private func jumpList(_ jumps: [StorageAnalysis.Jump]) -> some View {
+    private func jumpList(_ jumps: [StorageAnalysis.Jump], runs: [CleanupHistoryEntry]) -> some View {
         if !jumps.isEmpty {
             Text("BIGGEST CHANGES").sectionLabel()
             ForEach(jumps.prefix(5)) { j in
@@ -369,6 +397,10 @@ private struct StorageTimeline: View {
                     Image(systemName: j.bytes > 0 ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
                         .foregroundStyle(j.bytes > 0 ? amber : Tab.battery.color)
                     Text("\(j.bytes > 0 ? "Used" : "Freed") \(gb(j.bytes.magnitude))").font(.callout.weight(.semibold))
+                    if let r = Self.run(for: j, in: runs) {
+                        Label(Self.runName(r), systemImage: "sparkles").font(.callout.weight(.semibold))
+                            .foregroundStyle(Tab.battery.color)
+                    }
                     Spacer()
                     Text("\(j.from.formatted(.dateTime.weekday(.abbreviated).day().hour().minute())) to \(j.to.formatted(date: .omitted, time: .shortened))")
                         .font(.caption).foregroundStyle(.secondary)
