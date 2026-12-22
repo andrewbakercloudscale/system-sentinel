@@ -257,19 +257,65 @@ final class StorageStore: ObservableObject {
         working.insert("trash")
         let before = disk
         Task.detached {
-            let ok = StorageStore.osascript("tell application \"Finder\" to empty trash")
-            // Finder empties in the background; give it a moment before measuring.
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            // A big Trash takes Finder longer than AppleScript's usual 2 minute wait.
+            var r = StorageStore.osascriptResult("with timeout of 900 seconds\ntell application \"Finder\" to empty trash\nend timeout")
+            // Not allowed to ask Finder: with Full Disk Access the Trash can be emptied directly.
+            var direct: (removed: Int, failed: [String])?
+            if !r.ok, r.code == -1743 || r.code == -1744 || r.code == -10004, Permissions.hasFullDiskAccess() {
+                direct = StorageStore.emptyTrashDirectly()
+                if direct?.failed.isEmpty == true { r = (true, 0, "") }
+            }
+            if r.ok {
+                // Finder empties in the background; give it a moment before measuring.
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+            }
             await MainActor.run {
                 self.working.remove("trash")
-                if ok {
+                if r.ok {
                     self.found.places["trash"] = 0
                     self.trashedHere = 0
                     self.afterCleanup("Trash emptied", before: before)
+                    return
                 }
-                else { self.toast(Model.Toast(ok: false, title: "The Trash was not emptied", detail: "Allow System Sentinel to control Finder in System Settings, Privacy & Security, Automation.")) }
+                var t = Model.Toast(ok: false, title: "The Trash was not emptied", detail: StorageStore.trashFailure(r.code, r.message, direct: direct))
+                if [-1743, -1744, -10004].contains(r.code) {
+                    t.linkTitle = "Open Automation settings"
+                    t.link = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")
+                }
+                self.toast(t)
+                if direct != nil { self.readDisk() }
             }
         }
+    }
+
+    /// What went wrong, in words, from AppleScript's error number and Finder's own message.
+    nonisolated static func trashFailure(_ code: Int, _ message: String, direct: (removed: Int, failed: [String])?) -> String {
+        if let d = direct, !d.failed.isEmpty {
+            return "\(d.removed) item\(d.removed == 1 ? "" : "s") deleted; \(d.failed.count) could not be: \(d.failed.prefix(3).joined(separator: ", ")). They may be in use or locked."
+        }
+        switch code {
+        case -1743, -1744, -10004:
+            return "System Sentinel is not allowed to control Finder. Turn it on under System Sentinel in System Settings, Privacy & Security, Automation, or empty the Trash from the Dock."
+        case -1712:
+            return "Finder took too long. It may still be emptying: check the Trash in a minute."
+        case -128:
+            return "Emptying was cancelled."
+        default:
+            let m = message.isEmpty ? "Finder gave no reason." : message
+            return "Finder said: \(m) An item may be in use or locked; empty the Trash from the Dock to see which."
+        }
+    }
+
+    /// Deletes everything in this person's Trash without Finder. Needs Full Disk Access.
+    nonisolated static func emptyTrashDirectly() -> (removed: Int, failed: [String]) {
+        let fm = FileManager.default
+        let trash = fm.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
+        guard let items = try? fm.contentsOfDirectory(at: trash, includingPropertiesForKeys: nil) else { return (0, ["the Trash folder"]) }
+        var removed = 0, failed: [String] = []
+        for u in items where u.lastPathComponent != ".DS_Store" {
+            do { try fm.removeItem(at: u); removed += 1 } catch { failed.append(u.lastPathComponent) }
+        }
+        return (removed, failed)
     }
 
     func moveToTrash(_ items: [FoundItem], key: String) {
@@ -381,6 +427,30 @@ final class StorageStore: ObservableObject {
     func reveal(_ path: String) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
 
     func openFullDiskAccess() { Permissions.showFullDiskAccess() }
+
+    /// Runs AppleScript and keeps its error: the number (-1743 is "not allowed") and message.
+    nonisolated static func osascriptResult(_ script: String) -> (ok: Bool, code: Int, message: String) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        p.arguments = ["-e", script]
+        let err = Pipe()
+        p.standardError = err
+        p.standardOutput = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return (false, 0, "osascript could not start.") }
+        let data = err.fileHandleForReading.readDataToEndOfFile()
+        p.waitOffMain()
+        if p.terminationStatus == 0 { return (true, 0, "") }
+        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        // "execution error: Finder got an error: … (-1743)"
+        var code = 0
+        if let r = text.range(of: #"\((-?\d+)\)\s*$"#, options: .regularExpression) {
+            code = Int(text[r].trimmingCharacters(in: CharacterSet(charactersIn: "() "))) ?? 0
+        }
+        var message = text
+        if let r = message.range(of: "execution error: ") { message = String(message[r.upperBound...]) }
+        message = message.replacingOccurrences(of: #"\s*\(-?\d+\)\s*$"#, with: "", options: .regularExpression)
+        return (false, code, message.hasSuffix(".") || message.isEmpty ? message : message + ".")
+    }
 
     nonisolated static func osascript(_ script: String) -> Bool {
         let p = Process()
