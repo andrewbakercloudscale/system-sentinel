@@ -518,6 +518,16 @@ private struct CleanUp: View {
     @ObservedObject var model: Model
     let memory: MemoryStatus
 
+    /// Plain words for helpers whose names say nothing to most people, said before what quitting frees.
+    static func whatItIs(_ name: String, copies: Int) -> String {
+        let n = name.lowercased()
+        guard n.hasSuffix("-mcp") || n.hasPrefix("mcp-") || n.contains("-mcp-") || n.hasSuffix(" mcp") else { return "" }
+        let what = n.contains("chrome") || n.contains("browser") || n.contains("playwright") || n.contains("puppeteer")
+            ? " It is not Chrome itself, so quitting Chrome leaves it running." : ""
+        let many = copies > 2 ? " It has \(copies) processes now, a few for each session." : ""
+        return "A helper (MCP server) that an AI coding tool such as Claude Code or Cursor starts for each open session, so the AI can use a tool.\(what) It runs until that session closes.\(many) Quitting it is safe: only that tool stops working in those sessions until they restart. "
+    }
+
     var body: some View {
         let m = memory
         let up = MemoryStatus.uptime()
@@ -526,7 +536,7 @@ private struct CleanUp: View {
                 let t = model.ruleTarget(top)
                 let canQuit = t.sample.pid != getpid() && Safety.canKillManually(t.sample)
                 action(symbol: "xmark.app.fill", title: "Quit \(t.name)",
-                       text: "Frees about \(gb(model.ruleBytes(t))), including \(gb(top.outOfRAM)) compressed or in swap: the most of any app. Quitting an app frees its part of swap; only a restart empties all of it\(model.canRestart(t.pids) ? "; Restart quits it and opens it again" : ""). The rest are under Memory by app.",
+                       text: CleanUp.whatItIs(t.name, copies: top.pids.count) + "Frees about \(gb(model.ruleBytes(t))), including \(gb(top.outOfRAM)) compressed or in swap: the most of any app. Quitting an app frees its part of swap; only a restart empties all of it\(model.canRestart(t.pids) ? "; Restart quits it and opens it again" : ""). The rest are under Memory by app.",
                        extra: top.pids.count > 1 && !Model.isVM(top.key) ? AnyView(WhatIsRunning(model: model, app: top)) : nil,
                        button: canQuit ? AnyView(HStack(spacing: 6) {
                            if model.canRestart(t.pids) {
