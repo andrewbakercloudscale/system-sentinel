@@ -380,6 +380,7 @@ private struct StorageTimeline: View {
                 }
             }
             .frame(height: runs.isEmpty ? 130 : 150)
+            .padding(.top, runs.isEmpty ? 0 : 10)
             if !runs.isEmpty {
                 Label("Dashed green line: a clean-up ran then. History, under Automatic clean-up, lists what each one moved.",
                       systemImage: "sparkles")
