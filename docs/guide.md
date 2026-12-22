@@ -493,7 +493,8 @@ privacy profile (`scripts/make-pppc.sh`) grants it by Developer ID and avoids al
 
 Still stuck? While the banner shows Full Disk Access missing, **Diagnose Permission Issue** opens
 a report: the running copy and its signature, every other copy on the Mac, what each protected
-place answered, macOS's privacy log for the app, and each launch and reopen (from
+place answered, any MDM privacy profile lines that name the app (with the signing requirement
+they expect: one made for a copy signed by someone else is ignored), macOS's privacy log for the app, and each launch and reopen (from
 `permissions.log` in Application Support). **Copy all** or **Save to Desktop** to send it.
 
 ---
