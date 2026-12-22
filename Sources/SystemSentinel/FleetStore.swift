@@ -305,7 +305,7 @@ final class FleetStore: ObservableObject {
         }
         return .init(totalGB: Fleet.gb(d.total), freeGB: Fleet.gb(d.available),
                      growthGBPerDay: growth.map { Fleet.r($0 / 1_073_741_824) },
-                     daysUntilFull: StorageAnalysis.daysUntilFull(free: d.available, perDay: growth).map { $0.rounded() },
+                     daysUntilFull: StorageAnalysis.daysUntilFull(free: d.available, trash: s.trashBytes, perDay: growth).map { $0.rounded() },
                      scan: scan)
     }
 

@@ -531,10 +531,11 @@ public enum StorageAnalysis {
         return (slope > 0) == (net > 0) ? slope : net
     }
 
-    /// Days until the free space runs out at this pace. nil when not filling up.
-    public static func daysUntilFull(free: UInt64, perDay: Double?) -> Double? {
+    /// Days until the free space runs out at this pace. nil when not filling up. What sits in
+    /// the Trash counts as free: emptying it is one click, so it is not where the disk is going.
+    public static func daysUntilFull(free: UInt64, trash: UInt64 = 0, perDay: Double?) -> Double? {
         guard let g = perDay, g > 100 * 1_048_576 else { return nil }
-        return Double(free) / g
+        return Double(free + trash) / g
     }
 
     public struct Jump: Equatable, Sendable, Identifiable {
@@ -682,7 +683,7 @@ public enum StorageAnalysis {
             out.append(x)
         case .ok: break
         }
-        if let days = daysUntilFull(free: disk.available, perDay: perDay), days < 60 {
+        if let days = daysUntilFull(free: disk.available, trash: found.places["trash"] ?? 0, perDay: perDay), days < 60 {
             var x = Insight(id: "disk-forecast", tone: days < 14 ? .critical : .warning, symbol: "chart.line.uptrend.xyaxis",
                             title: "At this pace the disk is full in about \(Int(days.rounded())) days",
                             detail: "Use is growing by \(gb(UInt64(perDay ?? 0))) a day over the last week.")

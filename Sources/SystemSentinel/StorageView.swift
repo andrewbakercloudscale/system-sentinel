@@ -11,7 +11,7 @@ struct StorageView: View {
     var body: some View {
         VStack(spacing: 10) {
             if let d = store.disk {
-                StorageHero(disk: d, perDay: StorageAnalysis.growthPerDay(store.history.since(Date().addingTimeInterval(-7 * 86_400))))
+                StorageHero(disk: d, trash: store.trashBytes, perDay: StorageAnalysis.growthPerDay(store.history.since(Date().addingTimeInterval(-7 * 86_400))))
             }
             if !store.fullAccess { FullAccessNote(store: store) }
             if !store.insights.isEmpty {
@@ -173,6 +173,7 @@ private func shortPath(_ p: String) -> String {
 
 private struct StorageHero: View {
     let disk: DiskSpace
+    var trash: UInt64 = 0
     let perDay: Double?
 
     var body: some View {
@@ -211,7 +212,7 @@ private struct StorageHero: View {
                 if let g = perDay {
                     Text((g >= 0 ? "+" : "−") + gb(UInt64(abs(g)))).font(.system(size: 22, weight: .bold, design: .rounded)).foregroundStyle(.white).monospacedDigit()
                     Text("a day, last 7 days").font(.caption).foregroundStyle(.white.opacity(0.85))
-                    if let days = StorageAnalysis.daysUntilFull(free: disk.available, perDay: g), days < 365 {
+                    if let days = StorageAnalysis.daysUntilFull(free: disk.available, trash: trash, perDay: g), days < 365 {
                         Text("full in ~\(Int(days.rounded())) days").font(.caption.weight(.semibold)).foregroundStyle(.white)
                     }
                 } else {
@@ -232,11 +233,11 @@ private struct StorageHero: View {
         }
     }
 
-    private var daysLeft: Double? { StorageAnalysis.daysUntilFull(free: disk.available, perDay: perDay) }
+    private var daysLeft: Double? { StorageAnalysis.daysUntilFull(free: disk.available, trash: trash, perDay: perDay) }
 
     /// Space is fine today but the forecast says it will not be: say both in one line.
     private var statusText: String {
-        if disk.level == .ok, let days = StorageAnalysis.daysUntilFull(free: disk.available, perDay: perDay), days < 60 {
+        if disk.level == .ok, let days = StorageAnalysis.daysUntilFull(free: disk.available, trash: trash, perDay: perDay), days < 60 {
             return "Enough space today, but filling up"
         }
         return status.text
@@ -319,7 +320,8 @@ private struct StorageTimeline: View {
                      label: "a day on average")
             if let days = daysUntilFull(perDay) {
                 StatTile(symbol: "calendar.badge.exclamationmark", color: days < 90 ? Theme.heat(80) : amber,
-                         value: days >= 365 ? "Over a year" : "\(Int(days.rounded())) days", label: "until the disk is full")
+                         value: days >= 365 ? "Over a year" : "\(Int(days.rounded())) days",
+                         label: store.trashBytes >= 1 << 30 ? "until full, Trash counted as free" : "until the disk is full")
             } else if let g = perDay, g > 0 {
                 // Under 100 MB a day: full only in years, not worth a countdown.
                 StatTile(symbol: "checkmark.circle.fill", color: Tab.battery.color, value: "Years away", label: "until full: growing slowly")
@@ -413,7 +415,7 @@ private struct StorageTimeline: View {
     /// Days until the disk is full at the average growth; nil when it is not growing.
     private func daysUntilFull(_ perDay: Double?) -> Double? {
         guard let d = store.disk else { return nil }
-        return StorageAnalysis.daysUntilFull(free: d.available, perDay: perDay)
+        return StorageAnalysis.daysUntilFull(free: d.available, trash: store.trashBytes, perDay: perDay)
     }
 }
 

@@ -36,6 +36,8 @@ final class StorageStore: ObservableObject {
     var ran: (TaskHealth.Job) -> Void = { _ in }
     /// Bytes this app moved to the Trash since it was last emptied.
     private var trashedHere: UInt64 = 0
+    /// What the Trash holds, as last measured (or moved there by this app without Full Disk Access).
+    var trashBytes: UInt64 { found.places["trash"] ?? trashedHere }
     let home = FileManager.default.homeDirectoryForCurrentUser
 
     init(supportDir: URL, readOnly: Bool) {

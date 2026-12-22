@@ -123,6 +123,8 @@ public struct Vitals: Sendable {
     public var disk: DiskSpace?
     /// How fast the disk is filling, bytes a day over the last week, as the Storage tab shows it.
     public var diskPerDay: Double?
+    /// In the Trash: counted as free for the full-disk forecast, since emptying it is one click.
+    public var trashBytes: UInt64 = 0
     /// The checkup's network checks.
     public var networkChecks: [Check] = []
     public var sleep: SleepReport?
@@ -298,7 +300,7 @@ public enum Diagnose {
                          steps: status == .ok ? [] : ["Empty the Trash and clear rebuildable caches.", "Look at what grew this week.", "Move videos and old downloads to a drive."],
                          actions: [.goTo(tab: "Storage", card: status == .ok ? nil : "cleanups", label: status == .ok ? "Open Storage" : "Free up space")])]
         // Room today but not for long: under a month at this week's pace is worth saying now.
-        if let days = StorageAnalysis.daysUntilFull(free: free, perDay: v.diskPerDay), days < Diagnose.fullWithinDays {
+        if let days = StorageAnalysis.daysUntilFull(free: free, trash: v.trashBytes, perDay: v.diskPerDay), days < Diagnose.fullWithinDays {
             let n = max(1, Int(days.rounded()))
             out.insert(check(.disk, "filling", "Storage full in ~\(n) day\(n == 1 ? "" : "s")", days < 7 ? .problem : .warning,
                              "It is growing by \(bytes(UInt64(v.diskPerDay ?? 0))) a day over the last week, with \(bytes(free)) free.",
