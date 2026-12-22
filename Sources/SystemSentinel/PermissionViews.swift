@@ -377,16 +377,28 @@ final class Permissions: ObservableObject {
         (UserDefaults.standard.object(forKey: "perm.ae.\(id)") as? Int).map { OSStatus($0) }
     }
 
-    /// Reading a folder only Full Disk Access opens, without triggering a prompt.
-    nonisolated static func hasFullDiskAccess() -> Bool {
+    /// Places only Full Disk Access opens. Reading them never shows a prompt.
+    nonisolated static let fdaProbes = ["Library/Application Support/com.apple.TCC/TCC.db", "Library/Safari", "Library/Mail",
+                                        "Library/Messages", ".Trash", "Library/Containers/com.apple.stocks"]
+
+    /// What each probe gave: "read", "blocked" or "missing", for Diagnostics.
+    nonisolated static func fdaProbe() -> [(path: String, result: String)] {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        for p in ["Library/Safari", ".Trash", "Library/Mail"] {
-            let url = home.appendingPathComponent(p)
-            if FileManager.default.fileExists(atPath: url.path) {
-                return (try? FileManager.default.contentsOfDirectory(atPath: url.path)) != nil
-            }
+        return fdaProbes.map { p in
+            let path = home.appendingPathComponent(p).path
+            var dir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &dir) else { return (p, "missing") }
+            if dir.boolValue { return (p, (try? FileManager.default.contentsOfDirectory(atPath: path)) != nil ? "read" : "blocked") }
+            let fd = open(path, O_RDONLY)
+            if fd >= 0 { close(fd); return (p, "read") }
+            return (p, "blocked")
         }
-        return false
+    }
+
+    /// Granted when any of the places opens. Until 1.0.47 only the first one found was asked,
+    /// and Storage asked the Trash alone, so one odd folder could keep the banner up for good.
+    nonisolated static func hasFullDiskAccess() -> Bool {
+        fdaProbe().contains { $0.result == "read" }
     }
 
     /// Whether this app may send Apple Events to `bundleID`; with `ask`, macOS shows its prompt.

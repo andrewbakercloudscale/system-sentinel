@@ -100,6 +100,7 @@ extension Model {
             lines.append("  [\(e.area)] \(e.message) ×\(e.count), last \(e.last.formatted(date: .abbreviated, time: .shortened))")
         }
         if let c = lastCrash { lines += ["", "Last crash report: \(c.path)"] }
+        lines += ["", "Full Disk Access: " + (Permissions.hasFullDiskAccess() ? "granted" : "not granted") + " (" + Permissions.fdaProbe().map { "\($0.path) \($0.result)" }.joined(separator: ", ") + ")", "App: \(Bundle.main.bundlePath)"]
         return lines.joined(separator: "\n")
     }
 }

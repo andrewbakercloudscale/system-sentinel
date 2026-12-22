@@ -127,7 +127,7 @@ final class StorageStore: ObservableObject {
         var f = StorageAnalysis.Found()
         let h = home.path
         let fm = FileManager.default
-        let fullAccess = (try? fm.contentsOfDirectory(atPath: home.appendingPathComponent(".Trash").path)) != nil
+        let fullAccess = Permissions.hasFullDiskAccess()
         let guarded = FolderTree.guarded(fullAccess: fullAccess)
         let measured = DiskUsage.measurePlaces(home: home, skip: guarded)
         f.places = measured.sizes
