@@ -241,7 +241,7 @@ final class Permissions: ObservableObject {
         p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { PermissionLog.note("reopen failed: \(error.localizedDescription)", force: true); return }
         UserDefaults.standard.set(true, forKey: "perm.fdaReopened")
-        PermissionLog.note("reopen: quitting to start again", force: true)
+        PermissionLog.note("reopen: quitting to start again", force: true, wait: true)
         NSApplication.shared.terminate(nil)
     }
 

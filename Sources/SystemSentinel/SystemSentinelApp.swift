@@ -958,6 +958,7 @@ enum Snapshot {
         let digApp = model.memoryApps.first { $0.name.contains("Chrome") } ?? model.memoryApps.first
         let dug = digApp.map { DigView.job(model, $0)() }
         let permissionReport = PermissionLog.report()
+        try? permissionReport.write(to: URL(fileURLWithPath: dir).appendingPathComponent("permission-report.txt"), atomically: true, encoding: .utf8)
         // The zoomed chart windows too.
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             var zooms: [(String, AnyView, NSSize)] = [
@@ -1153,6 +1154,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !CommandLine.arguments.contains("--snapshot") {
             PermissionLog.note("launch \(Model.appVersion) from \(Bundle.main.bundlePath) pid \(getpid())", force: true)
+            NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+                PermissionLog.note("quit", force: true, wait: true)
+            }
         }
         #if DEBUG
         // Development only: a 20 s check, then its PDF to the given path, to check the layout.

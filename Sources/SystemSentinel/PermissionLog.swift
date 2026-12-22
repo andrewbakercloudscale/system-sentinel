@@ -18,8 +18,8 @@ enum PermissionLog {
     nonisolated(unsafe) private static var lastLine = ""
 
     /// One line per launch and per change in what the checks found; repeats are skipped.
-    static func note(_ event: String, force: Bool = false) {
-        queue.async {
+    static func note(_ event: String, force: Bool = false, wait: Bool = false) {
+        let work = {
             let probes = Permissions.fdaProbe().map { "\($0.path)=\($0.result)" }.joined(separator: " ")
             let flags = "opened=\(UserDefaults.standard.bool(forKey: "perm.fdaOpened")) reopened=\(UserDefaults.standard.bool(forKey: "perm.fdaReopened"))"
             let body = "\(event) | \(probes) | \(flags)"
@@ -39,6 +39,7 @@ enum PermissionLog {
                 if lines.count > 2_500 { try? (lines.suffix(2_000).joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8) }
             }
         }
+        if wait { queue.sync(execute: work) } else { queue.async(execute: work) }
     }
 
     /// Runs a tool and returns what it printed on both outputs, with its exit status when not 0.
@@ -169,17 +170,55 @@ enum PermissionLog {
         s.append("What the TCC databases hold for this app:")
         s.append(tccRows())
         s.append("")
-        s.append("What macOS's privacy service logged about System Sentinel in the last 2 hours:")
-        let log = run("/usr/bin/log", ["show", "--last", "2h", "--style", "compact", "--predicate",
-                                       "(subsystem == \"com.apple.TCC\" OR process == \"tccd\") AND (eventMessage CONTAINS[c] \"systemsentinel\" OR eventMessage CONTAINS[c] \"System Sentinel\")"],
+        s.append("Full Disk Access granted by MDM privacy profiles (PPPC), per app (the Mac's own profiles list):")
+        let sp = run("/usr/sbin/system_profiler", ["SPConfigurationProfileDataType"], timeout: 30).split(separator: "\n").map(String.init)
+        var pppc: [String] = []
+        for (i, l) in sp.enumerated() where l.contains("SystemPolicyAllFiles =") {
+            pppc.append("  profile block at line \(i):")
+            for m in sp[(i + 1)..<min(sp.count, i + 80)] {
+                if m.trimmingCharacters(in: .whitespaces) == ");" { break }
+                if ["Identifier =", "Allowed =", "Authorization ="].contains(where: m.contains) { pppc.append("    " + m.trimmingCharacters(in: .whitespaces)) }
+            }
+        }
+        s.append(pppc.isEmpty ? "  none" : pppc.joined(separator: "\n"))
+        s.append(sp.contains { $0.contains(bundleID) } ? "  System Sentinel IS named in a profile" : "  System Sentinel is not named in any profile")
+        s.append("")
+        // A fresh check with macOS's full privacy log on, so its answer and reason are captured.
+        let from = Date().addingTimeInterval(-2)
+        _ = Permissions.fdaProbe()
+        Thread.sleep(forTimeInterval: 2)
+        let stamp = DateFormatter()
+        stamp.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        s.append("macOS's privacy service (tccd), every line during a fresh Full Disk Access check just now (info and debug on):")
+        let live = run("/usr/bin/log", ["show", "--info", "--debug", "--style", "compact", "--start", stamp.string(from: from),
+                                        "--predicate", "subsystem == \"com.apple.TCC\" OR process == \"tccd\" OR process == \"sandboxd\""], timeout: 60)
+            .split(separator: "\n").map(String.init)
+        // Keep only the requests about this app: find their message ids, then every line with one.
+        let me = ["systemsentinel", "pid:\(getpid()),", "pid=\(getpid()),"]
+        var ids = Set<String>()
+        for l in live where me.contains(where: l.contains) || l.contains("SystemPolicyAllFiles") {
+            if let r = l.range(of: #"msgID=[0-9]+\.[0-9]+"#, options: .regularExpression) { ids.insert(String(l[r])) }
+        }
+        let mine = live.filter { l in
+            guard !l.contains("kTCCCodeIdentity") else { return false }
+            if let r = l.range(of: #"msgID=[0-9]+\.[0-9]+"#, options: .regularExpression) { return ids.contains(String(l[r])) }
+            return l.contains("SystemPolicyAllFiles") || l.contains("systemsentinel")
+        }
+        s.append(mine.isEmpty ? "  (nothing: macOS answered from its cache, without asking tccd)" : indent(mine.suffix(400).joined(separator: "\n")))
+        s.append("")
+        s.append("Managed privacy settings (MDM) logged in the last 2 hours:")
+        let managed = run("/usr/bin/log", ["show", "--last", "2h", "--info", "--style", "compact", "--predicate",
+                                           "subsystem == \"com.apple.TCC\" AND category == \"managed_settings\""], timeout: 60)
+            .split(separator: "\n").filter { !$0.hasPrefix("Timestamp") }
+        s.append(managed.isEmpty ? "  (nothing)" : indent(managed.suffix(100).joined(separator: "\n")))
+        s.append("")
+        s.append("What tccd logged about System Sentinel in the last 2 hours (identity dumps and Spotlight noise left out):")
+        let log = run("/usr/bin/log", ["show", "--last", "2h", "--info", "--style", "compact", "--predicate",
+                                       "(subsystem == \"com.apple.TCC\" OR process == \"tccd\") AND (eventMessage CONTAINS[c] \"systemsentinel\" OR eventMessage CONTAINS[c] \"System Sentinel\" OR eventMessage CONTAINS \"SystemPolicyAllFiles\")"],
                       timeout: 90)
-        let logLines = log.split(separator: "\n")
-        let keys = ["SystemPolicyAllFiles", "AUTHREQ_RESULT", "csreq", "requirement", "Failed", "denied", "responsible="]
-        let key = logLines.filter { l in keys.contains { l.localizedCaseInsensitiveContains($0) } }
-        s.append("  Key lines (Full Disk Access answers, signature mismatches, and which app macOS holds responsible: launched from Terminal, macOS asks about Terminal instead):")
-        s.append(key.isEmpty ? "    (none)" : indent(indent(key.suffix(120).joined(separator: "\n"))))
-        s.append("  Full log, last 400 lines:")
-        s.append(logLines.isEmpty ? "  (nothing)" : indent(logLines.suffix(400).joined(separator: "\n")))
+        let noise = ["kTCCCodeIdentity", "mdfind", "TCCAccessRequestIndirect", "target_executable_path_URL", "staticCode", "AUTHREQ_ATTRIBUTION"]
+        let logLines = log.split(separator: "\n").filter { l in !noise.contains { l.contains($0) } && l.hasPrefix("20") }
+        s.append(logLines.isEmpty ? "  (nothing)" : indent(logLines.suffix(300).joined(separator: "\n")))
         s.append("")
         s.append("Recent crash reports:")
         let reports = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports")
