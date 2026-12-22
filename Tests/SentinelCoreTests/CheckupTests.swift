@@ -56,6 +56,10 @@ final class CheckupTests: XCTestCase {
     func testRiskHeuristics() {
         XCTAssertEqual(CheckParse.remoteTool("/Applications/AnyDesk.app/Contents/MacOS/AnyDesk"), "AnyDesk")
         XCTAssertNil(CheckParse.remoteTool("/Applications/Safari.app/Contents/MacOS/Safari"))
+        XCTAssertNil(CheckParse.remoteTool("/System/Library/PrivateFrameworks/CoreParsec.framework/parsecd"), "Apple's Siri suggestions daemon")
+        XCTAssertNil(CheckParse.remoteTool("/System/Library/PrivateFrameworks/CoreParsec.framework/parsec-fbf"))
+        XCTAssertEqual(CheckParse.remoteTool("/Applications/Parsec.app/Contents/MacOS/parsecd"), "Parsec")
+        XCTAssertEqual(CheckParse.remoteTool("/usr/local/bin/cloudflared"), "Cloudflare tunnel")
         let home = "/Users/a"
         XCTAssertTrue(CheckParse.oddLocation("/tmp/x", home: home))
         XCTAssertTrue(CheckParse.oddLocation("/Users/a/Downloads/run", home: home))

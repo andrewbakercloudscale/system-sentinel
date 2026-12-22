@@ -257,6 +257,9 @@ public enum CheckParse {
     ]
 
     public static func remoteTool(_ path: String) -> String? {
+        // macOS's own programs are not third party remote access tools, whatever their names:
+        // Apple's Siri suggestions daemon is /System/Library/PrivateFrameworks/CoreParsec.framework/parsecd.
+        if path.hasPrefix("/System/") || (path.hasPrefix("/usr/") && !path.hasPrefix("/usr/local/")) { return nil }
         let n = (path as NSString).lastPathComponent.lowercased()
         let p = path.lowercased()
         return remoteAccessTools.first { n.contains($0.key) || p.contains("/\($0.key)") }?.value

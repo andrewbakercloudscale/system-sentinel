@@ -294,10 +294,13 @@ final class CheckupStore: ObservableObject {
             let path = t[sp...].trimmingCharacters(in: .whitespaces)
             if path.hasPrefix("/") { paths[path] = pid }
         }
-        let remote = Set(paths.keys.compactMap(CheckParse.remoteTool))
+        let found = paths.compactMap { p, pid in CheckParse.remoteTool(p).map { (tool: $0, pid: pid, path: p) } }.sorted { $0.pid < $1.pid }
+        let remote = Set(found.map(\.tool))
         if !remote.isEmpty {
             out.append(Check(id: "remote-tools", area: .security, title: "Remote access running: \(remote.sorted().joined(separator: ", "))", status: .info,
-                             detail: "These let someone else see or control this Mac, or open a tunnel into it. Fine if you set them up; quit them if you did not."))
+                             detail: "These let someone else see or control this Mac, or open a tunnel into it. Fine if you set them up; quit them if you did not.",
+                             why: "Matched by program name. Each one is listed with its process ID and where it runs from, so you can find it in the Processes tab and check it is what the name says.",
+                             items: found.map { "\($0.tool): \(URL(fileURLWithPath: $0.path).lastPathComponent), PID \($0.pid), \($0.path)" }))
         }
         var odd: [String] = []
         for (p, _) in paths where CheckParse.oddLocation(p, home: home) {
