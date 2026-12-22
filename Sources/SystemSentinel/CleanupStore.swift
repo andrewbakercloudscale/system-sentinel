@@ -21,6 +21,8 @@ final class CleanupStore: ObservableObject {
     }
 
     @Published private(set) var settings: CleanupSettings
+    /// The settings are the organisation's MDM defaults: the person has not saved their own yet.
+    @Published private(set) var fromOrganisation = false
     @Published private(set) var preview: Preview?
     @Published private(set) var measuring = false
     @Published private(set) var running = false
@@ -54,6 +56,10 @@ final class CleanupStore: ObservableObject {
         history = historyLog.entries
         if let d = UserDefaults.standard.data(forKey: Self.settingsKey), let s = try? JSONDecoder().decode(CleanupSettings.self, from: d) {
             settings = s
+        } else if let m = Managed.cleanupDefaults {
+            // The organisation's starting point, until the person saves their own.
+            settings = m
+            fromOrganisation = true
         } else {
             settings = CleanupSettings()
         }
@@ -65,6 +71,7 @@ final class CleanupStore: ObservableObject {
         guard s != settings || !Self.asked else { Self.asked = true; return }
         settings = s
         Self.asked = true
+        fromOrganisation = false
         if let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: Self.settingsKey) }
         // The schedule counts from the first save, so ticking a box never starts a run at once.
         if s.anything, clock == nil { clock = Date() }
@@ -371,7 +378,12 @@ struct CleanupSettingsCard: View {
     var body: some View {
         Card(title: "Automatic clean-up", symbol: "sparkles", tint: cleanTint) {
             Text("Nothing runs until you tick it. Files only go to the Trash, where you can put them back; emptying the Trash is its own choice below.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if store.fromOrganisation {
+                Label("\(Managed.organization ?? "Your organisation") ticked these as a starting point. Change anything you like: once you save, your choice stays.",
+                      systemImage: "building.2")
+                    .font(.callout.weight(.semibold)).foregroundStyle(cleanTint).fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(CleanupCategory.allCases) { c in
                 CleanupCategoryRow(category: c, settings: $settings, size: store.preview?.by[c] ?? (store.preview == nil ? nil : .init(count: 0, bytes: 0)),
                                    measuring: store.measuring)

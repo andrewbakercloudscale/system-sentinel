@@ -39,6 +39,30 @@ keys are in "Data collection controls" below.
 | `ThreatListURL` | An `https://` address of your own plain text list, one IP address or CIDR range per line (`#` comments allowed). Downloaded daily alongside the public lists; a match shows as "On your organisation's list", the most serious kind. Not downloaded with `DisableThreatListDownload`. |
 | `WatchCountries` | An array of two-letter country codes (`RU`, `KP`) whose traffic the map and the network check mark as "Watched country". Default: BY, CU, IR, KP, RU, SY. An empty array watches none. |
 
+### Automatic clean-up defaults
+
+These give each Mac a **starting point** for Automatic clean-up. They are not a lock: a person sees
+"<OrganizationName> ticked these as a starting point" in Settings, can change anything, and once
+they save, their choice stays (a later profile change no longer touches it). Files only ever go to
+the Trash. Values the app does not offer are ignored.
+
+| Key | Type | Values |
+|---|---|---|
+| `DefaultCleanupCategories` | array of strings | `temporary`, `logs`, `developer`, `appCaches`, `browsers`, `downloads`, `installers`, `nodeModules` |
+| `DefaultCleanupAges` | dictionary, category to days | `temporary` 1/3/7/30, `logs` 7/30/90, `developer` and `appCaches` 7/14/30/90, `downloads` 30/90/180/365, `installers` 1/7/30, `nodeModules` 30/90/180 |
+| `DefaultCleanupSchedule` | string | `daily`, `weekly` (default), `monthly` |
+| `DefaultCleanupLowSpacePercent` | integer | 0 (off), 5, 10 (default), 15, 20: under this much free space the ticked categories run at once |
+| `DefaultCleanupEmptyTrash` | boolean | `true` permanently deletes Trash items older than `DefaultCleanupTrashKeepDays`. Default `false` |
+| `DefaultCleanupTrashKeepDays` | integer | 7 (default), 14, 30, 60 |
+
+```xml
+<key>DefaultCleanupCategories</key>
+<array><string>temporary</string><string>logs</string><string>developer</string><string>appCaches</string></array>
+<key>DefaultCleanupAges</key>
+<dict><key>developer</key><integer>14</integer><key>appCaches</key><integer>14</integer></dict>
+<key>DefaultCleanupSchedule</key><string>weekly</string>
+```
+
 A ready-to-upload profile with these recommended values and a managed login item (replace the `corp.example.com` placeholder under `InternalDomains` with your own domains) is in
 [`SystemSentinel-Managed.mobileconfig`](SystemSentinel-Managed.mobileconfig).
 

@@ -117,6 +117,26 @@ public struct CleanupSettings: Codable, Equatable, Sendable {
 
     /// Whether anything at all is allowed.
     public var anything: Bool { !enabled.isEmpty || emptyTrash }
+
+    /// An organisation's starting point from its MDM profile (DefaultCleanup… keys), used until
+    /// the person saves their own. Unknown categories and values not offered on screen are
+    /// dropped, so a typo can never set an age the app would not let a person pick. nil when the
+    /// profile sets none of them.
+    public static func managedDefaults(categories: [String]?, ages: [String: Int]?, schedule: String?,
+                                       lowSpacePercent: Int?, emptyTrash: Bool?, trashKeepDays: Int?) -> CleanupSettings? {
+        guard categories != nil || ages != nil || schedule != nil || lowSpacePercent != nil || emptyTrash != nil || trashKeepDays != nil
+        else { return nil }
+        var s = CleanupSettings()
+        s.enabled = Set((categories ?? []).compactMap { CleanupCategory(rawValue: $0.trimmingCharacters(in: .whitespaces)) })
+        for (k, d) in ages ?? [:] {
+            if let c = CleanupCategory(rawValue: k), c.dayChoices.contains(d) { s.setDays(c, d) }
+        }
+        if let v = schedule.flatMap({ Schedule(rawValue: $0.lowercased()) }) { s.schedule = v }
+        if let p = lowSpacePercent, lowSpaceChoices.contains(p) { s.lowSpacePercent = p }
+        if let e = emptyTrash { s.emptyTrash = e }
+        if let k = trashKeepDays, trashKeepChoices.contains(k) { s.trashKeepDays = k }
+        return s
+    }
 }
 
 /// One file or folder clean-up would move.

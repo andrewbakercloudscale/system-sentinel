@@ -37,7 +37,7 @@ enum Managed {
     static let allKeys = ["OrganizationName", "SupportContact", "DisableSelfUpdate", "DisableExplain", "DisablePublicDNSLookups", "DisableISPLookup",
                           "InternalDomains", "DisableProcessControl", "DisableAdminActions", "PacketCapture", "autoUpdateCheck",
                           "UpdateURL", "MetricsBucket", "MetricsRegion", "MetricsTrustAnchorARN", "MetricsProfileARN", "MetricsRoleARN",
-                          "MetricsCertificateIssuer", "MetricsPaused", "DisableThreatListDownload", "ThreatListURL", "WatchCountries"] + fleetPolicyKeys
+                          "MetricsCertificateIssuer", "MetricsPaused", "DisableThreatListDownload", "ThreatListURL", "WatchCountries"] + fleetPolicyKeys + cleanupDefaultKeys
     /// A configuration profile sets something for System Sentinel: an organisation manages this
     /// installation (a Mac merely enrolled in MDM does not count).
     static var isManaged: Bool { allKeys.contains(where: isSet) }
@@ -175,6 +175,21 @@ enum Managed {
     static let fleetPolicyKeys = ["MetricsCollectApps", "MetricsCollectCrashes", "MetricsCollectNetwork", "MetricsCollectStorageScan",
                                   "MetricsAnonymous", "MetricsAnonymousSalt", "MetricsUploadMinutes", "MetricsQueueDays",
                                   "MetricsSendNetworkReports"]
+    static let cleanupDefaultKeys = ["DefaultCleanupCategories", "DefaultCleanupAges", "DefaultCleanupSchedule",
+                                     "DefaultCleanupLowSpacePercent", "DefaultCleanupEmptyTrash", "DefaultCleanupTrashKeepDays"]
+    /// Automatic clean-up as the organisation would like it to start: a starting point each
+    /// person can change, not a lock. Used only until they save their own choice.
+    static var cleanupDefaults: CleanupSettings? {
+        func value(_ k: String) -> Any? {
+            CFPreferencesAppValueIsForced(k as CFString, domain) ? CFPreferencesCopyAppValue(k as CFString, domain) : nil
+        }
+        let cats = value("DefaultCleanupCategories")
+        let list = (cats as? [String]) ?? (cats as? String).map { $0.split(whereSeparator: { $0 == "," || $0 == " " }).map(String.init) }
+        let ages = (value("DefaultCleanupAges") as? [String: Any])?.compactMapValues { ($0 as? NSNumber)?.intValue ?? Int("\($0)") }
+        return CleanupSettings.managedDefaults(categories: list, ages: ages, schedule: string("DefaultCleanupSchedule"),
+                                               lowSpacePercent: int("DefaultCleanupLowSpacePercent"),
+                                               emptyTrash: flag("DefaultCleanupEmptyTrash"), trashKeepDays: int("DefaultCleanupTrashKeepDays"))
+    }
     static func isSet(_ key: String) -> Bool { CFPreferencesAppValueIsForced(key as CFString, domain) }
 
     struct MetricsSetup: Equatable {
