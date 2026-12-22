@@ -710,7 +710,7 @@ public enum StorageAnalysis {
             var x = Insight(id: "disk-installers", tone: .info, symbol: "shippingbox.fill",
                             title: "\(gb(installers)) of installers and disk images",
                             detail: "\(found.installers.count) .dmg, .pkg and .iso files: the download an app came in, like the box it was shipped in. The app keeps working without it.")
-            x.why = "A .dmg is a disk image: a downloaded file that opens like a USB stick, with the app inside to drag to Applications. A .pkg is an installer that puts an app in place for you. A .iso is a copy of a whole disc. Once the app is installed, none of them is needed to run it; you can download it again if you ever need to reinstall."
+            x.about = "A .dmg is a disk image: a downloaded file that opens like a USB stick, with the app inside to drag to Applications. A .pkg is an installer that puts an app in place for you. A .iso is a copy of a whole disc. Once the app is installed, none of them is needed to run it; you can download it again if you ever need to reinstall."
             x.fixes = [.trashFound(.installers, count: found.installers.count), .review(card: "packages:Installers", label: "Review")]
             out.append(x)
         }
