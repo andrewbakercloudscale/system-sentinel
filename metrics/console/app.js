@@ -330,7 +330,8 @@ function lineChart(el, series, opts = {}) {
   const W = el.clientWidth || 600, H = opts.height || 180, L = 44, R = 10, T = 10, B = 24;
   const pts = series.flatMap(s => s.points).filter(p => p[1] != null && !isNaN(p[1]));
   if (!pts.length) { el.innerHTML = `<p class="empty">No data for this period.</p>`; return; }
-  const t0 = Math.min(...pts.map(p => +p[0])), t1 = Math.max(...pts.map(p => +p[0])) || t0 + 1;
+  // opts.from / opts.to: the period picked, so the axis shows all of it even where there is no data.
+  const t0 = opts.from ?? Math.min(...pts.map(p => +p[0])), t1 = opts.to ?? (Math.max(...pts.map(p => +p[0])) || t0 + 1);
   let lo = opts.min ?? Math.min(0, ...pts.map(p => p[1])), hi = opts.max ?? Math.max(...pts.map(p => p[1]));
   if (hi <= lo) hi = lo + 1;
   hi = opts.max ?? hi * 1.08;
@@ -361,6 +362,11 @@ function lineChart(el, series, opts = {}) {
         const label = span > 1.5 * 86400000 ? new Date(t).toLocaleDateString(undefined, { timeZone: zone, weekday: "short", day: "numeric" }) : new Date(t).toLocaleTimeString(undefined, { timeZone: zone, hour: "2-digit", minute: "2-digit" });
         svg += `<text class="axis" x="${x(t) + 3}" y="${H - 6}" text-anchor="start">${label}</text>`;
       }
+    });
+  } else if (opts.ticks) {
+    opts.ticks.forEach(([t, label], i) => {
+      if (i) svg += `<line class="daysep" x1="${x(t - (opts.ticks[1][0] - opts.ticks[0][0]) / 2)}" x2="${x(t - (opts.ticks[1][0] - opts.ticks[0][0]) / 2)}" y1="${T}" y2="${H - B}"/>`;
+      svg += `<text class="axis" x="${x(t)}" y="${H - 6}" text-anchor="middle">${label}</text>`;
     });
   } else for (let i = 0; i <= ticks; i++) {
     const t = new Date(t0 + span * i / ticks);

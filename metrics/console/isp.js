@@ -30,6 +30,22 @@ function ispVerdict(r) {
   return ["good", "Good"];
 }
 
+// The x axis spans the whole period picked, not just the days that have data: 3 days shows
+// three days. Times are local wall-clock read as UTC, as T() makes them. Daily points sit at
+// noon, so each day is a labelled band from midnight to midnight.
+function periodAxis(hourly) {
+  const now = Date.parse(new Date().toLocaleString("sv-SE", { timeZone: tz() }).replace(" ", "T") + "Z");
+  const H = 3600000, D = 86400000;
+  if (hourly) {
+    const to = Math.ceil(now / H) * H, from = to - state.days * D;
+    return { from, to, compact: false };
+  }
+  const today = Math.floor(now / D) * D, from = today - (state.days - 1) * D, to = today + D;
+  const ticks = [];
+  for (let t = from; t < to; t += D) ticks.push([t + D / 2, new Date(t).toLocaleDateString(undefined, state.days > 7 ? { timeZone: "UTC", day: "numeric", month: "short" } : { timeZone: "UTC", weekday: "short", day: "numeric" })]);
+  return { from, to, compact: false, ticks: ticks.length <= 8 ? ticks : ticks.filter((_, i) => i % Math.ceil(ticks.length / 8) === 0) };
+}
+
 async function ispView() {
   const j = await api("isp");
   const series = (j.series || []).map(ispRow);
@@ -86,8 +102,11 @@ async function ispView() {
   view().querySelectorAll("[data-ism]").forEach(b => b.onclick = () => { ispMeasure = b.dataset.ism; route(true); });
   const byIsp = new Map();
   for (const r of series) if (shown.has(r.isp)) { if (!byIsp.has(r.isp)) byIsp.set(r.isp, []); byIsp.get(r.isp).push([T(r.t), r[m[0]]]); }
-  lineChart($("#isp-chart"), top.filter(r => byIsp.has(r.isp)).map(r => ({ name: r.isp, color: color.get(r.isp), unit: m[3], points: byIsp.get(r.isp).sort((a, b) => a[0] - b[0]) })),
-    { utc: true, height: 240, min: 0, fmt: m[4], gap: (hourly ? 3 : 2) * (hourly ? 3600000 : 86400000) });
+  const axis = periodAxis(hourly);
+  // The server's window is rolling (now minus N days), so it can start part-way into an extra day.
+  const inside = p => +p[0] >= axis.from && +p[0] <= axis.to;
+  lineChart($("#isp-chart"), top.filter(r => byIsp.has(r.isp)).map(r => ({ name: r.isp, color: color.get(r.isp), unit: m[3], points: byIsp.get(r.isp).filter(inside).sort((a, b) => a[0] - b[0]) })),
+    { utc: true, height: 240, min: 0, fmt: m[4], gap: (hourly ? 3 : 2) * (hourly ? 3600000 : 86400000), ...axis });
 
   table($("#isp-table"), summary, [
     { key: "isp", label: "Provider", fmt: r => `<span class="cause"><i style="background:${color.get(r.isp)}"></i><b>${esc(r.isp)}</b></span><span class="sub">AS${esc(r.asn ?? "?")}${r.macs < 3 ? " · few Macs: read with care" : ""}</span>` },
