@@ -468,6 +468,11 @@ How full the disk is, what is growing and what you can safely delete.
   of space**, or **Enough space today, but filling up** when it would be full within 60 days.
 - **Disk use over time** (24 hours, 7, 30 or 90 days) and **What grew** (24 hours, 7 or 30
   days): the folders that grew.
+- **Space freed:** every time space was given back, on the chart and in a list. A green dashed
+  line is the automatic clean-up (on its schedule or when free space was low). A blue solid
+  line is something you did: Empty Trash, a quick cleanup, clearing app caches, moving files
+  to another drive, or Run now. The totals show how much was freed automatically and by you.
+  Moving files to the Trash counts only once the Trash is emptied.
 - **Quick cleanups:** the Trash, Downloads, caches, old simulators and installers, each with
   its size and a button. Things go to the Trash where they can, so you can put them back.
   If **Empty Trash** fails it says why. When macOS refuses it control of Finder and it has
@@ -1150,6 +1155,7 @@ History and rules are kept in `~/Library/Application Support/SystemSentinel/` (A
 | `memory-7d.json` | Memory, swap and pressure, and the largest apps |
 | `heavy-7d.json` | Heavy processes (Events), last 7 days |
 | `storage-90d.json`, `storage-scan.json`, `storage-tree.json` | Disk use over time and the last scan |
+| `space-freed.json` | Space you freed by hand, 90 days (automatic clean-ups are in the clean-up history) |
 | `cleanup-log.json`, `cleanup-history.json` | What automatic clean-up moved, so Put back works |
 | `dns-24h.json`, `network-issues-7d.json`, `speed-test.json` | Name lookups, network problems and the last speed test |
 | `Network reports/` | One folder per Diagnose my network check: `report.txt`, `summary.json`, the PDF, any `capture.pcapng` |
