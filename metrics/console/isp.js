@@ -30,22 +30,6 @@ function ispVerdict(r) {
   return ["good", "Good"];
 }
 
-// The x axis spans the whole period picked, not just the days that have data: 3 days shows
-// three days. Times are local wall-clock read as UTC, as T() makes them. Daily points sit at
-// noon, so each day is a labelled band from midnight to midnight.
-function periodAxis(hourly) {
-  const now = Date.parse(new Date().toLocaleString("sv-SE", { timeZone: tz() }).replace(" ", "T") + "Z");
-  const H = 3600000, D = 86400000;
-  if (hourly) {
-    const to = Math.ceil(now / H) * H, from = to - state.days * D;
-    return { from, to, compact: false };
-  }
-  const today = Math.floor(now / D) * D, from = today - (state.days - 1) * D, to = today + D;
-  const ticks = [];
-  for (let t = from; t < to; t += D) ticks.push([t + D / 2, new Date(t).toLocaleDateString(undefined, state.days > 7 ? { timeZone: "UTC", day: "numeric", month: "short" } : { timeZone: "UTC", weekday: "short", day: "numeric" })]);
-  return { from, to, compact: false, ticks: ticks.length <= 8 ? ticks : ticks.filter((_, i) => i % Math.ceil(ticks.length / 8) === 0) };
-}
-
 // ---------------- Right now: each provider's last hour, red, amber or green ----------------
 // Like a status page: is a provider in trouble now, for the Macs on it, compared with its usual?
 // A "problem minute" is a network minute with 5% or more of the test packets lost (the line down

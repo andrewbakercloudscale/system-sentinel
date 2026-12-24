@@ -325,8 +325,34 @@ function showTip(e, html) { tip.innerHTML = html; tip.hidden = false; const x = 
 function hideTip() { tip.hidden = true; }
 document.addEventListener("click", hideTip);   // tap elsewhere closes the details on a phone
 
-// series: [{name, color, points: [[Date, value]], unit}], opts: {height, max, min, fmt}
+// The x axis spans the whole period picked, not just the hours that have data: 3 days shows three
+// days, nights and weekends as gaps. Times are local wall-clock read as UTC, as the hour strings
+// make them; real: true for real times (a Mac's own timeline). Daily points sit at noon, so each
+// day is a labelled band from midnight to midnight. days: the period, if not the page's own.
+function periodAxis(hourly, days = state.days, real = false) {
+  const H = 3600000, D = 86400000;
+  const local = Date.parse(new Date().toLocaleString("sv-SE", { timeZone: tz() }).replace(" ", "T") + "Z");
+  // Real times are shifted to the local clock for the day bands and back at the end.
+  const off = real ? Math.round((local - Date.now()) / 60000) * 60000 : 0, now = local;
+  let from, to;
+  if (hourly || days > 31) { to = Math.ceil(now / H) * H; from = to - days * D; }
+  else { const today = Math.floor(now / D) * D; from = today - (days - 1) * D; to = today + D; }
+  if (days < 2 || days > 31) return { from: from - off, to: to - off, compact: false };
+  // One labelled band a day, midnight to midnight; a sliver of a day at the start is not labelled.
+  let ticks = [];
+  for (let d = Math.floor(from / D) * D; d < to; d += D) {
+    const a = Math.max(d, from), b = Math.min(d + D, to);
+    if (b - a < D / 3) continue;
+    ticks.push([(a + b) / 2 - off, new Date(d).toLocaleDateString(undefined, days > 7 ? { timeZone: "UTC", day: "numeric", month: "short" } : { timeZone: "UTC", weekday: "short", day: "numeric" }), d > from ? d - off : null]);
+  }
+  if (ticks.length > 8) { const n = Math.ceil(ticks.length / 8); ticks = ticks.filter((_, i) => i % n === 0); }
+  return { from: from - off, to: to - off, compact: false, ticks };
+}
+
+// series: [{name, color, points: [[Date, value]], unit}], opts: {height, max, min, fmt, from, to, ticks}
 function lineChart(el, series, opts = {}) {
+  // The server's window is rolling (now minus N days), so it can start part-way into an extra day.
+  if (opts.from != null) series = series.map(s => ({ ...s, points: s.points.filter(p => +p[0] >= opts.from && +p[0] <= opts.to) }));
   const W = el.clientWidth || 600, H = opts.height || 180, L = 44, R = 10, T = 10, B = 24;
   const pts = series.flatMap(s => s.points).filter(p => p[1] != null && !isNaN(p[1]));
   if (!pts.length) { el.innerHTML = `<p class="empty">No data for this period.</p>`; return; }
@@ -364,9 +390,11 @@ function lineChart(el, series, opts = {}) {
       }
     });
   } else if (opts.ticks) {
-    opts.ticks.forEach(([t, label], i) => {
-      if (i) svg += `<line class="daysep" x1="${x(t - (opts.ticks[1][0] - opts.ticks[0][0]) / 2)}" x2="${x(t - (opts.ticks[1][0] - opts.ticks[0][0]) / 2)}" y1="${T}" y2="${H - B}"/>`;
-      svg += `<text class="axis" x="${x(t)}" y="${H - 6}" text-anchor="middle">${label}</text>`;
+    // [middle, label, where the band starts]: a faint line where each day starts.
+    opts.ticks.forEach(([t, label, start], i) => {
+      const sep = start !== undefined ? start : i ? t - (opts.ticks[1][0] - opts.ticks[0][0]) / 2 : null;
+      if (sep != null) svg += `<line class="daysep" x1="${x(sep)}" x2="${x(sep)}" y1="${T}" y2="${H - B}"/>`;
+      if (label) svg += `<text class="axis" x="${x(t)}" y="${H - 6}" text-anchor="middle">${label}</text>`;
     });
   } else for (let i = 0; i <= ticks; i++) {
     const t = new Date(t0 + span * i / ticks);
@@ -616,7 +644,7 @@ function groupTrend(el, heat, key) {
   }
   const groups = [...byG.keys()].sort();
   lineChart(el, groups.map((g, i) => ({ name: g, color: palette[i % palette.length], unit: key === "lat" ? " ms" : "", points: byG.get(g).sort((a, b) => a[0] - b[0]) })),
-    { utc: true, height: 220, min: key === "score" ? Math.max(0, Math.floor(Math.min(...heat.map(r => num(r[key]))) / 10) * 10 - 10) : 0, max: key === "score" ? 100 : undefined, fmt: f0, gap: 2 * 3600000,
+    { ...periodAxis(true), utc: true, height: 220, min: key === "score" ? Math.max(0, Math.floor(Math.min(...heat.map(r => num(r[key]))) / 10) * 10 - 10) : 0, max: key === "score" ? 100 : undefined, fmt: f0, gap: 2 * 3600000,
       extra: t => groups.map(g => { const r = rowAt.get(g + "|" + t); const c = r && topCause(r); return c && num(r["p_" + c]) > 3 ? `<div>${esc(g)}: ${causeTag(c)}</div>` : ""; }).join("") });
 }
 
@@ -857,8 +885,9 @@ function drawNetExtras(nj, rows, groups, wavg, palette) {
   const drawSpeed = () => {
     const rs = sp.filter(r => netSpeedG === "all" || r.grp === netSpeedG), by = new Map();
     for (const r of rs) { const o = by.get(r.t) || { w: 0, d: 0, u: 0 }; o.w += r.samples; o.d += r.down * r.samples; o.u += r.up * r.samples; by.set(r.t, o); }
-    const pts = [...by.entries()].sort();
-    lineChart($("#speedchart"), [{ name: "Download", color: css("--net"), unit: " Mbps", points: pts.map(([t, o]) => [tLocal(t), o.d / o.w]) }, { name: "Upload", color: css("--heat"), unit: " Mbps", points: pts.map(([t, o]) => [tLocal(t), o.u / o.w]) }], { utc: true, height: 200, min: 0, fmt: f1, gap: 2 * 3600000 });
+    // A day's figure sits at noon, in the middle of its day on the axis.
+    const pts = [...by.entries()].sort(), tp = t => new Date(+tLocal(t) + (t.length > 10 ? 0 : 43200000));
+    lineChart($("#speedchart"), [{ name: "Download", color: css("--net"), unit: " Mbps", points: pts.map(([t, o]) => [tp(t), o.d / o.w]) }, { name: "Upload", color: css("--heat"), unit: " Mbps", points: pts.map(([t, o]) => [tp(t), o.u / o.w]) }], { ...periodAxis(state.days <= 14), utc: true, height: 200, min: 0, fmt: f1, gap: (state.days <= 14 ? 2 * 3600000 : 2 * 86400000) });
   };
   drawSpeed();
   view().querySelectorAll("[data-spg]").forEach(b => b.onclick = () => { netSpeedG = b.dataset.spg; view().querySelectorAll("[data-spg]").forEach(x => x.classList.toggle("on", x === b)); drawSpeed(); });
@@ -914,7 +943,7 @@ async function networkView() {
     </div>
     <div class="card accent" style="--c:var(--net)">${cardHead(`Quality by ${gw()}`, "Each step of the way out, the median over the period: Mac to router, router to the internet, and name lookups. Green fine, amber noticeable, red people feel it.")}<div id="quality"></div></div>
     <div class="card accent" style="--c:var(--dns)">${cardHead("DNS doctor", "Name lookups across the fleet: every Mac looks one up every few minutes through its own resolver.")}<div id="dnsdoc"></div></div>
-    <div class="card accent" style="--c:var(--good)">${cardHead("Speed", `Median download and upload the Macs measured, ${state.days <= 14 ? "each hour" : "each day"}. Nights and weekends left out.`, segBtns([["all", "Fleet"], ...groups.map(g => [g, esc(g)])], netSpeedG, "spg"))}<div id="speedchart"></div></div>
+    <div class="card accent" style="--c:var(--good)">${cardHead("Speed", `Median download and upload the Macs measured, ${state.days <= 14 ? "each hour" : "each day"}. Gaps are nights and weekends.`, segBtns([["all", "Fleet"], ...groups.map(g => [g, esc(g)])], netSpeedG, "spg"))}<div id="speedchart"></div></div>
     <div class="card accent" style="--c:var(--heat)">${cardHead("Top talkers", "Apps that moved the most data over the internet this period, all Macs together. Zero-trust clients and VPNs such as Zscaler carry other apps' traffic, so they are marked.")}<div id="talkers"></div></div>
     <div class="card accent" style="--c:var(--cpu)">${cardHead("Internet traffic by app", `Data each app moved over the internet, ${state.days <= 14 ? "per hour" : "per day"}, all Macs together.`, segBtns([["down", "Download"], ["up", "Upload"], ["both", "Both"]], netDir, "ndir"))}<div id="traffic"></div></div>
     ${z ? `<div class="card">${cardHead(`${esc(z)} versus direct`, `The same ${gw()}, the same hours: what the ${esc(z)} path adds. Hotspots left out.`)}<div id="zs"></div></div>` : ""}
@@ -922,7 +951,7 @@ async function networkView() {
   const palette = ["--cpu", "--net", "--mem", "--heat", "--wifi", "--lan", "--good", "--dns"].map(css);
   const byG = new Map();
   for (const r of heat) { if (!byG.has(r.grp)) byG.set(r.grp, []); byG.get(r.grp).push([new Date(r.h.replace(" ", "T") + ":00Z"), num(r.lat)]); }
-  lineChart($("#latchart"), [...byG.entries()].sort().map(([g, pts], i) => ({ name: g, color: palette[i % palette.length], unit: " ms", points: pts.sort((a, b) => a[0] - b[0]) })), { utc: true, height: 200, min: 0, fmt: f0, gap: 2 * 3600000 });
+  lineChart($("#latchart"), [...byG.entries()].sort().map(([g, pts], i) => ({ name: g, color: palette[i % palette.length], unit: " ms", points: pts.sort((a, b) => a[0] - b[0]) })), { ...periodAxis(true), utc: true, height: 200, min: 0, fmt: f0, gap: 2 * 3600000 });
   if (z) table($("#zs"), cmp.filter(c => c[z] && c.Direct), [
     { key: "grp", label: GW() },
     { key: "dl", label: "Direct latency", num: true, sort: r => r.Direct.lat, fmt: r => `${f0(r.Direct.lat)} ms` },
@@ -1210,12 +1239,12 @@ async function drawImpact(el, app, apps, onPick, title = "Change impact") {
   if (versions.length < 2) return;
   const hs = [...new Set(hours.map(r => r.h))].sort(), T = h => new Date(h.replace(" ", "T") + ":00Z");
   lineChart($(".adopt", el), [{ name: newest, color: css("--accent"), unit: "%", points: hs.map(h => { const rs = hours.filter(r => r.h === h); const n = rs.reduce((a, r) => a + r.macs, 0); return [T(h), n ? rs.filter(r => r.version === newest).reduce((a, r) => a + r.macs, 0) / n * 100 : null]; }) }],
-    { utc: true, height: 150, min: 0, max: 100, fmt: f0, gap: 3 * 3600000 });
+    { ...periodAxis(true), utc: true, height: 150, min: 0, max: 100, fmt: f0, gap: 3 * 3600000 });
   const pal = ["--bad", "--cpu", "--mem", "--lan", "--wifi"].map(css);
   const drawM = k => {
     const M = IMPACT_METRICS[k];
     lineChart($(".vchart", el), versions.slice(0, 5).map((v, i) => ({ name: v, color: pal[i], unit: M.unit, points: hours.filter(r => r.version === v).sort((a, b) => a.h.localeCompare(b.h)).map(r => [T(r.h), r[k]]) })),
-      { utc: true, height: 200, min: 0, fmt: M.fmt, gap: 3 * 3600000, extra: t => { const v = versions.find(v => first[v] && Math.abs(new Date(first[v]) - t) < 3600000); return v ? `<div><b>${esc(v)}</b> first seen</div>` : ""; } });
+      { ...periodAxis(true), utc: true, height: 200, min: 0, fmt: M.fmt, gap: 3 * 3600000, extra: t => { const v = versions.find(v => first[v] && Math.abs(new Date(first[v]) - t) < 3600000); return v ? `<div><b>${esc(v)}</b> first seen</div>` : ""; } });
   };
   drawM(m0);
   el.querySelectorAll("[data-im]").forEach(b => b.onclick = () => { impactPick[key] = b.dataset.im; el.querySelectorAll("[data-im]").forEach(x => x.classList.toggle("on", x === b)); drawM(b.dataset.im); });
@@ -1380,25 +1409,27 @@ async function macView(serial) {
   wireDiagnosis(); wireSlowdown(); ndFillMac(serial);
   const C = n => css(n);
   const H = 170;
-  lineChart($("#c-score"), [{ name: "Score", color: C("--accent"), points: S("score") }], { min: 0, max: 100, fmt: f0, height: H,
+  // Each chart spans the period picked, in real time: gaps are when the Mac was asleep or off.
+  const AX = periodAxis(true, state.days, true);
+  lineChart($("#c-score"), [{ name: "Score", color: C("--accent"), points: S("score") }], { ...AX, min: 0, max: 100, fmt: f0, height: H,
     extra: t => { const r = tl.find(r => +r.t === t); if (!r) return ""; const c = topCause(r); return c ? `<div>Main cause: ${causeTag(c)}</div>` : ""; } });
-  lineChart($("#c-cpu"), [{ name: "Average", color: C("--cpu"), unit: "%", points: S("cpu") }, { name: "Peak", color: C("--heat"), unit: "%", points: S("cpumax") }], { min: 0, max: 100, fmt: f0, height: H });
-  lineChart($("#c-gpu"), [{ name: "Graphics", color: C("--lan"), unit: "%", points: S("gpu") }], { min: 0, max: 100, fmt: f0, height: H });
-  lineChart($("#c-mem"), [{ name: "Memory used", color: C("--mem"), unit: "%", points: S("mem") }], { min: 0, max: 100, fmt: f0, height: H });
-  lineChart($("#c-swap"), [{ name: "Swapped in", color: C("--bad"), unit: " MB", points: S("swapin") }], { min: 0, fmt: f0, height: H });
+  lineChart($("#c-cpu"), [{ name: "Average", color: C("--cpu"), unit: "%", points: S("cpu") }, { name: "Peak", color: C("--heat"), unit: "%", points: S("cpumax") }], { ...AX, min: 0, max: 100, fmt: f0, height: H });
+  lineChart($("#c-gpu"), [{ name: "Graphics", color: C("--lan"), unit: "%", points: S("gpu") }], { ...AX, min: 0, max: 100, fmt: f0, height: H });
+  lineChart($("#c-mem"), [{ name: "Memory used", color: C("--mem"), unit: "%", points: S("mem") }], { ...AX, min: 0, max: 100, fmt: f0, height: H });
+  lineChart($("#c-swap"), [{ name: "Swapped in", color: C("--bad"), unit: " MB", points: S("swapin") }], { ...AX, min: 0, fmt: f0, height: H });
   lineChart($("#c-disk"), [...(diskTotal ? [{ name: "Used", color: C("--heat"), unit: " GB", points: S("free_gb").map(([t, v]) => [t, v == null || isNaN(v) ? null : diskTotal - v]) }] : []),
-    { name: "Free", color: C("--good"), unit: " GB", points: S("free_gb") }], { min: 0, max: diskTotal || undefined, fmt: f0, height: H });
+    { name: "Free", color: C("--good"), unit: " GB", points: S("free_gb") }], { ...AX, min: 0, max: diskTotal || undefined, fmt: f0, height: H });
   view().querySelectorAll("[data-fold]").forEach(el => {
     const [kind, k] = el.dataset.fold.split(":");
     const pts = scans.map(x => [x.t, num(x[kind][k])]).filter(p => p[1] != null && !isNaN(p[1]));
-    lineChart(el, [{ name: folder(k), color: C(kind === "folders" ? "--accent" : "--good"), unit: " GB", points: pts }], { min: 0, fmt: f0, height: 96, compact: false, gap: 4 * 86400000 });
+    lineChart(el, [{ name: folder(k), color: C(kind === "folders" ? "--accent" : "--good"), unit: " GB", points: pts }], { ...AX, min: 0, fmt: f0, height: 96, compact: false, gap: 4 * 86400000 });
   });
-  lineChart($("#c-bat"), [{ name: "Battery", color: C("--good"), unit: "%", points: S("battery") }, { name: "Power", color: C("--heat"), unit: " W", points: S("watts") }], { min: 0, fmt: f0, height: H });
-  lineChart($("#c-net"), [{ name: "Internet", color: C("--net"), unit: " ms", points: S("lat") }, { name: "Router", color: C("--lan"), unit: " ms", points: S("lan") }], { min: 0, fmt: f0, height: H,
+  lineChart($("#c-bat"), [{ name: "Battery", color: C("--good"), unit: "%", points: S("battery") }, { name: "Power", color: C("--heat"), unit: " W", points: S("watts") }], { ...AX, min: 0, fmt: f0, height: H });
+  lineChart($("#c-net"), [{ name: "Internet", color: C("--net"), unit: " ms", points: S("lat") }, { name: "Router", color: C("--lan"), unit: " ms", points: S("lan") }], { ...AX, min: 0, fmt: f0, height: H,
     extra: t => { const r = tl.find(r => +r.t === t); return r ? `<div>${esc(r.link === "wifi" ? "Wi-Fi" : r.link || "")}${r.vpn ? " via " + esc(r.vpn) : ""}${num(r.loss) ? `, ${f1(num(r.loss))}% loss` : ""}</div>` : ""; } });
-  lineChart($("#c-wifi"), [{ name: "Signal", color: C("--wifi"), unit: " dBm", points: S("rssi") }], { fmt: f0, height: H,
+  lineChart($("#c-wifi"), [{ name: "Signal", color: C("--wifi"), unit: " dBm", points: S("rssi") }], { ...AX, fmt: f0, height: H,
     extra: t => { const r = tl.find(r => +r.t === t); return r && num(r.down) ? `<div>Download ${f0(num(r.down))} Mbps</div>` : ""; } });
-  if ($("#c-starts")) lineChart($("#c-starts"), [{ name: "Started a second", color: C("--heat"), unit: "/s", points: S("starts") }, { name: "Kernel", color: C("--cpu"), unit: "%", points: S("kernel") }], { min: 0, fmt: f0, height: 170 });
+  if ($("#c-starts")) lineChart($("#c-starts"), [{ name: "Started a second", color: C("--heat"), unit: "/s", points: S("starts") }, { name: "Kernel", color: C("--cpu"), unit: "%", points: S("kernel") }], { ...AX, min: 0, fmt: f0, height: 170 });
   table($("#apps"), j.apps.map(r => ({ ...r, reports: num(r.reports), cpu: num(r.cpu), cpumax: num(r.cpumax), mem: num(r.mem), pagein: num(r.pagein), score: num(r.score) })), [
     { key: "name", label: "App", fmt: r => `<b>${esc(r.name)}</b><span class="sub">${esc(r.version || "")}</span>` },
     { key: "reports", label: "Time busy", num: true, fmt: r => `${f0(r.reports * 2)} min` },

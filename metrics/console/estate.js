@@ -520,7 +520,7 @@ async function powerView() {
   const ts = series.map(x => x.t);
   stackBars($("#p-total"), ts.map(t => ({ t, label: hourly ? t.slice(11) + ":00" : new Date(t.slice(0, 10) + "T12:00:00Z").toLocaleDateString(undefined, { weekday: powerRange <= 31 ? "short" : undefined, day: "numeric", month: "short", timeZone: "UTC" }), parts: Object.fromEntries(gens.filter(g => g.t === t).map(g => [g.gen, g.wh])) })), gkeys, { fmt: v => fmtE(v), unit: "" });
   lineChart($("#p-avg"), [{ name: "Per Mac", color: css("--cpu"), unit: " Wh", points: series.map(x => [T(x.t), x.wh / Math.max(1, x.macs)]) },
-    { name: "Average draw", color: css("--heat"), unit: " W", points: series.map(x => [T(x.t), x.watts]) }], { min: 0, fmt: f0, utc: true, gap: (weekly ? 8 : hourly ? 0.2 : 4) * 86400000 });
+    { name: "Average draw", color: css("--heat"), unit: " W", points: series.map(x => [T(x.t), x.watts]) }], { ...periodAxis(hourly, powerRange), min: 0, fmt: f0, utc: true, gap: (weekly ? 8 : hourly ? 0.2 : 4) * 86400000 });
   table($("#t"), macs, [
     { key: "person", label: "Person", fmt: m => `<a href="#mac/${esc(m.serial)}"><b>${esc(m.person)}</b></a><span class="sub">${esc(m.office)} · ${esc(m.gen)}</span>` },
     { key: "wh", label: "Energy", num: true, fmt: m => fmtE(m.wh) },
@@ -621,7 +621,7 @@ async function hardwareView() {
   const M = HW_METRICS[hwMetric];
   const T = t => new Date((t.length === 13 ? t.replace(" ", "T") + ":00" : t + "T12:00") + ":00Z");
   lineChart($("#hw-perf"), top.map((k, i) => ({ name: k, color: /Intel/.test(k) ? css("--bad") : pal(i), unit: M[1], points: [...groupsP.get(k).entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([t, rs]) => [T(t), wmean(rs, hwMetric)]) })),
-    { min: hwMetric === "score" ? 50 : 0, max: hwMetric === "score" ? 100 : undefined, fmt: M[2], utc: true, height: 240, gap: 4 * 86400000 });
+    { ...periodAxis(state.days <= 2), min: hwMetric === "score" ? 50 : 0, max: hwMetric === "score" ? 100 : undefined, fmt: M[2], utc: true, height: 240, gap: 4 * 86400000 });
   // Make-up over time.
   const mk = r => (hwMix === "family" ? r.family : hwMix === "sub" ? r.sub : hwMix === "chip" ? (/Intel/.test(r.chip) ? "Intel" : (r.chip.match(/M\d+/) || [r.chip])[0]) : `${f0(r.memgb)} GB`);
   const tsM = [...new Set(mix.map(r => r.t))].sort();
