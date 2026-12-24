@@ -46,8 +46,96 @@ function periodAxis(hourly) {
   return { from, to, compact: false, ticks: ticks.length <= 8 ? ticks : ticks.filter((_, i) => i % Math.ceil(ticks.length / 8) === 0) };
 }
 
+// ---------------- Right now: each provider's last hour, red, amber or green ----------------
+// Like a status page: is a provider in trouble now, for the Macs on it, compared with its usual?
+// A "problem minute" is a network minute with 5% or more of the test packets lost (the line down
+// counts) or a failed name lookup. Each limit is the higher of a fixed floor and a multiple of the
+// provider's own usual over the 7 days before, so a line that is always a bit lossy is not red.
+let ispNowTimer = null;
+const ISP_RAG = {
+  bad: ["Problem", "Most likely an outage or a fault on this provider's network now."],
+  warn: ["Some trouble", "Worse than usual. Worth watching; act if it turns red."],
+  good: ["Normal", "Working as usual."],
+  none: ["Too few readings", "Fewer than 10 network tests on this provider in the hour: too little to judge."],
+};
+function ispRates(r) {
+  return {
+    hit: r.minutes ? r.hitmin / r.minutes * 100 : null,
+    drop: r.tests ? r.dropouts / r.tests * 100 : null,
+    dns: r.dnstests ? r.dnsfail / r.dnstests * 100 : null,
+    lat: r.lat,
+  };
+}
+// Red, amber or green, and the reasons in plain words. u: the usual rates (may be missing).
+function ispNowRag(now, u, tests) {
+  if (!tests || tests < 10) return { rag: "none", why: [] };
+  const why = [];
+  const check = (v, uv, floorBad, multBad, floorWarn, multWarn, say) => {
+    if (v == null) return;
+    const lvl = v >= Math.max(floorBad, (uv ?? 0) * multBad) ? "bad" : v >= Math.max(floorWarn, (uv ?? 0) * multWarn) ? "warn" : "";
+    if (lvl) why.push([lvl, say(v, uv)]);
+  };
+  const usual = (uv, f) => uv == null ? "" : ` (usually ${f(uv)})`;
+  check(now.drop, u?.drop, 5, 4, 2, 2, (v, uv) => `Line down in ${f1(v)} of every 100 tests${usual(uv, f1)}`);
+  check(now.hit, u?.hit, 10, 4, 4, 2, (v, uv) => `${f0(v)}% of minutes had lost packets or failed name lookups${usual(uv, x => f1(x) + "%")}`);
+  check(now.lat, u?.lat, 150, 2.5, 80, 1.5, (v, uv) => `Slow: ${f0(v)} ms to the internet${usual(uv, x => f0(x) + " ms")}`);
+  check(now.dns, u?.dns, 5, 4, 2, 2, (v, uv) => `${f1(v)} of every 100 name lookups failed${usual(uv, f1)}`);
+  const rag = why.some(w => w[0] === "bad") ? "bad" : why.length ? "warn" : "good";
+  return { rag, why: why.sort((a, b) => (a[0] === "bad" ? 0 : 1) - (b[0] === "bad" ? 0 : 1)) };
+}
+async function ispNowCard(el, seq) {
+  const got = await apiGet(`/api/isp-now?${new URLSearchParams({ days: 1, by: state.by, t: Math.floor(Date.now() / 60000) })}`);
+  const j = answer(got.r, got.j);
+  if (seq !== routeSeq) throw new Stale();
+  const N = r => { const o = { ...r }; for (const k of ["macs", "minutes", "hitmin", "hitmacs", "lat", "loss", "tests", "dropouts", "dnsfail", "dnstests", "t", "asn"]) if (k in o) o[k] = num(o[k]); return o; };
+  const usual = new Map((j.usual || []).map(N).map(r => [r.isp, ispRates(r)]));
+  const B = 300000, end = Math.floor(Date.now() / B) * B + B, slots = Array.from({ length: 12 }, (_, i) => end - (12 - i) * B);
+  const buckets = new Map();
+  for (const b of (j.buckets || []).map(N)) { if (!buckets.has(b.isp)) buckets.set(b.isp, new Map()); buckets.get(b.isp).set(b.t * 1000, b); }
+  const order = { bad: 0, warn: 1, good: 2, none: 3 };
+  const rows = (j.now || []).map(N).map(r => {
+    const rates = ispRates(r), u = usual.get(r.isp);
+    return { ...r, rates, u, ...ispNowRag(rates, u, r.tests) };
+  }).sort((a, b) => order[a.rag] - order[b.rag] || b.macs - a.macs);
+  const hm = t => new Date(t).toLocaleTimeString(undefined, { timeZone: tz(), hour: "2-digit", minute: "2-digit" });
+  const nBad = rows.filter(r => r.rag === "bad").length, nWarn = rows.filter(r => r.rag === "warn").length;
+  const head = !rows.length ? ["none", "No Mac reported its provider in the last hour."]
+    : nBad ? ["bad", `${nBad} provider${nBad === 1 ? "" : "s"} with a problem now${nWarn ? `, ${nWarn} with some trouble` : ""}`]
+    : nWarn ? ["warn", `${nWarn} provider${nWarn === 1 ? "" : "s"} worse than usual; none down`]
+    : ["good", `All ${rows.length} provider${rows.length === 1 ? "" : "s"} working normally`];
+  const bars = r => {
+    const mine = buckets.get(r.isp) || new Map();
+    return `<div class="rag-bars" aria-label="Each 5 minutes of the last hour">${slots.map(t => {
+      const b = mine.get(t);
+      if (!b) return `<i class="empty" title="${hm(t)}–${hm(t + B)}: no readings"></i>`;
+      // One bad minute in a 5-minute slot is a blip, not trouble.
+      const v = b.hitmin < 2 && !b.dropouts ? "good" : ispNowRag(ispRates({ ...b, tests: b.minutes }), r.u, b.minutes >= 3 ? 10 : 0).rag;
+      const h = Math.max(8, Math.min(100, (b.minutes ? b.hitmin / b.minutes : 0) * 250));
+      return `<i class="${v}" style="height:${v === "good" ? 8 : h}%" title="${hm(t)}–${hm(t + B)}: ${b.hitmacs} of ${b.macs} Mac${b.macs === 1 ? "" : "s"} had a problem${b.dropouts ? `, line down in ${b.dropouts} test${b.dropouts === 1 ? "" : "s"}` : ""}"></i>`;
+    }).join("")}</div><div class="rag-axis"><span>60 min ago</span><span>now</span></div>`;
+  };
+  const tile = r => `<div class="rag-tile rag-${r.rag}">
+      <div class="rag-top"><span class="rag-dot ${r.rag}"></span><b>${esc(r.isp)}</b><span class="badge ${r.rag === "none" ? "" : r.rag}">${ISP_RAG[r.rag][0]}</span></div>
+      <div class="rag-big">${r.rag === "bad" || r.rag === "warn" ? `${r.hitmacs} of ${r.macs} Mac${r.macs === 1 ? "" : "s"} <span>had a problem</span>` : `${r.macs} Mac${r.macs === 1 ? "" : "s"} <span>on it</span>`}</div>
+      ${r.why.length ? `<ul class="rag-why">${r.why.map(([c, t]) => `<li class="${c}">${esc(t)}</li>`).join("")}</ul>` : `<p class="rag-what">${esc(ISP_RAG[r.rag][1])}${r.rag === "good" ? ` Median ${f0(r.lat)} ms to the internet.` : ""}</p>`}
+      ${r.rag === "bad" || r.rag === "warn" ? `<p class="rag-what">${esc(ISP_RAG[r.rag][1])}${r.macs < 3 ? ` Only ${r.macs === 1 ? "one Mac" : r.macs + " Macs"} on it, so this may be ${r.macs === 1 ? "that home's own line" : "their own lines"}, not the provider.` : ""}</p>` : ""}
+      ${bars(r)}
+    </div>`;
+  el.innerHTML = cardHead("Right now: the last 60 minutes",
+      `Each provider's last hour, like a status page, against its own usual over the 7 days before. Red: a problem now (likely an outage). Amber: worse than usual. Green: normal. The bars are each 5 minutes; taller and redder means more of its Macs had lost packets, a dropped line or failed name lookups. Refreshes every 2 minutes; last read ${hm(Date.now())}.`) +
+    `<div class="callout rag-head ${head[0]}"><span class="rag-dot ${head[0]}"></span><b>${head[1]}</b></div>` +
+    (rows.length ? `<div class="rag-grid">${rows.map(tile).join("")}</div>`
+      : `<p class="empty">Nothing to judge: no Mac sent a network reading with its provider in the last hour. Macs that are asleep or off send nothing.</p>`);
+}
+
 async function ispView() {
-  const j = await api("isp");
+  clearInterval(ispNowTimer);
+  const seq = routeSeq;
+  const nowEl = document.createElement("div");
+  nowEl.className = "card rag-card";
+  nowEl.id = "isp-now";
+  const nowP = ispNowCard(nowEl, seq).catch(e => { if (e instanceof Stale) throw e; nowEl.innerHTML = cardHead("Right now: the last 60 minutes", "") + `<p class="empty">Could not read the last hour: ${esc(e.message)}</p>`; });
+  const [j] = await Promise.all([api("isp"), nowP]);
   const series = (j.series || []).map(ispRow);
   const summary = (j.summary || []).map(ispRow).sort((a, b) => b.macs - a.macs);
   const macs = (j.macs || []).map(ispRow);
@@ -91,6 +179,12 @@ async function ispView() {
     <div class="card">${cardHead(`Each Mac's provider ${count(macs.length)}`, "The provider and public address each Mac was on when last seen, newest first. More than one provider means the person moved between lines (home, office, phone hotspot).")}<div id="isp-macs"></div></div>
     ${missing.length ? "" : needsCard}`
     : `<div class="card"><p class="empty">No Mac has reported its internet provider in ${periodText()} yet.</p>${needs}</div>`);
+  const ph = view().querySelector(".page-head");
+  ph ? ph.after(nowEl) : view().prepend(nowEl);
+  ispNowTimer = setInterval(() => {
+    if (location.hash !== "#isp" || !document.getElementById("isp-now")) return clearInterval(ispNowTimer);
+    if (!document.hidden) ispNowCard(nowEl, routeSeq).catch(() => { });
+  }, 120000);
   if (missing.length) table($("#isp-missing"), missing, [
     { key: "person", label: "Person", fmt: x => `<a href="#mac/${esc(x.serial)}"><b>${esc(x.person)}</b></a><span class="sub">${esc(x.office)} · ${esc(x.serial)}</span>` },
     { key: "app", label: "App version", fmt: x => `${esc(x.app || "?")}${tooOld(x.app) ? ` <span class="badge bad">update</span>` : ""}` },

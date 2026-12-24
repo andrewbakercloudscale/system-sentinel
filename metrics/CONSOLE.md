@@ -95,6 +95,18 @@ Needs System Sentinel **1.0.26 or later**, with fleet metrics on and `MetricsCol
 turned off. Until then the page says no Mac has reported its provider yet. How the Mac finds its
 provider: [COLLECTOR.md](COLLECTOR.md), "Internet provider".
 
+- **Right now: the last 60 minutes** (first on the page, like a status page): red, amber or green
+  for each provider, against its own usual over the 7 days before, with 5-minute bars of the hour.
+  Refreshes every 2 minutes. API: `GET /api/isp-now`.
+
+  | Colour | When (the higher of the floor and the multiple of its usual) |
+  |---|---|
+  | Red: problem | Line down in 5+ of 100 tests (or 4x usual), 10%+ of minutes with 5%+ packets lost or a failed name lookup (or 4x usual), median latency 150+ ms (or 2.5x usual), or 5+ of 100 name lookups failed (or 4x usual) |
+  | Amber: some trouble | The same at 2 / 4% / 80 ms (1.5x) / 2, or 2x usual |
+  | Green: normal | None of those |
+  | Grey | Fewer than 10 tests in the hour |
+
+  Providers on fewer than 3 Macs say so: the trouble may be those homes' own lines.
 - **Tiles**: providers seen, the one with the lowest latency, the one with the most dropouts,
   the most used.
 - **Chart**: one measure per provider over time (the 8 providers with the most Macs). Pick the

@@ -26,6 +26,8 @@ console has something to find:
   - short-lived processes: developers' build scripts, a few Macs with a runaway helper,
     Microsoft AutoUpdate starting processes on most Macs yesterday 13:00-14:30, and an MDM
     (jamf) policy loop on the Johannesburg office's Macs in the last 45 minutes
+  - Telkom SA in trouble for the Macs at home on it in the last 25 minutes (slow, lossy, often
+    down), so ISP performance's last-hour status shows a provider in red
   - three light office Macs are MacBook Neos (Mac17,1, A18 Pro, 8 GB, 256 GB)
   - five "Diagnose my network" checks (netdiag/ZZTEST*/STAMP/: summary.json, report.txt, and for
     the Full ones a tiny capture.pcapng): two from Stellenbosch during its slowdown, one run by
@@ -179,6 +181,7 @@ def uptime(m, t0, rnd, state):
 
 AU = (datetime.max.replace(tzinfo=timezone.utc),) * 2   # Microsoft AutoUpdate storm, set in main
 LOOP = datetime.max.replace(tzinfo=timezone.utc)          # jamf policy loop from here
+ISP_DOWN = datetime.max.replace(tzinfo=timezone.utc)      # Telkom SA trouble at home from here
 
 
 def folders(m, t0, dev):
@@ -288,6 +291,9 @@ def window(m, t0, rnd, state, outage):
         loss = 0.0 if rnd.random() > .05 + isp[4] else rnd.uniform(1, 5)
         if not site and rnd.random() < isp[4] / 4:
             loss = 100.0   # the line dropped for this test
+        if t0 >= ISP_DOWN and isp[0] == "Telkom SA":
+            inet += rnd.uniform(60, 180)   # Telkom SA in trouble: slow, lossy, often down
+            loss = 100.0 if rnd.random() < .3 else rnd.uniform(5, 25)
         if slow:
             router, inet, loss = router + rnd.uniform(40, 120), inet + rnd.uniform(150, 400), rnd.uniform(5, 20)
         n.update(downMbps=r(max(0, rnd.expovariate(1 / (3 if not slow else .5)))), upMbps=r(max(0, rnd.expovariate(1 / .8))),
@@ -640,10 +646,11 @@ def main():
     end -= timedelta(minutes=end.minute % 2)
     t = end - timedelta(days=args.days)
     outage_day = (end.astimezone(SAST) - timedelta(days=2)).date()
-    global AU, LOOP
+    global AU, LOOP, ISP_DOWN
     y = (end.astimezone(SAST) - timedelta(days=1)).replace(hour=13, minute=0, second=0)
     AU = (y, y + timedelta(minutes=90))
     LOOP = end - timedelta(minutes=45)
+    ISP_DOWN = end - timedelta(minutes=25)
     # A Zscaler update rolls out over a working day, 1.5 days before the end; a few Macs never take it.
     rollout = (end.astimezone(SAST) - timedelta(days=1, hours=12)).replace(hour=9, minute=0)
     for m in macs:

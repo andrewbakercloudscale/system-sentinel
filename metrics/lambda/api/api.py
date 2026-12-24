@@ -5,7 +5,8 @@ GET /api/heat?days=7&by=office     experience by office (or department) and hour
 GET /api/network?days=7&by=office  Zscaler vs direct, Wi-Fi vs wired, per office
 GET /api/apps?days=7               apps (overall and per version) and crashes across the fleet
 GET /api/isp?days=7                internet providers against each other: per hour (or day), overall, and each Mac's latest
-GET /api/dims?days=7               the fleet by Mac model, macOS version and app version
+GET /api/isp-now                   each provider's last hour (red, amber or green), in 5-minute buckets, against its 7 days before
+GET /api/dims?days=7              the fleet by Mac model, macOS version and app version
 GET /api/impact?app=X&days=7       one app by version and hour: the effect of a rollout
 GET /api/device?serial=X&days=7    one Mac: timeline, apps, crashes, time away
 GET /api/power?range=30           energy used while in use, by day (hour, week), generation and office, up to a year
@@ -864,6 +865,32 @@ dir AS (SELECT serial, max(person) person FROM directory GROUP BY serial)
 SELECT f.serial, coalesce(nullif(d.person, ''), f.serial) person, f.dt first FROM f LEFT JOIN dir d ON d.serial = f.serial"""}
 
 
+def q_isp_now(minutes=60):
+    """Each provider's last hour, like a status page: its readings now, five-minute buckets of how
+    many of its Macs had a problem (a test with the line down or 5% or more lost, or a failed name
+    lookup), and its usual readings over the 7 days before, to tell a bad hour from a slow line."""
+    hit = "(n.internetloss >= 5 OR n.dnsfailed)"
+    cols = f"""count(DISTINCT serial) macs, count(*) minutes, count_if({hit}) hitmin,
+  approx_percentile(n.internetms, 0.5) lat, avg(n.internetloss) loss,
+  count_if(n.internetms IS NOT NULL OR n.internetloss IS NOT NULL) tests, count_if(n.internetloss >= 100) dropouts,
+  count_if(n.dnsfailed) dnsfail, count_if(n.dnsfailed IS NOT NULL) dnstests"""
+    def src(b):
+        return b + """
+, n AS (SELECT b.serial, b.ts, t.n FROM b CROSS JOIN UNNEST(b.network) AS t(n) WHERE t.n.isp IS NOT NULL)"""
+    now = src(base(1, minutes=minutes))
+    since = span(1, minutes)[0]
+    return {
+        "now": now + f"""
+SELECT n.isp isp, max(n.asn) asn, {cols}, count(DISTINCT CASE WHEN {hit} THEN serial END) hitmacs,
+  to_iso8601(max(ts)) last FROM n GROUP BY 1""",
+        "buckets": now + f"""
+SELECT n.isp isp, CAST(floor(to_unixtime(ts) / 300) * 300 AS bigint) t, count(DISTINCT serial) macs, count(*) minutes,
+  count_if({hit}) hitmin, count(DISTINCT CASE WHEN {hit} THEN serial END) hitmacs, count_if(n.internetloss >= 100) dropouts FROM n GROUP BY 1, 2""",
+        "usual": src(base(7)) + f"""
+SELECT n.isp isp, {cols} FROM n WHERE ts < from_iso8601_timestamp('{since:%Y-%m-%dT%H:%M:%SZ}') GROUP BY 1""",
+    }
+
+
 def q_urgent(minutes):
     """What needs attention now: each Mac and each office over the last `minutes`, the crashes in
     that time, and each Mac's usual score over the 7 days before, to tell a bad hour from a bad Mac."""
@@ -1380,6 +1407,8 @@ def route(event, context, who, path):
         queries = q_apps(days)
     elif path == "isp":
         queries = q_isp(days)
+    elif path == "isp-now":
+        queries = q_isp_now(60)
     elif path == "dims":
         queries = q_dims(days)
     elif path == "impact":
@@ -1425,7 +1454,7 @@ def route(event, context, who, path):
         return reply(404, {"error": "unknown"})
     started = time.time()
     # The same questions (the SQL is rounded to 10 minutes) get the saved answer for a while.
-    ttl = 120 if path == "urgent" else CACHE_TTL
+    ttl = 120 if path in ("urgent", "isp-now") else CACHE_TTL
     key = CACHE_PREFIX + hashlib.sha256(json.dumps(queries, sort_keys=True).encode()).hexdigest() + ".json.gz"
     out = cache_get(key, ttl)
     if out is None:
