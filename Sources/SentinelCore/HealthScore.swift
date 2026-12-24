@@ -239,8 +239,10 @@ public enum HealthScore {
         }) else {
             return Ring(score: nil, grade: .ok, summary: "Not enough history yet", culprits: [])
         }
-        // A program that shot up past what the Mac holds is never an OK day.
-        if !MemoryAnalysis.spikes(recent, ram: ram, window: span.seconds, at: now).isEmpty { score = min(score, 79) }
+        // A program that shot up past what the Mac holds is never an OK day. Over a week or a
+        // month one such burst is named in the summary but does not decide the grade: otherwise a
+        // single afternoon of simulators kept 30 days Strained while memory was fine the rest.
+        if span == .day, !MemoryAnalysis.spikes(recent, ram: ram, window: span.seconds, at: now).isEmpty { score = min(score, 79) }
         return Ring(score: score, grade: grade(score), summary: v.overallText, culprits: v.culprits)
     }
 

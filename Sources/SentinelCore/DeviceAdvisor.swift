@@ -364,6 +364,7 @@ public enum DeviceAdvisor {
         case .short: memText = String(format: "Short: busy minutes use %.0f GB of its %.0f GB and memory %@. More memory would stop the swapping.", need, ram, low)
         case .tight: memText = String(format: "Tight: busy minutes use %.0f GB of its %.0f GB and memory %@.", need, ram, low)
         case .good: memText = String(format: "Enough: busy minutes use %.0f GB of its %.0f GB and memory %@.", need, ram, low)
+            + (w.pressureShare >= 0.005 ? " Short dips like that do not need more memory; the Health Score above counts them as strain." : "")
         }
 
         let free = Double(w.disk) - Double(w.diskUsed)

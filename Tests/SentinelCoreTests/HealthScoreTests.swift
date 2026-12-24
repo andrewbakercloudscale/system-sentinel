@@ -101,6 +101,19 @@ final class HealthScoreTests: XCTestCase {
         XCTAssertNil(HealthScore.memoryRing(points: points(10) { point($0, n: 10) }, current: status(), span: .day, at: now).score)
     }
 
+    func testOneSpikeCapsTheDayButNotTheMonth() {
+        // Simulators jumped from 2 GB to 20 GB once; memory was fine otherwise. The day is
+        // Strained, the month is OK (it said Strained while the workload said Enough).
+        let p = points(3000) { i in
+            point(i, n: 3000, apps: [.init(key: "sim", name: "iOS simulators", bytes: i >= 2990 ? 20 * self.GB : 2 * self.GB)])
+        }
+        let day = HealthScore.memoryRing(points: p, current: status(), span: .day, at: now)
+        XCTAssertEqual(day.score, 79)
+        let month = HealthScore.memoryRing(points: p, current: status(), span: .month, at: now)
+        XCTAssertEqual(month.grade, .ok, "score \(month.score ?? -1)")
+        XCTAssertEqual(month.culprits.first?.name, "iOS simulators", "still named")
+    }
+
     func testMemoryScoreSteps() {
         let ram = 32 * GB
         XCTAssertEqual(HealthScore.memoryScore(pressure: 0, swap: 0, swapIn: 0, ram: ram), 100)
