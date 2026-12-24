@@ -296,9 +296,10 @@ private struct StorageTimeline: View {
         Card(title: "Disk use over time", symbol: "chart.xyaxis.line", tint: storageTint,
              trailing: AnyView(ChipPicker(options: Self.ranges.map(\.0), selection: $range, color: storageTint))) {
             tiles(points)
-            let runs = cleanup.history.filter { $0.date >= Date().addingTimeInterval(-span) }
-            chart(Self.buckets(points, size: size), runs: runs)
-            jumpList(StorageAnalysis.jumps(points), runs: runs)
+            let freed = ReclaimEvent.merged(store.reclaimed, runs: cleanup.history, since: Date().addingTimeInterval(-span))
+            chart(Self.buckets(points, size: size), freed: freed)
+            freedList(freed)
+            jumpList(StorageAnalysis.jumps(points), freed: freed)
         }
     }
 
@@ -331,17 +332,19 @@ private struct StorageTimeline: View {
         }
     }
 
-    static func runName(_ e: CleanupHistoryEntry) -> String {
-        e.trigger == .manual ? "Clean-up you ran" : "Automatic clean-up"
-    }
+    /// Automatic clean-ups are green and dashed; things you did are blue and solid.
+    static let youColor = Color(light: "#2563eb", dark: "#60a5fa")
+    static func color(_ e: ReclaimEvent) -> Color { e.source == .automatic ? Tab.battery.color : youColor }
+    static func who(_ e: ReclaimEvent) -> String { e.source == .automatic ? "Automatic" : "You" }
 
-    /// The clean-up run inside a change's hour (10 minutes either side, for the sampling).
-    static func run(for j: StorageAnalysis.Jump, in runs: [CleanupHistoryEntry]) -> CleanupHistoryEntry? {
-        runs.last { $0.date >= j.from.addingTimeInterval(-600) && $0.date <= j.to.addingTimeInterval(600) }
+    /// What freed space inside a change's hour (10 minutes either side, for the sampling): the biggest.
+    static func freed(for j: StorageAnalysis.Jump, in events: [ReclaimEvent]) -> ReclaimEvent? {
+        events.filter { $0.date >= j.from.addingTimeInterval(-600) && $0.date <= j.to.addingTimeInterval(600) }
+            .max { $0.bytes < $1.bytes }
     }
 
     @ViewBuilder
-    private func chart(_ buckets: [Bucket], runs: [CleanupHistoryEntry]) -> some View {
+    private func chart(_ buckets: [Bucket], freed: [ReclaimEvent]) -> some View {
         if buckets.count < 2 {
             Text("Collecting: disk use is recorded every 10 minutes and kept for 90 days.")
                 .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 60)
@@ -351,6 +354,8 @@ private struct StorageTimeline: View {
             let values = buckets.map(\.used)
             let lo = max(0, (values.min() ?? 0) - 10)
             let hi = (values.max() ?? 0) + 5
+            // Only the 6 biggest get a label, so they do not pile on top of each other.
+            let labelled = Set(freed.sorted { $0.bytes > $1.bytes }.prefix(6).map(\.id))
             Chart {
                 ForEach(buckets) { b in
                     AreaMark(x: .value("Time", b.start, unit: unit), yStart: .value("GB", lo), yEnd: .value("GB", b.used))
@@ -358,13 +363,15 @@ private struct StorageTimeline: View {
                     LineMark(x: .value("Time", b.start, unit: unit), y: .value("GB", b.used))
                         .foregroundStyle(storageTint)
                 }
-                ForEach(runs) { e in
+                ForEach(freed) { e in
                     RuleMark(x: .value("Time", e.date))
-                        .foregroundStyle(Tab.battery.color)
-                        .lineStyle(StrokeStyle(lineWidth: 2, dash: [5, 3]))
+                        .foregroundStyle(Self.color(e))
+                        .lineStyle(StrokeStyle(lineWidth: 2, dash: e.source == .automatic ? [5, 3] : []))
                         .annotation(position: .top, alignment: .center, spacing: 2) {
-                            Text(Self.runName(e)).font(.caption.weight(.semibold)).foregroundStyle(Tab.battery.color)
-                                .fixedSize()
+                            if labelled.contains(e.id) {
+                                Text("\(Self.who(e)) \(gb(e.bytes))").font(.caption.weight(.semibold)).foregroundStyle(Self.color(e))
+                                    .fixedSize()
+                            }
                         }
                 }
             }
@@ -381,18 +388,52 @@ private struct StorageTimeline: View {
                     AxisValueLabel(format: span > 86_400 ? .dateTime.month(.abbreviated).day() : .dateTime.hour().minute()).font(.system(size: 9))
                 }
             }
-            .frame(height: runs.isEmpty ? 130 : 150)
-            .padding(.top, runs.isEmpty ? 0 : 10)
-            if !runs.isEmpty {
-                Label("Dashed green line: a clean-up ran then. History, under Automatic clean-up, lists what each one moved.",
-                      systemImage: "sparkles")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            .frame(height: freed.isEmpty ? 130 : 150)
+            .padding(.top, freed.isEmpty ? 0 : 10)
+            if !freed.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    if freed.contains(where: { $0.source == .automatic }) {
+                        Label("Green dashed line: the automatic clean-up freed space then, on its schedule or because free space was low. You did nothing.",
+                              systemImage: "sparkles").foregroundStyle(Tab.battery.color)
+                    }
+                    if freed.contains(where: { $0.source == .manual }) {
+                        Label("Blue solid line: you freed space then, by emptying the Trash, a quick clean-up, clearing caches, moving files to another drive or clicking Run now.",
+                              systemImage: "hand.tap.fill").foregroundStyle(Self.youColor)
+                    }
+                }
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// Every time space was freed in the range, automatic and yours apart, with the totals first.
+    /// Moving files to the Trash frees nothing until the Trash is emptied, so it is not listed.
+    @ViewBuilder
+    private func freedList(_ freed: [ReclaimEvent]) -> some View {
+        if !freed.isEmpty {
+            let t = ReclaimEvent.totals(freed)
+            Text("SPACE FREED, \(range.uppercased())").sectionLabel()
+            HStack(spacing: 8) {
+                StatTile(symbol: "sparkles", color: Tab.battery.color, value: gb(t.automatic), label: "freed automatically")
+                StatTile(symbol: "hand.tap.fill", color: Self.youColor, value: gb(t.manual), label: "freed by you")
+            }
+            ForEach(freed.reversed().prefix(8)) { e in
+                HStack {
+                    Image(systemName: e.source == .automatic ? "sparkles" : "hand.tap.fill").foregroundStyle(Self.color(e))
+                    Text(gb(e.bytes)).font(.callout.weight(.semibold)).monospacedDigit()
+                    Text(e.what).font(.callout)
+                    Spacer()
+                    Text(e.date.formatted(.dateTime.weekday(.abbreviated).day().hour().minute())).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if freed.count > 8 {
+                Text("\(freed.count - 8) more earlier in the \(range).").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
 
     @ViewBuilder
-    private func jumpList(_ jumps: [StorageAnalysis.Jump], runs: [CleanupHistoryEntry]) -> some View {
+    private func jumpList(_ jumps: [StorageAnalysis.Jump], freed: [ReclaimEvent]) -> some View {
         if !jumps.isEmpty {
             Text("BIGGEST CHANGES").sectionLabel()
             ForEach(jumps.prefix(5)) { j in
@@ -400,9 +441,10 @@ private struct StorageTimeline: View {
                     Image(systemName: j.bytes > 0 ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
                         .foregroundStyle(j.bytes > 0 ? amber : Tab.battery.color)
                     Text("\(j.bytes > 0 ? "Used" : "Freed") \(gb(j.bytes.magnitude))").font(.callout.weight(.semibold))
-                    if let r = Self.run(for: j, in: runs) {
-                        Label(Self.runName(r), systemImage: "sparkles").font(.callout.weight(.semibold))
-                            .foregroundStyle(Tab.battery.color)
+                    if j.bytes < 0, let e = Self.freed(for: j, in: freed) {
+                        Label(e.source == .automatic ? "Automatic clean-up" : e.what,
+                              systemImage: e.source == .automatic ? "sparkles" : "hand.tap.fill")
+                            .font(.callout.weight(.semibold)).foregroundStyle(Self.color(e)).lineLimit(1)
                     }
                     Spacer()
                     Text("\(j.from.formatted(.dateTime.weekday(.abbreviated).day().hour().minute())) to \(j.to.formatted(date: .omitted, time: .shortened))")

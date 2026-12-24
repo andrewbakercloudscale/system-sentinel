@@ -25,6 +25,10 @@ final class StorageStore: ObservableObject {
     @Published var cachesMeasuring = false
 
     let history: StorageHistory
+    /// Space the person freed by hand (Empty Trash, quick clean-ups, caches, moving files off),
+    /// for the disk chart beside the automatic clean-up's runs.
+    @Published private(set) var reclaimed: [ReclaimEvent] = []
+    private let reclaimLog: ReclaimLog
     /// Automatic clean-up: CleanupStore.swift.
     let cleanup: CleanupStore
     private let treeURL: URL
@@ -43,6 +47,8 @@ final class StorageStore: ObservableObject {
     init(supportDir: URL, readOnly: Bool) {
         history = StorageHistory(fileURL: supportDir.appendingPathComponent("storage-90d.json"), readOnly: readOnly)
         cleanup = CleanupStore(supportDir: supportDir, readOnly: readOnly)
+        reclaimLog = ReclaimLog(fileURL: readOnly ? nil : supportDir.appendingPathComponent("space-freed.json"))
+        reclaimed = reclaimLog.events
         treeURL = supportDir.appendingPathComponent("storage-tree.json")
         if let d = try? Data(contentsOf: treeURL), let t = try? JSONDecoder().decode(FolderTree.self, from: d) { tree = t }
         // The last scan, so a relaunch does not walk the disk again within 6 hours.
@@ -227,8 +233,23 @@ final class StorageStore: ObservableObject {
 
     // MARK: Actions
 
-    private func afterCleanup(_ title: String, before: DiskSpace?, detail: String? = nil) {
+    /// Notes space the person freed, for the disk chart. What the action knew it removed when it
+    /// can tell; otherwise the extra room on the disk half a minute later, once macOS has handed it back.
+    func noteFreed(_ what: String, known: UInt64?, before: DiskSpace?, at date: Date = Date()) {
+        let add = { [weak self] (bytes: UInt64) in
+            guard let self, bytes > 0 else { return }
+            self.reclaimLog.add(ReclaimEvent(date: date, source: .manual, what: what, bytes: bytes))
+            self.reclaimed = self.reclaimLog.events
+        }
+        if let k = known, k > 0 { return add(k) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 31) { [weak self] in
+            add(ReclaimEvent.freed(known: nil, before: before?.available, after: self?.disk?.available))
+        }
+    }
+
+    private func afterCleanup(_ title: String, before: DiskSpace?, detail: String? = nil, freed what: String? = nil, known: UInt64? = nil) {
         readDisk()
+        if let what { noteFreed(what, known: known, before: before) }
         // macOS hands space back over the next half minute (APFS frees blocks lazily, Finder
         // empties in the background), so measure again rather than show a stale figure.
         for delay in [10.0, 30.0] {
@@ -255,7 +276,7 @@ final class StorageStore: ObservableObject {
     func emptyTrash() {
         guard !working.contains("trash") else { return }
         working.insert("trash")
-        let before = disk
+        let before = disk, inTrash = trashBytes
         Task.detached {
             // A big Trash takes Finder longer than AppleScript's usual 2 minute wait.
             var r = StorageStore.osascriptResult("with timeout of 900 seconds\ntell application \"Finder\" to empty trash\nend timeout")
@@ -274,7 +295,7 @@ final class StorageStore: ObservableObject {
                 if r.ok {
                     self.found.places["trash"] = 0
                     self.trashedHere = 0
-                    self.afterCleanup("Trash emptied", before: before)
+                    self.afterCleanup("Trash emptied", before: before, freed: "Emptied the Trash", known: inTrash)
                     return
                 }
                 var t = Model.Toast(ok: false, title: "The Trash was not emptied", detail: StorageStore.trashFailure(r.code, r.message, direct: direct))
@@ -357,7 +378,7 @@ final class StorageStore: ObservableObject {
             return
         }
         working.insert(place.key)
-        let before = disk
+        let before = disk, sizeBefore = found.places[place.key]
         Task.detached {
             var problem: String?
             switch how {
@@ -381,8 +402,11 @@ final class StorageStore: ObservableObject {
                 let problem = issue
                 if let left { self.found.places[place.key] = left }
                 self.working.remove(place.key)
-                if let p = problem { self.toast(Model.Toast(ok: false, title: "\(place.name) only partly cleaned", detail: p)) }
-                else { self.afterCleanup("\(place.name) cleaned", before: before) }
+                let known = sizeBefore.flatMap { b in left.map { b > $0 ? b - $0 : 0 } }
+                if let p = problem {
+                    self.toast(Model.Toast(ok: false, title: "\(place.name) only partly cleaned", detail: p))
+                    if let k = known, k > 0 { self.noteFreed("Cleaned \(place.name) (partly)", known: k, before: before) }
+                } else { self.afterCleanup("\(place.name) cleaned", before: before, freed: "Cleaned \(place.name)", known: known) }
             }
         }
     }
@@ -417,7 +441,9 @@ final class StorageStore: ObservableObject {
                 self.found.photoFolders.removeAll { done.contains($0.path) }
                 self.largeFiles.removeAll { done.contains($0.path) }
                 self.refreshInsights()
-                if failed.isEmpty { self.afterCleanup("Moved to \(dest.lastPathComponent)", before: before) }
+                // Moved to another drive frees the space; within the same disk it frees none, and
+                // the disk's own reading then records nothing.
+                if failed.isEmpty { self.afterCleanup("Moved to \(dest.lastPathComponent)", before: before, freed: "Moved \(done.count == 1 ? "1 item" : "\(done.count) items") to \(dest.lastPathComponent)") }
                 else { self.toast(Model.Toast(ok: false, title: "Not everything was moved", detail: "Failed: \(failed.prefix(3).joined(separator: ", ")).")) }
             }
         }

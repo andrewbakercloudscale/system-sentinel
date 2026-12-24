@@ -368,6 +368,39 @@ final class CleanupTests: XCTestCase {
         XCTAssertEqual(again.last?.clearedBytes, 25)
     }
 
+    func testReclaimMergesRunsAndOwnActionsAutomaticApart() {
+        let gb: UInt64 = 1 << 30
+        let auto = CleanupHistory(fileURL: nil)
+        auto.record(run(now.addingTimeInterval(-3600), .schedule, moved: [("/a", 2 * gb, .temporary)]))
+        auto.record(run(now.addingTimeInterval(-1800), .manual, moved: [("/b", gb, .downloads)]))
+        auto.record(run(now.addingTimeInterval(-900), .lowSpace, moved: []))   // cleared nothing: left out
+        auto.record(run(now.addingTimeInterval(-200 * 86_400), .schedule, moved: [("/c", gb, .logs)]))   // too old
+        let own = [ReclaimEvent(date: now.addingTimeInterval(-60), source: .manual, what: "Emptied the Trash", bytes: 3 * gb)]
+        let m = ReclaimEvent.merged(own, runs: auto.entries, since: now.addingTimeInterval(-7 * 86_400))
+        XCTAssertEqual(m.map(\.source), [.automatic, .manual, .manual], "oldest first; Run now counts as yours")
+        XCTAssertEqual(m[1].what, "Clean-up you ran (Run now)")
+        let t = ReclaimEvent.totals(m)
+        XCTAssertEqual(t.automatic, 2 * gb)
+        XCTAssertEqual(t.manual, 4 * gb)
+    }
+
+    func testReclaimFreedPrefersKnownSizeElseDiskGain() {
+        XCTAssertEqual(ReclaimEvent.freed(known: 500, before: 100, after: 900), 500)
+        XCTAssertEqual(ReclaimEvent.freed(known: 0, before: 100, after: 900), 800)
+        XCTAssertEqual(ReclaimEvent.freed(known: nil, before: 900, after: 100), 0, "disk filled meanwhile: nothing to claim")
+        XCTAssertEqual(ReclaimEvent.freed(known: nil, before: nil, after: 100), 0)
+    }
+
+    func testReclaimLogPersistsSkipsTinyAndAgesOut() {
+        let url = root.appendingPathComponent("space-freed.json")
+        let log = ReclaimLog(fileURL: url)
+        log.add(ReclaimEvent(date: now.addingTimeInterval(-100 * 86_400), source: .manual, what: "old", bytes: 1 << 30), now: now)
+        log.add(ReclaimEvent(date: now, source: .manual, what: "tiny", bytes: 1_000), now: now)
+        log.add(ReclaimEvent(date: now, source: .manual, what: "Emptied the Trash", bytes: 1 << 30), now: now)
+        XCTAssertEqual(log.events.map(\.what), ["Emptied the Trash"], "over 90 days and under 1 MB are dropped")
+        XCTAssertEqual(ReclaimLog(fileURL: url).events, log.events)
+    }
+
     func testHistoryPutBackReplacesTheSameRun() {
         let h = CleanupHistory(fileURL: root.appendingPathComponent("history.json"))
         var r = run(now, .manual, moved: [("/a", 10, .downloads), ("/b", 30, .downloads)])

@@ -65,7 +65,7 @@ extension StorageStore {
     func clearCaches(_ list: [AppCache], key: String, quitFirst: Bool = false) {
         guard !working.contains(key) else { return }
         working.insert(key)
-        let home = self.home.path
+        let home = self.home.path, before = disk
         var skipped: [String] = []
         var go: [AppCache] = []
         var reopen: [URL] = []
@@ -108,6 +108,7 @@ extension StorageStore {
                                        title: "Cleared about \(ReportDocument.bytes(gone)) of caches",
                                        detail: notes.isEmpty ? "Apps rebuild them as needed, so the first launch may be a little slower." : notes.joined(separator: " ")))
                 self.readDisk()
+                self.noteFreed(go.count == 1 ? "Cleared \(Self.appName(go[0]))'s cache" : "Cleared \(go.count) apps' caches", known: gone, before: before)
                 self.scanCaches()
             }
         }
