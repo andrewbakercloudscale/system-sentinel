@@ -399,6 +399,13 @@ FROM b CROSS JOIN UNNEST(b.network) AS t(n) GROUP BY 1 HAVING count_if(n.dnsfail
 ORDER BY count_if(n.dnsfailed) DESC LIMIT 50"""}
 
 
+ISP_STATS = ", ".join(
+    [f"avg(n.{c}) {k}avg" for c, k in (("internetms", "lat"), ("downmbps", "down"), ("upmbps", "up"))]
+    + ["approx_percentile(n.internetms, 0.99) lat99"]
+    + [f"approx_percentile(n.internetloss, {q}) loss{p}" for q, p in ((0.5, 50), (0.95, 95), (0.99, 99))]
+    + [f"approx_percentile(n.{c}, {q}) {k}{p}" for c, k in (("downmbps", "down"), ("upmbps", "up")) for q, p in ((0.5, 50), (0.99, 99))])
+
+
 def q_isp(days):
     """Internet providers against each other over time, from each Mac's network minutes (the app
     looks up the line's provider): hourly up to two days, daily after. Speeds are the data the
@@ -413,8 +420,18 @@ def q_isp(days):
     src = base(days) + """
 , n AS (SELECT b.serial, b.person, b.office, b.ts, t.n FROM b CROSS JOIN UNNEST(b.network) AS t(n) WHERE t.n.isp IS NOT NULL)"""
     return {
+        # The chart can show each measure as an average or the 50th, 95th or 99th percentile:
+        # of the minutes for latency, loss and speeds, of the Macs for dropouts and DNS failures
+        # (a minute either went down or did not, so only a share per Mac has a spread).
         "series": src + f"""
-SELECT date_format(at_timezone(ts, '{TZ}'), '{fmt}') t, n.isp isp, {cols} FROM n GROUP BY 1, 2""",
+SELECT date_format(at_timezone(ts, '{TZ}'), '{fmt}') t, n.isp isp, {cols}, {ISP_STATS} FROM n GROUP BY 1, 2""",
+        "spread": src + f"""
+, m AS (SELECT date_format(at_timezone(ts, '{TZ}'), '{fmt}') t, n.isp isp, serial,
+  100.0 * count_if(n.internetloss >= 100) / nullif(count_if(n.internetms IS NOT NULL OR n.internetloss IS NOT NULL), 0) dropr,
+  100.0 * count_if(n.dnsfailed) / nullif(count_if(n.dnsfailed IS NOT NULL), 0) dnsfr
+  FROM n GROUP BY 1, 2, 3)
+SELECT t, isp, {", ".join(f"approx_percentile({k}r, {q}) {k}{n}" for k in ("drop", "dnsf") for q, n in ((0.5, 50), (0.95, 95), (0.99, 99)))}
+FROM m GROUP BY 1, 2""",
         "summary": src + f"""
 SELECT n.isp isp, max(n.asn) asn, {cols} FROM n GROUP BY 1""",
         # Each Mac's provider and public address when last seen, newest first.

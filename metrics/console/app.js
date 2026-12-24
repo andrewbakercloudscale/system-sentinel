@@ -1111,13 +1111,25 @@ function summary(rows) {
     drain: wmean(rows.filter(r => r.drain != null), "drain"), appcpu: wmean(rows, "appcpu"), appmem: wmean(rows, "appmem"), crashes: rows.reduce((a, r) => a + (r.crashes || 0), 0),
     res: Object.fromEntries(RK.map(k => [k, resScore(parts, k)])) };
 }
-// One change, worded with its direction: "up" is bad for everything but the score.
-function change(label, a, b, unit, fmt = f1, goodUp = false) {
-  if (a == null || b == null) return "";
-  const d = b - a, pct = a ? d / a * 100 : null;
-  const bad = goodUp ? d < 0 : d > 0, big = Math.abs(pct ?? 0) >= 5 || (goodUp && Math.abs(d) >= 2);
-  const cls = !big ? "flat" : bad ? "down" : "up";
-  return `<div class="chg"><span>${label}</span><b>${fmt(a)}${unit} → ${fmt(b)}${unit}</b><span class="delta ${cls}">${d >= 0 ? "+" : "−"}${fmt(Math.abs(d))}${unit}${pct != null && Math.abs(pct) >= 1 && !goodUp ? ` (${d >= 0 ? "+" : "−"}${f0(Math.abs(pct))}%)` : ""}</span></div>`;
+// The change from the version before to the newest, as a coloured cell. Green: better. Red: worse.
+// Grey: too small to matter. Scores are better higher; everything else (processor, memory, battery,
+// latency used) is better lower. A measure that is itself a percentage changes by "points", so
+// 80% → 82% reads "+2 points", not "+2%". Worked out from the numbers shown, so 82 → 82 is never "+1".
+// Big enough to matter: a score moves 2 or more; anything else 5% or more of what it was
+// (and, for a percentage, at least a whole point).
+function judge(a, b, unit, fmt = f1, goodUp = false) {
+  const dp = fmt === f0 ? 0 : 1, rd = v => Math.round(v * 10 ** dp) / 10 ** dp;
+  a = rd(a); b = rd(b);
+  const d = rd(b - a), pct = a ? d / a * 100 : null, pts = unit === "%";
+  const bad = goodUp ? d < 0 : d > 0, big = d !== 0 && (goodUp ? Math.abs(d) >= 2 : Math.abs(pct ?? 100) >= 5 && (!pts || Math.abs(d) >= 1));
+  return { a, b, d, pct, pts, bad, big, cls: !big ? "flat" : bad ? "down" : "up" };
+}
+function changeCell(a, b, unit, fmt = f1, goodUp = false) {
+  if (a == null || b == null) return `<td class="num">–</td>`;
+  const { d, pct, pts, bad, big, cls } = judge(a, b, unit, fmt, goodUp);
+  const size = goodUp ? "" : pts ? ` point${Math.abs(d) === 1 ? "" : "s"}` : unit;
+  const rel = !goodUp && !pts && pct != null && Math.abs(pct) >= 1 ? ` (${d >= 0 ? "+" : "−"}${f0(Math.abs(pct))}%)` : "";
+  return `<td class="num"><span class="delta ${cls}">${d === 0 ? "no change" : `${d > 0 ? "+" : "−"}${fmt(Math.abs(d))}${size}${rel}, ${!big ? "too small to matter" : bad ? "worse" : "better"}`}</span></td>`;
 }
 async function insightsView() {
   const [dims] = await Promise.all([api("dims"), fleet()]);
@@ -1194,47 +1206,51 @@ async function drawImpact(el, app, apps, onPick, title = "Change impact") {
   const same = both.length >= 3;
   const pick = v => hours.filter(r => r.version === v && (!same || both.includes(r.h)));
   const sumX = rows => ({ ...summary(rows), ...Object.fromEntries(["appgpu", "apppagein_h", "appnet_h", "gpu", "swap_h", "lat", "starts"].map(k => [k, wmean(rows.filter(r => r[k] != null), k)])) });
-  const A = prev ? sumX(pick(prev)) : null, B = newest ? sumX(pick(newest)) : null;
-  const all = Object.fromEntries(versions.map(v => [v, sumX(hours.filter(r => r.version === v))]));
+  // Crashes as a rate (each report is 2 minutes), so a version on more Macs is not blamed for more crashes.
+  const sumR = rows => { const o = sumX(rows); o.crashrate = o.reports ? o.crashes / (o.reports / 30) * 100 : null; return o; };
+  const A = prev ? sumR(pick(prev)) : null, B = newest ? sumR(pick(newest)) : null;
+  const all = Object.fromEntries(versions.map(v => [v, sumR(hours.filter(r => r.version === v))]));
   const macsOn = Object.fromEntries(imp.first.map(r => [r.version, num(r.macs)]));
-  const worse = (a, b, abs, rel) => a != null && b != null && b - a > abs && b - a > a * rel;
-  const verdict = A && B ? (() => {
-    const bad = [worse(A.cpu, B.cpu, 2, .05) && "Mac processor", worse(A.mem, B.mem, 2, .03) && "memory", worse(A.swap_h, B.swap_h, 20, .2) && "swap",
-      worse(A.watts, B.watts, 1, .05) && "power", B.drain != null && A.drain != null && B.drain - A.drain > A.drain * 0.1 && "battery life",
-      A.score - B.score > 2 && "experience", worse(A.appcpu, B.appcpu, 2, .1) && `${esc(app)}'s own processor`, worse(A.appmem, B.appmem, 100, .15) && `${esc(app)}'s memory`,
-      worse(A.appgpu, B.appgpu, 2, .2) && "graphics", worse(A.apppagein_h, B.apppagein_h, 20, .2) && "disk reads", worse(A.appnet_h, B.appnet_h, 5, .2) && "network data",
-      worse(A.lat, B.lat, 5, .1) && "internet latency"].filter(Boolean);
-    const better = [A.score - B.score < -2 && "experience", worse(B.appcpu, A.appcpu, 2, .1) && "its processor", worse(B.appmem, A.appmem, 100, .15) && "its memory"].filter(Boolean);
-    return bad.length ? `<div class="callout bad-call"><b>${esc(app)} ${esc(newest)} costs more than ${esc(prev)}:</b> ${bad.join(", ")}. ${same ? `Measured over the ${both.length} hours both versions were running, so time of day and workload match.` : "Measured over each version's whole period."}</div>`
-      : `<div class="callout good-call"><b>No measurable cost</b> from ${esc(app)} ${esc(newest)} against ${esc(prev)}${better.length ? `; better on ${better.join(", ")}` : ""}. ${same ? `Compared over the ${both.length} hours both were running.` : ""}</div>`;
-  })() : "";
   const m0 = impactPick[key] || "appcpu";
+  // The table: the 5 versions on the most Macs, newest first; the newest and the one before always.
+  const cols = [...new Set([newest, prev, ...versions.slice().sort((x, y) => (macsOn[y] || 0) - (macsOn[x] || 0))].filter(v => v != null))].slice(0, 5).sort(vcmp);
+  const colVal = v => (same && v === newest ? B : same && v === prev ? A : all[v]) || {};
+  for (const o of [A, B, ...Object.values(all)]) if (o && o.res) for (const k of RK) o["r_" + k] = o.res[k];
+  const ROWS = [["Experience score", "score", "", f0, true], ...RK.map(k => [`${RES[k].name} score`, "r_" + k, "", f0, true]),
+    [`${esc(app)}: its own processor`, "appcpu", "%", f1], [`${esc(app)}: its memory`, "appmem", " MB", f0], [`${esc(app)}: its graphics`, "appgpu", "%", f1],
+    [`${esc(app)}: its disk reads`, "apppagein_h", " MB/h", f0], [`${esc(app)}: its network data`, "appnet_h", " MB/h", f1],
+    ["Mac processor busy", "cpu", "%", f1], ["Mac memory in use (share of its RAM)", "mem", "%", f0], ["Swapped in (memory pushed to disk and back)", "swap_h", " MB/h", f0],
+    ["Internet latency", "lat", " ms", f0], ["Power", "watts", " W", f1], ["Battery used per hour", "drain", "%", f1], ["Crashes per 100 hours of use", "crashrate", "", f1]];
+  // The verdict names both versions plainly and lists what got worse and what got better, with numbers.
+  const nMacs = n => n == null ? "? Macs" : `${n} Mac${n === 1 ? "" : "s"}`;
+  const verdictBox = () => {
+    if (!A || !B) return "";
+    const moved = ROWS.filter(([, k]) => A[k] != null && B[k] != null).map(([label, k, unit, fmt, up]) => ({ label, j: judge(A[k], B[k], unit, fmt, up), unit, fmt }))
+      .filter(x => x.j.big);
+    const line = x => `<li>${x.label.replace(/ \(.*\)$/, "")}: ${x.fmt(x.j.a)}${x.unit} on the old, ${x.fmt(x.j.b)}${x.unit} on the new</li>`;
+    const worse = moved.filter(x => x.j.bad), better = moved.filter(x => !x.j.bad);
+    return `<div class="callout ${worse.length ? "bad-call" : "good-call"}">
+      <p><b>New version: ${esc(app)} ${esc(newest)}</b> (on ${nMacs(macsOn[newest])}). <b>Old version: ${esc(prev)}</b> (on ${nMacs(macsOn[prev])}).
+      ${worse.length ? `The new version is <b>worse on ${worse.length}</b> measure${worse.length === 1 ? "" : "s"} and better on ${better.length}.` : better.length ? `The new version is <b>no worse</b>, and better on ${better.length}.` : "<b>No measurable difference</b> between them."}</p>
+      <div class="grid g2 tight">${worse.length ? `<div><b class="down">Worse on the new version</b><ul class="verdict-list">${worse.map(line).join("")}</ul></div>` : ""}${better.length ? `<div><b class="up">Better on the new version</b><ul class="verdict-list">${better.map(line).join("")}</ul></div>` : ""}</div>
+      ${(macsOn[newest] || 0) < 3 ? `<p><b>Only ${nMacs(macsOn[newest])} on the new version so far,</b> so these differences may be ${macsOn[newest] === 1 ? "that Mac" : "those Macs"} and what they do, not the version. Wait for more Macs before judging it.</p>` : ""}
+      <p class="muted">${same ? `Measured over the ${both.length} hours both versions were running, so time of day and workload match.` : "Measured over each version's whole period."} The full table is below.</p></div>`;
+  };
   el.innerHTML = head + (versions.length < 2 ? `<p class="empty">${esc(app)} ran one version (${esc(newest || "–")}) all period. When a new version arrives, this compares the two within hours.</p>` : `
-    ${verdict}
-    <div class="grid g2 tight">
-      <div class="chgs">
-        ${change("Experience", A.score, B.score, "", f0, true)}
-        ${RK.map(k => change(`${RES[k].name} score`, A.res[k], B.res[k], "", f0, true)).join("")}
-        ${change(`${esc(app)} processor`, A.appcpu, B.appcpu, "%")}
-        ${change(`${esc(app)} memory`, A.appmem, B.appmem, " MB", f0)}
-        ${change(`${esc(app)} graphics`, A.appgpu, B.appgpu, "%")}
-        ${change(`${esc(app)} disk reads`, A.apppagein_h, B.apppagein_h, " MB/h", f0)}
-        ${change(`${esc(app)} network`, A.appnet_h, B.appnet_h, " MB/h")}
-        ${change("Mac processor", A.cpu, B.cpu, "%")}
-        ${change("Mac memory used", A.mem, B.mem, "%", f0)}
-        ${change("Swapped in", A.swap_h, B.swap_h, " MB/h", f0)}
-        ${change("Internet latency", A.lat, B.lat, " ms", f0)}
-        ${change("Power", A.watts, B.watts, " W")}
-        ${change("Battery used per hour", A.drain, B.drain, "%")}
-      </div>
-      <div><h3>Rollout</h3><p class="muted">Share of Macs running ${esc(app)} on ${esc(newest)}, by hour.</p><div class="adopt"></div></div>
-    </div>
+    ${verdictBox()}
+    <div class="scroll"><table class="keep vtable">
+      <thead><tr><th>Measure</th>${cols.map(v => `<th class="num">${esc(v || "unknown")}<span class="sub">${v === newest ? "new version" : v === prev ? "old version" : "older"}</span></th>`).join("")}<th class="num">Change<span class="sub">old → new</span></th></tr></thead>
+      <tbody>
+        <tr class="meta"><td>Macs on it</td>${cols.map(v => `<td class="num">${macsOn[v] ?? "–"}</td>`).join("")}<td></td></tr>
+        <tr class="meta"><td>First seen</td>${cols.map(v => `<td class="num">${esc(when(first[v]))}</td>`).join("")}<td></td></tr>
+        <tr class="meta"><td>Measured over</td>${cols.map(v => `<td class="num">${same && (v === newest || v === prev) ? `the ${both.length} hours both ran` : "its whole period"}</td>`).join("")}<td></td></tr>
+        ${ROWS.map(([label, k, unit, fmt, up]) => `<tr><td>${label}<span class="sub">${up ? "higher is better" : "lower is better"}</span></td>${cols.map(v => { const x = colVal(v)[k]; return `<td class="num${v === newest ? " newest" : ""}">${x == null ? "–" : (k === "score" || k.startsWith("r_")) ? badge(x) : fmt(x) + unit}</td>`; }).join("")}${changeCell(A[k], B[k], unit, fmt, up)}</tr>`).join("")}
+      </tbody></table></div>
+    ${versions.length > cols.length ? `<p class="muted">${versions.length - cols.length} rarer version${versions.length - cols.length === 1 ? "" : "s"} not shown; the 5 on the most Macs are.</p>` : ""}
+    <h3 style="margin-top:18px">Rollout</h3><p class="muted">Of the Macs that reported in each hour, the share on ${esc(app)} ${esc(newest)}. A dip is not a downgrade: it means Macs still on an older version were switched on that hour (often first thing in the morning), before they updated.</p><div class="adopt"></div>
     <h3 style="margin-top:18px">Over time, by version</h3>
     <div class="seg" style="margin:6px 0 10px">${Object.entries(IMPACT_METRICS).map(([k, v]) => `<button data-im="${k}" class="${k === m0 ? "on" : ""}">${v.name}</button>`).join("")}</div>
-    <div class="vchart"></div>`) +
-    (versions.length ? `<div class="scroll" style="margin-top:16px"><table class="keep"><thead><tr><th>Version</th><th>First seen</th><th class="num">Macs</th><th class="num">Score</th><th class="num">Its CPU</th><th class="num">Its memory</th><th class="num">Its GPU</th><th class="num">Disk reads</th><th class="num">Network</th><th class="num">Mac CPU</th><th class="num">Power</th><th class="num">Battery/h</th><th class="num">Crashes</th></tr></thead><tbody>
-      ${versions.map(v => { const s = all[v]; return `<tr><td><b>${esc(v || "unknown")}</b>${v === newest ? ` <span class="pill">newest</span>` : ""}</td><td>${esc(when(first[v]))}</td><td class="num">${macsOn[v] ?? "–"}</td><td class="num">${badge(s.score)}</td><td class="num">${f1(s.appcpu)}%</td><td class="num">${mb(s.appmem)}</td><td class="num">${f1(s.appgpu)}%</td><td class="num">${f0(s.apppagein_h)} MB/h</td><td class="num">${f1(s.appnet_h)} MB/h</td><td class="num">${f1(s.cpu)}%</td><td class="num">${f1(s.watts)} W</td><td class="num">${s.drain == null ? "–" : f1(s.drain) + "%"}</td><td class="num">${f0(s.crashes)}</td></tr>`; }).join("")}
-    </tbody></table></div>` : "");
+    <div class="vchart"></div>`);
   wire();
   if (versions.length < 2) return;
   const hs = [...new Set(hours.map(r => r.h))].sort(), T = h => new Date(h.replace(" ", "T") + ":00Z");

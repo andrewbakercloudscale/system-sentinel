@@ -5,18 +5,38 @@
 
 let ispMeasure = "lat", ispTop = 8;
 const ISP_MEASURES = [
-  ["lat", "Latency", "Median round trip from the Mac to the internet, in milliseconds. Lower is better.", " ms", f0, "low"],
-  ["loss", "Packet loss", "Average share of test packets to the internet that were lost, in percent. Lower is better.", "%", f1, "low"],
+  ["lat", "Latency", "Round trip from the Mac to the internet, in milliseconds. Lower is better.", " ms", f0, "low"],
+  ["loss", "Packet loss", "Share of test packets to the internet that were lost, in percent. Lower is better.", "%", f1, "low"],
   ["drop", "Dropouts", "Internet tests where every packet was lost (the line was down), per 100 tests. Lower is better.", " per 100 tests", f1, "low"],
   ["dnsf", "DNS failures", "Name lookups that failed, per 100 lookups. Lower is better.", " per 100 lookups", f1, "low"],
-  ["down95", "Busiest download", "Download in each provider's busiest minutes: the 95th percentile of the data the Macs actually moved, in Mbit/s. Not a speed test: it shows what people managed to pull, so higher is better.", " Mbit/s", f1, "high"],
-  ["up95", "Busiest upload", "Upload in the busiest minutes: the 95th percentile of the data actually sent, in Mbit/s. Not a speed test.", " Mbit/s", f1, "high"],
+  ["down", "Download", "Data the Macs actually moved down, in Mbit/s. Not a speed test: most minutes are quiet, so the 95th percentile (the busiest minutes) is closest to what the line can do. Higher is better.", " Mbit/s", f1, "high"],
+  ["up", "Upload", "Data the Macs actually sent, in Mbit/s. Not a speed test: the 95th percentile (the busiest minutes) is closest to what the line can do.", " Mbit/s", f1, "high"],
   ["macs", "Macs on it", "How many different Macs used each provider in that period.", " Macs", f0, "high"],
 ];
 
+// Each measure as an average or a percentile. Latency, loss and speeds: of all the minutes.
+// Dropouts and DNS failures: of the Macs (a test either failed or did not, so the spread is
+// between Macs), where the average is all tests together. Macs on it is a count: no choice.
+const ISP_STATS = [["avg", "Average"], ["50", "Median"], ["95", "95th"], ["99", "99th"]];
+const ispStat = { lat: "50", loss: "avg", drop: "avg", dnsf: "avg", down: "95", up: "95" };
+function ispField(k, st) {
+  if (k === "macs") return "macs";
+  if (k === "lat") return { avg: "latavg", 50: "lat", 95: "lat95", 99: "lat99" }[st];
+  if (k === "loss" || k === "drop" || k === "dnsf") return st === "avg" ? k : k + st;
+  return st === "avg" ? k + "avg" : k + st;
+}
+function ispStatText(k, st, low) {
+  const of = k === "drop" || k === "dnsf" ? "Macs" : "minutes";
+  if (st === "avg") return of === "Macs" ? "Average: all the tests of all the Macs together." : "Average of every minute.";
+  if (st === "50") return `Median: half the ${of} were better than this, half worse.`;
+  const share = st === "95" ? "5%" : "1%";
+  return (low ? `${st}th percentile: the worst ${share} of ${of} were this bad or worse.` : `${st}th percentile: the busiest ${share} of ${of} reached this or more.`)
+    + (of === "Macs" ? " With only a few Macs on a provider, this is its worst Mac." : "");
+}
+
 function ispRow(r) {
   const o = { ...r };
-  for (const k of ["macs", "people", "minutes", "down95", "up95", "lat", "lat95", "loss", "tests", "dropouts", "dnsfail", "dnstests", "asn", "isps"]) if (k in o) o[k] = num(o[k]);
+  for (const k of Object.keys(o)) if (/^(macs|people|minutes|tests|dropouts|dnsfail|dnstests|asn|isps|(lat|loss|down|up|drop|dnsf)(avg|\d\d)?)$/.test(k)) o[k] = num(o[k]);
   o.drop = o.tests ? o.dropouts / o.tests * 100 : null;
   o.dnsf = o.dnstests ? o.dnsfail / o.dnstests * 100 : null;
   return o;
@@ -120,7 +140,9 @@ async function ispView() {
   nowEl.id = "isp-now";
   const nowP = ispNowCard(nowEl, seq).catch(e => { if (e instanceof Stale) throw e; nowEl.innerHTML = cardHead("Right now: the last 60 minutes", "") + `<p class="empty">Could not read the last hour: ${esc(e.message)}</p>`; });
   const [j] = await Promise.all([api("isp"), nowP]);
-  const series = (j.series || []).map(ispRow);
+  // Dropout and DNS spreads between Macs come from a second query, joined on hour or day and provider.
+  const spread = new Map((j.spread || []).map(r => [r.t + "|" + r.isp, r]));
+  const series = (j.series || []).map(r => ispRow({ ...spread.get(r.t + "|" + r.isp), ...r }));
   const summary = (j.summary || []).map(ispRow).sort((a, b) => b.macs - a.macs);
   const macs = (j.macs || []).map(ispRow);
   const hourly = state.days <= 2;
@@ -130,6 +152,8 @@ async function ispView() {
   const shown = new Set(top.map(r => r.isp));
   const color = new Map(summary.map((r, i) => [r.isp, pal(i)]));
   const m = ISP_MEASURES.find(x => x[0] === ispMeasure) || ISP_MEASURES[0];
+  const st = m[0] === "macs" ? null : ispStat[m[0]], field = st ? ispField(m[0], st) : "macs";
+  const stName = st ? ` (${st === "avg" ? "average" : st === "50" ? "median" : st + "th percentile"})` : "";
   const tested = summary.filter(r => r.tests >= 10);
   const best = [...tested].sort((a, b) => a.lat - b.lat)[0];
   const worstDrop = [...tested].sort((a, b) => b.drop - a.drop)[0];
@@ -157,7 +181,8 @@ async function ispView() {
       <div class="card kpi"><div class="l">Most used</div><div class="v" style="font-size:22px">${esc(summary[0].isp)}</div><div class="s">${summary[0].macs} Mac${summary[0].macs === 1 ? "" : "s"}, ${summary[0].people} ${summary[0].people === 1 ? "person" : "people"}</div></div>
     </div>
     ${missing.length ? needsCard : ""}
-    <div class="card accent" style="--c:var(--net)">${cardHead(`${m[1]} by provider, per ${unitT}`, m[2] + (summary.length > ispTop ? ` The ${ispTop} providers with the most Macs are drawn; all are in the table below.` : ""), segBtns(ISP_MEASURES.map(x => [x[0], x[1]]), ispMeasure, "ism"))}
+    <div class="card accent" style="--c:var(--net)">${cardHead(`${m[1]}${stName} by provider, per ${unitT}`, m[2] + (st ? " " + ispStatText(m[0], st, m[5] === "low") : "") + (summary.length > ispTop ? ` The ${ispTop} providers with the most Macs are drawn; all are in the table below.` : ""), segBtns(ISP_MEASURES.map(x => [x[0], x[1]]), ispMeasure, "ism"))}
+      ${st ? `<div class="isp-stat"><span class="muted">Show</span>${segBtns(ISP_STATS, st, "iss")}</div>` : `<p class="muted small">A count of Macs: there is no average or percentile to pick.</p>`}
       <div id="isp-chart"></div></div>
     <div class="card">${cardHead(`Providers compared ${count(summary.length)}`, `Over ${periodText()}. Latency, loss, dropouts and DNS come from the automatic network tests the Macs run; "Busiest down/up" are the data actually moved (95th percentile of the minutes), not a speed test. Dropouts = tests where the line was down; DNS fails = failed name lookups, each per 100. Providers on fewer than 3 Macs say more about those homes than about the provider.`)}<div id="isp-table"></div></div>
     <div class="card">${cardHead(`Each Mac's provider ${count(macs.length)}`, "The provider and public address each Mac was on when last seen, newest first. More than one provider means the person moved between lines (home, office, phone hotspot).")}<div id="isp-macs"></div></div>
@@ -178,8 +203,9 @@ async function ispView() {
   if (!summary.length) return;
 
   view().querySelectorAll("[data-ism]").forEach(b => b.onclick = () => { ispMeasure = b.dataset.ism; route(true); });
+  view().querySelectorAll("[data-iss]").forEach(b => b.onclick = () => { ispStat[m[0]] = b.dataset.iss; route(true); });
   const byIsp = new Map();
-  for (const r of series) if (shown.has(r.isp)) { if (!byIsp.has(r.isp)) byIsp.set(r.isp, []); byIsp.get(r.isp).push([T(r.t), r[m[0]]]); }
+  for (const r of series) if (shown.has(r.isp)) { if (!byIsp.has(r.isp)) byIsp.set(r.isp, []); byIsp.get(r.isp).push([T(r.t), r[field]]); }
   const axis = periodAxis(hourly);
   // The server's window is rolling (now minus N days), so it can start part-way into an extra day.
   const inside = p => +p[0] >= axis.from && +p[0] <= axis.to;

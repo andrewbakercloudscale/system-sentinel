@@ -1007,3 +1007,10 @@ select:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 40%, 
 .rag-bars i.none { background: var(--muted); opacity: .4; }
 .rag-bars i.empty { height: 3px; background: var(--line); opacity: 1; }
 .rag-axis { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-top: 2px; }
+
+/* ISP chart: average or percentile, under the measure buttons. */
+.isp-stat { display: flex; align-items: center; gap: 10px; margin: 2px 0 8px; }
+
+/* Change impact: what got worse, one per line, and the colour key above the rows. */
+.verdict-list { margin: 6px 0 6px 20px; padding: 0; } .verdict-list li { margin: 2px 0; }
+.vtable td.newest { font-weight: 700; } .vtable tr.meta td { color: var(--muted); } .vtable th .sub, .vtable td .sub { display: block; font-size: 13px; color: var(--text); opacity: .75; }

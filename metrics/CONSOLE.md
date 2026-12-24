@@ -69,7 +69,7 @@ The menu, left to right. A ▾ opens a group.
 | Estate ▾ | Security | Security tools (endpoint protection, DLP, web gateways, compliance agents): what each costs the Macs running it, when they work, versions over time, Macs with two or more, and the path through the web gateway. You can add your own tools to the list (**Save** stores it for everyone) |
 | Estate ▾ | Power | Power Management: energy the Macs used while in use, per hour or day, split by Mac generation; the average per Mac; the Macs using the most. Its own range, up to a year |
 | ISP performance | ISP performance | Each internet provider the Macs used, against the others (see below) |
-| Insights | Insights | What a change did to the fleet (pick an app or agent and see the score before and after each version), and where problems cluster: the fleet cut by hardware, macOS and app version, with groups doing clearly worse marked red |
+| Insights | Insights | What a change did to the fleet (pick an app or agent: a box names the new and old version and lists what got worse and what got better, with both numbers; a table shows every measure for the 5 versions on the most Macs, with the change old → new in green for better, red for worse, grey for too small to matter; crashes are per 100 hours of use), and where problems cluster: the fleet cut by hardware, macOS and app version, with groups doing clearly worse marked red |
 
 ## What it looks like
 
@@ -110,17 +110,22 @@ provider: [COLLECTOR.md](COLLECTOR.md), "Internet provider".
 - **Tiles**: providers seen, the one with the lowest latency, the one with the most dropouts,
   the most used.
 - **Chart**: one measure per provider over time (the 8 providers with the most Macs). Pick the
-  measure:
+  measure, then under it pick **Average, Median, 95th or 99th** (percentile). Each choice is
+  explained under the chart title in plain words.
 
-  | Measure | What it is | Better |
-  |---|---|---|
-  | Latency | Median round trip from the Mac to the internet, ms | Lower |
-  | Packet loss | Average share of test packets to the internet lost, % | Lower |
-  | Dropouts | Internet tests where every packet was lost (the line was down), per 100 tests | Lower |
-  | DNS failures | Name lookups that failed, per 100 lookups | Lower |
-  | Busiest download | 95th percentile of the data the Macs actually moved, Mbit/s | Higher |
-  | Busiest upload | The same for data sent, Mbit/s | Higher |
-  | Macs on it | Different Macs that used the provider | |
+  | Measure | What it is | Better | Starts on |
+  |---|---|---|---|
+  | Latency | Round trip from the Mac to the internet, ms | Lower | Median |
+  | Packet loss | Share of test packets to the internet lost, % | Lower | Average |
+  | Dropouts | Internet tests where every packet was lost (the line was down), per 100 tests | Lower | Average |
+  | DNS failures | Name lookups that failed, per 100 lookups | Lower | Average |
+  | Download | Data the Macs actually moved down, Mbit/s | Higher | 95th |
+  | Upload | The same for data sent, Mbit/s | Higher | 95th |
+  | Macs on it | Different Macs that used the provider (a count: no average or percentile) | | |
+
+  Latency, loss, download and upload percentiles are across all the minutes. A dropout or DNS
+  test either failed or did not, so their percentiles are across the Macs (each Mac's own rate);
+  their average is all the tests together. With few Macs on a provider, the 99th is its worst Mac.
 
 - **Providers compared**: every provider with its AS number, a verdict (Good, So-so, Poor, from
   latency, loss and dropouts), Macs and people, latency (median and worst 5%), packet loss,
