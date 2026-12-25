@@ -431,7 +431,8 @@ caches on purpose. The tab shows:
   **Without Accessibility** (declined, or blocked on a work Mac) it still lists your tabs by
   name (macOS asks once to let it talk to Chrome) and Chrome's page processes by size, but
   cannot say which is which. **Open Accessibility settings** goes straight to the switch;
-  IT can turn it on for everyone with `scripts/make-pppc.sh --accessibility`.
+  IT can turn it on for everyone with the ready-made profile
+  `docs/SystemSentinel-Privacy-with-Accessibility.mobileconfig`.
 
   **Sleep** opens Chrome's Discards page, where **Urgent discard** on that tab's row frees its
   memory and keeps it in the tab strip; Chrome lets no other app do this itself. **Close…**
@@ -506,7 +507,9 @@ switch it on and Reopen. Deleting an app never removes its entry; − does. On m
 privacy profile grants it by Developer ID and avoids all of this. Right-click **Help** >
 **Save privacy profile for IT (MDM)** (or **Profile for IT** in the diagnose window) saves one made
 from the running copy's own signature, ready to upload to Intune, Jamf or Kandji; `scripts/make-pppc.sh`
-writes the same file.
+writes the same file. Ready-made ones for the published app are in `docs/`:
+`SystemSentinel-Privacy.mobileconfig`, and `SystemSentinel-Privacy-with-Accessibility.mobileconfig`
+for the Chrome tabs card.
 
 Still stuck? While the banner shows Full Disk Access missing, **Diagnose Permission Issue** opens
 a report: the running copy and its signature, every other copy on the Mac, what each protected

@@ -356,9 +356,17 @@ The packet capture helper makes no connections. It only listens, for the length 
 
 - Follow `docs/ROLLOUT.md`.
 - Deploy `System-Sentinel-VERSION.pkg` from the GitHub release through MDM, with the profile above.
-- Pre-approve the privacy prompts with the profile `scripts/make-pppc.sh` writes. It is tied
-  to the publisher's signature. It never approves Terminal. Add `--accessibility` so the Chrome
-  tabs card can say which tab holds what memory.
+- Pre-approve the privacy prompts with a ready-made profile. Both are tied to the publisher's
+  signature (Team ID 6FFVAKTKNB) and never approve Terminal. Set `PayloadOrganization` to your
+  organisation's name, then upload to Intune, Jamf or Kandji:
+
+  | Profile | Grants | Use when |
+  |---|---|---|
+  | [`SystemSentinel-Privacy.mobileconfig`](SystemSentinel-Privacy.mobileconfig) | Full Disk Access; talking to Finder (Empty Trash), Chrome (tab names) and System Events | Most fleets |
+  | [`SystemSentinel-Privacy-with-Accessibility.mobileconfig`](SystemSentinel-Privacy-with-Accessibility.mobileconfig) | The same, plus Accessibility | You want the Chrome tabs card to say which tab holds what memory |
+
+  `scripts/make-pppc.sh` (add `--accessibility` for the second) writes the same files, for a copy
+  you signed yourself.
 - To keep GitHub out of the path entirely, serve updates from your own bucket, build the app
   yourself or on each Mac, and sign it with your own certificate: `docs/SELF-HOSTING.md`.
 - Releases from 1.0.14 on are signed with "Developer ID Application: Andrew Baker (6FFVAKTKNB)"

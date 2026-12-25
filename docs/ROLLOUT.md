@@ -13,6 +13,9 @@ similar). Settings are explained in `docs/ENTERPRISE.md`, signing in `docs/SIGNI
 
 ## 1. Prepare the profiles
 
+- [ ] **Privacy profile:** `docs/SystemSentinel-Privacy.mobileconfig` (or
+      `docs/SystemSentinel-Privacy-with-Accessibility.mobileconfig` for the Chrome tabs card).
+      Set `PayloadOrganization` to the company name. Nothing else to change.
 - [ ] **Settings profile:** `docs/SystemSentinel-Managed.mobileconfig`.
   - Replace `corp.example.com` in `InternalDomains` with the company's internal DNS suffixes,
     for example `corp.company.com` and `company.local`.

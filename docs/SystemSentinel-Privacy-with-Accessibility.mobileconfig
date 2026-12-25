@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Made by scripts/make-pppc.sh. Requirement: identifier &quot;consulting.cloudscale.systemsentinel&quot; and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = &quot;6FFVAKTKNB&quot; -->
+<plist version="1.0">
+<dict>
+    <key>PayloadType</key><string>Configuration</string>
+    <key>PayloadVersion</key><integer>1</integer>
+    <key>PayloadIdentifier</key><string>consulting.cloudscale.systemsentinel.privacy</string>
+    <key>PayloadUUID</key><string>4fcb6083-fb56-4ab6-889d-754db4cb9e0e</string>
+    <key>PayloadDisplayName</key><string>System Sentinel privacy</string>
+    <key>PayloadDescription</key><string>Lets System Sentinel empty the Trash and list Chrome tabs without asking.</string>
+    <key>PayloadOrganization</key><string>Your organisation</string>
+    <key>PayloadScope</key><string>System</string>
+    <key>PayloadContent</key>
+    <array>
+        <dict>
+            <key>PayloadType</key><string>com.apple.TCC.configuration-profile-policy</string>
+            <key>PayloadVersion</key><integer>1</integer>
+            <key>PayloadIdentifier</key><string>consulting.cloudscale.systemsentinel.privacy.tcc</string>
+            <key>PayloadUUID</key><string>32fd5764-e172-4b8e-95c9-fea67af3533f</string>
+            <key>PayloadDisplayName</key><string>System Sentinel privacy</string>
+            <key>Services</key>
+            <dict>
+                <key>AppleEvents</key>
+                <array>
+                    <dict>
+                        <key>Identifier</key><string>consulting.cloudscale.systemsentinel</string>
+                        <key>IdentifierType</key><string>bundleID</string>
+                        <key>CodeRequirement</key><string>identifier &quot;consulting.cloudscale.systemsentinel&quot; and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = &quot;6FFVAKTKNB&quot;</string>
+                        <key>AEReceiverIdentifier</key><string>com.apple.finder</string>
+                        <key>AEReceiverIdentifierType</key><string>bundleID</string>
+                        <key>AEReceiverCodeRequirement</key><string>identifier &quot;com.apple.finder&quot; and anchor apple</string>
+                        <key>Authorization</key><string>Allow</string>
+                    </dict>
+                    <dict>
+                        <key>Identifier</key><string>consulting.cloudscale.systemsentinel</string>
+                        <key>IdentifierType</key><string>bundleID</string>
+                        <key>CodeRequirement</key><string>identifier &quot;consulting.cloudscale.systemsentinel&quot; and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = &quot;6FFVAKTKNB&quot;</string>
+                        <key>AEReceiverIdentifier</key><string>com.google.Chrome</string>
+                        <key>AEReceiverIdentifierType</key><string>bundleID</string>
+                        <key>AEReceiverCodeRequirement</key><string>(identifier &quot;com.google.Chrome&quot; or identifier &quot;com.google.Chrome.beta&quot; or identifier &quot;com.google.Chrome.dev&quot; or identifier &quot;com.google.Chrome.canary&quot;) and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = EQHXZ8M8AV</string>
+                        <key>Authorization</key><string>Allow</string>
+                    </dict>
+                    <dict>
+                        <key>Identifier</key><string>consulting.cloudscale.systemsentinel</string>
+                        <key>IdentifierType</key><string>bundleID</string>
+                        <key>CodeRequirement</key><string>identifier &quot;consulting.cloudscale.systemsentinel&quot; and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = &quot;6FFVAKTKNB&quot;</string>
+                        <key>AEReceiverIdentifier</key><string>com.apple.systemevents</string>
+                        <key>AEReceiverIdentifierType</key><string>bundleID</string>
+                        <key>AEReceiverCodeRequirement</key><string>identifier &quot;com.apple.systemevents&quot; and anchor apple</string>
+                        <key>Authorization</key><string>Allow</string>
+                    </dict>
+                </array>
+                <key>SystemPolicyAllFiles</key>
+                <array>
+                    <dict>
+                        <key>Identifier</key><string>consulting.cloudscale.systemsentinel</string>
+                        <key>IdentifierType</key><string>bundleID</string>
+                        <key>CodeRequirement</key><string>identifier &quot;consulting.cloudscale.systemsentinel&quot; and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = &quot;6FFVAKTKNB&quot;</string>
+                        <key>Authorization</key><string>Allow</string>
+                    </dict>
+                </array>
+                <key>Accessibility</key>
+                <array>
+                    <dict>
+                        <key>Identifier</key><string>consulting.cloudscale.systemsentinel</string>
+                        <key>IdentifierType</key><string>bundleID</string>
+                        <key>CodeRequirement</key><string>identifier &quot;consulting.cloudscale.systemsentinel&quot; and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = &quot;6FFVAKTKNB&quot;</string>
+                        <key>Authorization</key><string>Allow</string>
+                    </dict>
+                </array>
+            </dict>
+        </dict>
+    </array>
+</dict>
+</plist>
