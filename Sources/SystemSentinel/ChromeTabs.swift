@@ -204,11 +204,49 @@ enum ChromeTabs {
     /// Closes that one tab with its own close button. Chrome and the other tabs keep running.
     static func close(browser: Int32, title: String) -> Result<Void, ChromeError> {
         guard trusted else { return byScript(title) { close($0) } }
-        guard let (_, t) = tabButton(browser, title: title) else { return .failure(.message("That tab is no longer open.")) }
-        guard let x = children(t).first(where: { string($0, kAXRoleAttribute) == "AXButton" }) else {
-            return .failure(.message("Chrome did not offer a close button for that tab."))
+        guard let (w, t) = tabButton(browser, title: title) else { return .failure(.message("That tab is no longer open.")) }
+        let before = count(browser, title: title)
+        if pressClose(t), closed(browser, title: title, from: before) { return .success(()) }
+        // With many tabs open Chrome hides the close button on all but the selected tab, and
+        // pressing a hidden one does nothing. Select the tab, press its close button, then
+        // go back to the tab that was selected.
+        let selected = children(parent(t) ?? w).first { string($0, kAXRoleAttribute) == "AXRadioButton" && (attribute($0, kAXValueAttribute) as? NSNumber)?.boolValue == true }
+        let back = selected.flatMap { string($0, kAXTitleAttribute) }
+        AXUIElementPerformAction(t, kAXPressAction as CFString)
+        Thread.sleep(forTimeInterval: 0.15)
+        guard let (_, t2) = tabButton(browser, title: title), pressClose(t2), closed(browser, title: title, from: before) else {
+            // Last try: ask Chrome itself to close it (your own Chrome only).
+            if case .success = byScript(title, { close($0) }), closed(browser, title: title, from: before) { return .success(()) }
+            return .failure(.message("Chrome did not close that tab. Close it in Chrome: it is selected now."))
         }
-        return AXUIElementPerformAction(x, kAXPressAction as CFString) == .success ? .success(()) : .failure(.message("Chrome did not close the tab."))
+        if let back, back != string(t, kAXTitleAttribute),
+           let again = tabButtons(browser).first(where: { string($0.tab, kAXTitleAttribute) == back }) {
+            AXUIElementPerformAction(again.tab, kAXPressAction as CFString)
+        }
+        return .success(())
+    }
+
+    private static func pressClose(_ tab: AXUIElement) -> Bool {
+        guard let x = children(tab).first(where: { string($0, kAXRoleAttribute) == "AXButton" }) else { return false }
+        return AXUIElementPerformAction(x, kAXPressAction as CFString) == .success
+    }
+
+    private static func count(_ browser: Int32, title: String) -> Int {
+        tabButtons(browser).filter { ChromeTasks.stripTab(string($0.tab, kAXTitleAttribute) ?? "").title == title }.count
+    }
+
+    /// Waits up to a second for one tab with that title to go.
+    private static func closed(_ browser: Int32, title: String, from before: Int) -> Bool {
+        for _ in 0..<10 {
+            if count(browser, title: title) < before { return true }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        return false
+    }
+
+    private static func parent(_ e: AXUIElement) -> AXUIElement? {
+        guard let p = attribute(e, kAXParentAttribute) else { return nil }
+        return (p as! AXUIElement)
     }
 
     /// Without Accessibility: the same, over AppleScript, which reaches your own Chrome only.

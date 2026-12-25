@@ -154,19 +154,27 @@ struct StatTile: View {
     let color: Color
     let value: String
     let label: String
+    /// Set for a tile that opens an explanation when clicked: shows an info mark, and outlines the open one.
+    var explains: Bool = false
+    var open: Bool = false
 
     var body: some View {
         HStack(spacing: 8) {
             SymbolTile(symbol: symbol, color: color, size: 28)
             VStack(alignment: .leading, spacing: 0) {
                 Text(value).font(.system(size: 14, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.7)
-                Text(label).font(.caption2).foregroundStyle(.secondary)
+                Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
+            if explains {
+                Image(systemName: open ? "info.circle.fill" : "info.circle").foregroundStyle(color)
+            }
         }
         .padding(8)
         .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: 10).fill(color.opacity(0.09)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(color.opacity(open ? 0.18 : 0.09)))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(color.opacity(open ? 0.8 : 0), lineWidth: 1.5))
+        .contentShape(RoundedRectangle(cornerRadius: 10))
     }
 }
 

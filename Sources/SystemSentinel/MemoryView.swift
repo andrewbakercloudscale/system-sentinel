@@ -59,7 +59,12 @@ private struct MemoryHero: View {
             .frame(width: 74, height: 74)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("Pressure: \(m.pressure.label)").font(.title3.weight(.bold)).foregroundStyle(.white)
+                // macOS can report Normal pressure while a big share of RAM sits in swap. Calling that "Normal" hides the strain.
+                let swapHeavy = m.pressure == .normal && m.swapUsed >= m.total / 4
+                Text(swapHeavy ? "Memory: Strained, heavy swap" : "Pressure: \(m.pressure.label)").font(.title3.weight(.bold)).foregroundStyle(.white)
+                if swapHeavy {
+                    Text("macOS says pressure is Normal, but \(gb(m.swapUsed)) is out in swap").font(.callout).foregroundStyle(.white.opacity(0.9))
+                }
                 Text("\(gb(m.used)) of \(gb(m.total)) in use, \(gb(m.total > m.used ? m.total - m.used : 0)) available")
                     .font(.callout).foregroundStyle(.white.opacity(0.9))
                 if let since = swapSince, m.swapUsed >= MemoryAnalysis.swapNoise {
@@ -743,6 +748,7 @@ private struct WhatIsRunning: View {
 private struct Breakdown: View {
     let memory: MemoryStatus
     @ObservedObject var model: Model
+    @State private var open: Int?
 
     var body: some View {
         let m = memory
@@ -778,15 +784,42 @@ private struct Breakdown: View {
             }
             HStack(spacing: 8) {
                 let ratio = m.compressed > 0 ? Double(m.compressedOriginal) / Double(m.compressed) : 0
-                StatTile(symbol: "arrow.down.right.and.arrow.up.left", color: Color(hex: "#d97706"),
+                tileButton(0, StatTile(symbol: "arrow.down.right.and.arrow.up.left", color: Color(hex: "#d97706"),
                          value: ratio >= 1 ? String(format: "%.1f×", ratio) : "–",
-                         label: ratio >= 1 ? "\(gb(m.compressedOriginal)) squeezed into \(gb(m.compressed))" : "compression")
-                StatTile(symbol: "square.and.arrow.down.fill", color: Color(hex: "#d97706"),
-                         value: last.map { String(format: "%.1f MB/s", $0.swapOut / 1_048_576) } ?? "–", label: "written to swap now")
-                StatTile(symbol: "square.and.arrow.up.fill", color: Theme.heat(100),
-                         value: last.map { String(format: "%.1f MB/s", $0.swapIn / 1_048_576) } ?? "–", label: "read back now")
+                         label: ratio >= 1 ? "\(gb(m.compressedOriginal)) squeezed into \(gb(m.compressed))" : "compression",
+                         explains: true, open: open == 0))
+                tileButton(1, StatTile(symbol: "square.and.arrow.down.fill", color: Color(hex: "#d97706"),
+                         value: last.map { String(format: "%.1f MB/s", $0.swapOut / 1_048_576) } ?? "–", label: "written to swap now",
+                         explains: true, open: open == 1))
+                tileButton(2, StatTile(symbol: "square.and.arrow.up.fill", color: Theme.heat(100),
+                         value: last.map { String(format: "%.1f MB/s", $0.swapIn / 1_048_576) } ?? "–", label: "read back from swap now",
+                         explains: true, open: open == 2))
             }
+            // Click a number to read what it means, in plain words with this Mac's own figures.
+            Group {
+                switch open {
+                case 0: Text(LocalizedStringKey(compressionText(m)))
+                case 1: Text("**Written to swap:** when memory runs short even after squeezing, macOS moves memory apps are not using to a swap file on the SSD to make room. A burst now and then is fine. Steady writing means apps need more memory than this Mac has: quit a large app you are not using.")
+                case 2: Text("**Read back from swap:** memory an app needs again, being fetched back from the SSD. This is the slow part: the app waits for the disk. A little now and then is fine. If it stays above about 10 MB/s, the Mac feels slow: quit a large app you are not using.")
+                default: Text("Click a number above to see what it means.").foregroundStyle(.secondary)
+                }
+            }
+            .font(.callout).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func tileButton(_ i: Int, _ tile: StatTile) -> some View {
+        Button { open = open == i ? nil : i } label: { tile }
+            .buttonStyle(.plain)
+            .help(open == i ? "Hide the explanation" : "What does this mean?")
+    }
+
+    private func compressionText(_ m: MemoryStatus) -> String {
+        guard m.compressed > 0, m.compressedOriginal >= m.compressed else {
+            return "**Compression:** nothing is compressed right now, so there was room for everything."
+        }
+        let ratio = Double(m.compressedOriginal) / Double(m.compressed)
+        return "**\(String(format: "%.1f×", ratio)) compression:** apps had \(gb(m.compressedOriginal)) of memory they were not touching, so macOS squeezed it down to \(gb(m.compressed)), which frees \(gb(m.compressedOriginal - m.compressed)) for other work. That is normal and costs a little processor time. Only when squeezing is not enough does the Mac start using swap."
     }
 }
 
