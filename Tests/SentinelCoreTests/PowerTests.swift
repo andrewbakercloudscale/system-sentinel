@@ -401,6 +401,29 @@ final class ReportTests: XCTestCase {
         XCTAssertEqual(h.points.count, 1)
     }
 
+    func testPowerBarsSplitChargerFromBattery() {
+        let h = PowerHistory(fileURL: nil)
+        let t = Int(now.timeIntervalSince1970) / 600 * 600
+        // Plugged in, 40 W drawn, the charger gives 30 and the battery 10.
+        h.record(BatteryStatus(onBattery: false, percent: 60, watts: 40, batteryWatts: -10), at: Date(timeIntervalSince1970: Double(t)))
+        // On battery, 12 W, all from the battery.
+        h.record(BatteryStatus(onBattery: true, percent: 59, watts: 12), at: Date(timeIntervalSince1970: Double(t + 600)))
+        // Plugged in and charging: none from the battery.
+        h.record(BatteryStatus(onBattery: false, percent: 60, watts: 20, batteryWatts: 5), at: Date(timeIntervalSince1970: Double(t + 1200)))
+        let bars = PowerHistory.bars(h.points, bucket: 600, capacityWh: nil)
+        XCTAssertEqual(bars.map(\.fromBattery), [10, 12, 0])
+        XCTAssertEqual(bars.map(\.fromCharger), [30, 0, 20])
+        XCTAssertFalse(bars.contains { $0.estimated })
+
+        // An old reading only says "draining": 3% of a 60 Wh battery in 10 minutes is 10.8 W.
+        let old = [PowerHistory.Point(t: t, watts: 30, onBattery: false, percent: 63, n: 1),
+                   PowerHistory.Point(t: t + 600, watts: 30, onBattery: false, percent: 60, n: 1, draining: true)]
+        let b = PowerHistory.bars(old, bucket: 600, capacityWh: 60)
+        XCTAssertEqual(b[1].fromBattery, 10.8, accuracy: 0.01)
+        XCTAssertEqual(b[1].fromCharger, 19.2, accuracy: 0.01)
+        XCTAssertTrue(b[1].estimated)
+    }
+
     func testPowerHistoryPersists() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
         defer { try? FileManager.default.removeItem(at: url) }

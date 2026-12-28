@@ -459,9 +459,13 @@ public final class PowerHistory {
         /// On the charger but the battery still going down: the charger cannot keep up.
         /// nil in readings from before this was recorded.
         public var draining: Bool?
+        /// The part of `watts` the battery gave: all of it on battery, the shortfall when the
+        /// charger cannot keep up, 0 otherwise. nil in readings from before this was recorded.
+        public var battery: Double?
 
-        public init(t: Int, watts: Double, onBattery: Bool, percent: Int, n: Int, draining: Bool? = nil) {
+        public init(t: Int, watts: Double, onBattery: Bool, percent: Int, n: Int, draining: Bool? = nil, battery: Double? = nil) {
             self.t = t; self.watts = watts; self.onBattery = onBattery; self.percent = percent; self.n = n; self.draining = draining
+            self.battery = battery
         }
     }
 
@@ -484,8 +488,10 @@ public final class PowerHistory {
 
     public func record(_ s: BatteryStatus, at now: Date) {
         guard let w = s.watts else { return }
+        let fromBattery = s.onBattery ? w : min(w, s.netDraw ?? 0)
         let minute = Int(now.timeIntervalSince1970) / 60 * 60
         if var last = points.last, last.t == minute {
+            last.battery = ((last.battery ?? 0) * Double(last.n) + fromBattery) / Double(last.n + 1)
             last.watts = (last.watts * Double(last.n) + w) / Double(last.n + 1)
             last.n += 1
             last.onBattery = s.onBattery
@@ -493,7 +499,8 @@ public final class PowerHistory {
             if s.losingOnPower { last.draining = true }
             points[points.count - 1] = last
         } else {
-            points.append(Point(t: minute, watts: w, onBattery: s.onBattery, percent: s.percent, n: 1, draining: s.losingOnPower ? true : nil))
+            points.append(Point(t: minute, watts: w, onBattery: s.onBattery, percent: s.percent, n: 1, draining: s.losingOnPower ? true : nil,
+                                battery: fromBattery))
             let cutoff = minute - Int(retain)
             if let i = points.firstIndex(where: { $0.t >= cutoff }), i > 0 { points.removeFirst(i) }
             if lastFolded != minute / 3600 {
@@ -524,6 +531,7 @@ public final class PowerHistory {
                 continue
             }
             let a = Double(last.n), b = Double(p.n)
+            if let x = last.battery, let y = p.battery { last.battery = (x * a + y * b) / (a + b) } else { last.battery = nil }
             last.watts = (last.watts * a + p.watts * b) / (a + b)
             last.n += p.n
             last.onBattery = p.onBattery
@@ -532,6 +540,56 @@ public final class PowerHistory {
             out[out.count - 1] = last
         }
         points = out
+    }
+
+    /// One chart bar: the average draw over `bucket` seconds and the part of it the battery gave.
+    public struct Bar: Equatable, Sendable {
+        public let start: Int
+        public let watts: Double
+        public let fromBattery: Double
+        /// Mostly on battery, rather than plugged in.
+        public let onBattery: Bool
+        /// The battery share was worked out from the charge going down, not measured.
+        public let estimated: Bool
+        public var fromCharger: Double { max(0, watts - fromBattery) }
+    }
+
+    /// Bars for the chart. Readings from before the battery share was recorded get it from
+    /// how far the charge fell over the bar, given `capacityWh` (the battery's full energy):
+    /// on the charger that is the only clue, since the old readings say only "draining".
+    public static func bars(_ points: [Point], bucket: Int, capacityWh: Double?) -> [Bar] {
+        let groups = Dictionary(grouping: points) { $0.t / bucket * bucket }
+        var out: [Bar] = []
+        var lastPercent: Int?
+        for start in groups.keys.sorted() {
+            let p = groups[start]!.sorted { $0.t < $1.t }
+            let n = Double(p.reduce(0) { $0 + max($1.n, 1) })
+            let watts = p.reduce(0.0) { $0 + $1.watts * Double(max($1.n, 1)) } / n
+            let onBattery = p.filter(\.onBattery).count * 2 > p.count
+            var battery = 0.0, estimated = false
+            var unknown: [Point] = []
+            for q in p {
+                if let b = q.battery { battery += b * Double(max(q.n, 1)) }
+                else if q.onBattery { battery += q.watts * Double(max(q.n, 1)) }
+                else if q.draining == true { unknown.append(q) }
+            }
+            if !unknown.isEmpty {
+                estimated = true
+                let share = Double(unknown.reduce(0) { $0 + max($1.n, 1) })
+                let avg = unknown.reduce(0.0) { $0 + $1.watts * Double(max($1.n, 1)) } / share
+                if let cap = capacityWh, cap > 0 {
+                    // The energy the charge fell by, spread over the whole bar.
+                    let from = lastPercent ?? p.first!.percent
+                    let drop = Double(max(0, from - p.last!.percent))
+                    battery += min(avg * share / n, drop / 100 * cap / (Double(bucket) / 3600)) * n
+                } else {
+                    battery += avg * share
+                }
+            }
+            lastPercent = p.last!.percent
+            out.append(Bar(start: start, watts: watts, fromBattery: min(watts, battery / n), onBattery: onBattery, estimated: estimated))
+        }
+        return out
     }
 
     public func since(_ date: Date) -> [Point] {

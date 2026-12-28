@@ -130,15 +130,16 @@ struct PowerChart: View {
     // A new key so everyone starts on 8 hours: a working day at a glance.
     @AppStorage("powerRangeV2") private var range = "8 hours"
 
-    struct Bar: Identifiable {
+    /// One coloured part of a bar: what the charger gave, with what the battery gave on top.
+    struct Segment: Identifiable {
         let start: Date
-        let watts: Double
-        let onBattery: Bool
-        /// Plugged in, but the charger cannot keep up so the battery covers the rest.
-        var draining = false
-        var id: Date { start }
-        var source: String { onBattery ? "On battery" : draining ? "Plugged in, using battery" : "Plugged in" }
+        let from: Double
+        let to: Double
+        let source: String
+        var id: String { "\(start.timeIntervalSince1970)-\(source)" }
     }
+
+    static let charger = "From the charger", battery = "From the battery"
 
     static let ranges: [(String, TimeInterval, Int)] = [("1 hour", 3600, 60), ("8 hours", 8 * 3600, 600),
                                                        ("24 hours", 86_400, 1800), ("7 days", 7 * 86_400, 4 * 3600),
@@ -150,7 +151,10 @@ struct PowerChart: View {
         let (_, span, bucket) = offered.first { $0.0 == range } ?? offered[1]
         let now = Date()
         let points = model.powerHistory.since(now.addingTimeInterval(-span))
-        let bars = Self.bars(points, bucket: bucket)
+        let bars = PowerHistory.bars(points, bucket: bucket, capacityWh: model.battery.flatMap { b in
+            b.maxCapacity.flatMap { m in b.voltage.map { Double(m) * $0 / 1000 } } })
+        let segments = Self.segments(bars)
+        let shared = bars.contains { !$0.onBattery && $0.fromBattery >= 0.5 }
         let summary = BatterySummary.from(points)
         Card(title: "Power draw", symbol: "bolt.fill", tint: Tab.battery.color,
              trailing: AnyView(ChipPicker(options: offered.map(\.0), selection: $range, color: Tab.battery.color))) {
@@ -167,16 +171,14 @@ struct PowerChart: View {
             } else {
                 // Each bar spans its whole bucket less a gap; a bar one time unit wide was a
                 // hairline when the bucket was longer than the unit.
-                Chart(bars) { b in
+                Chart(segments) { b in
                     let gap = Double(bucket) * 0.08
                     RectangleMark(xStart: .value("Start", b.start.addingTimeInterval(gap)),
                                   xEnd: .value("End", b.start.addingTimeInterval(Double(bucket) - gap)),
-                                  yStart: .value("Watts", 0), yEnd: .value("Watts", b.watts))
+                                  yStart: .value("Watts", b.from), yEnd: .value("Watts", b.to))
                         .foregroundStyle(by: .value("Source", b.source))
-                        .cornerRadius(2)
                 }
-                .chartForegroundStyleScale(["On battery": Color(hex: "#d97706"), "Plugged in": Tab.battery.color,
-                                            "Plugged in, using battery": Color(hex: "#dc2626")])
+                .chartForegroundStyleScale([Self.charger: Tab.battery.color, Self.battery: Color(hex: "#d97706")])
                 .chartXScale(domain: now.addingTimeInterval(-span)...now)
                 .chartYAxis {
                     AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { v in
@@ -192,22 +194,24 @@ struct PowerChart: View {
                 .chartLegend(position: .bottom, spacing: 4)
                 .frame(height: 120)
             }
+            if shared {
+                Text("Orange on top of green: plugged in, but the charger could not keep up, so the battery gave that part. Older readings estimate it from how far the charge fell.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             Text("The whole Mac's draw, screen included. A MacBook idles at about 3 to 8 W with the screen on; video calls and builds reach 20 to 40 W.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             RightNowPower(model: model)
         }
     }
 
-    static func bars(_ points: [PowerHistory.Point], bucket: Int) -> [Bar] {
-        let groups: [Int: [PowerHistory.Point]] = Dictionary(grouping: points) { (p: PowerHistory.Point) -> Int in p.t / bucket * bucket }
-        var out: [Bar] = []
-        for (start, p) in groups {
-            let watts = p.reduce(0.0) { $0 + $1.watts } / Double(p.count)
-            let battery = p.filter(\.onBattery).count * 2 > p.count
-            let draining = !battery && p.filter { $0.draining == true }.count * 2 > p.count
-            out.append(Bar(start: Date(timeIntervalSince1970: Double(start)), watts: watts, onBattery: battery, draining: draining))
+    static func segments(_ bars: [PowerHistory.Bar]) -> [Segment] {
+        var out: [Segment] = []
+        for b in bars {
+            let start = Date(timeIntervalSince1970: Double(b.start))
+            if b.fromCharger > 0.05 { out.append(Segment(start: start, from: 0, to: b.fromCharger, source: charger)) }
+            if b.fromBattery > 0.05 { out.append(Segment(start: start, from: b.fromCharger, to: b.watts, source: battery)) }
         }
-        return out.sorted { $0.start < $1.start }
+        return out
     }
 }
 
