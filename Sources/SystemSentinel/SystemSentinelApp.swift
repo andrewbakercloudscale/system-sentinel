@@ -302,7 +302,11 @@ struct MenuView: View {
                 HStack(spacing: 10) { titleBlock; Spacer(minLength: 8); status; figures }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // minWidth 0: without it the frame took the one-row header's own width, so a health chip
+        // that grew ("Battery 79%, charger not keeping up") widened the frame with it, the
+        // measured width always matched what was needed, it never went to two rows, and the
+        // whole window was pushed off both edges.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         // The width one row needs, measured off screen, against the width there is.
         .background(alignment: .topLeading) {
             HStack(spacing: 10) { titleBlock; Spacer().frame(width: 8); status; figures }
