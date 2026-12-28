@@ -142,8 +142,22 @@ import Testing
 }
 
 @Suite struct SwapActivityTests {
-    func point(_ t: Int, inn: Double, out: Double, pressure: Int = 0) -> MemoryHistory.Point {
-        MemoryHistory.Point(t: t, used: 0, compressed: 0, swap: 0, pressure: pressure, swapIn: inn, swapOut: out)
+    func point(_ t: Int, inn: Double, out: Double, pressure: Int = 0, swap: UInt64 = 0) -> MemoryHistory.Point {
+        MemoryHistory.Point(t: t, used: 0, compressed: 0, swap: swap, pressure: pressure, swapIn: inn, swapOut: out)
+    }
+
+    @Test func aJumpInSwapUseCounts() {
+        let gb: UInt64 = 1 << 30
+        let jump = SwapActivity.of([point(0, inn: 0, out: 0, swap: 2 * gb), point(60, inn: 0, out: 0, swap: 7 * gb),
+                                    point(120, inn: 0, out: 0, swap: 6 * gb)])
+        #expect(jump?.grew == 5 * gb)
+        #expect(jump?.used == 6 * gb)
+        #expect(jump?.level == .slow)
+        #expect(SwapActivity.of([point(0, inn: 0, out: 0, swap: 2 * gb), point(60, inn: 0, out: 0, swap: 3 * gb)])?.level == .someWhatSlow)
+        // Swap that is large but not moving is not slow.
+        let still = SwapActivity.of([point(0, inn: 0, out: 0, swap: 9 * gb), point(60, inn: 0, out: 0, swap: 8 * gb)])
+        #expect(still?.grew == 0)
+        #expect(still?.level == .normal)
     }
 
     @Test func averagesAndLevels() {

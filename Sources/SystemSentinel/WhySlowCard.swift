@@ -32,6 +32,11 @@ struct WhySlowCard: View {
             .buttonStyle(.plain)
             .tip("What used the CPU over the last few minutes, added up by kind, including processes too short-lived for the list")
             if open {
+                // Swap first when it is the bigger cause: that is what the Mac is waiting on.
+                let swapFirst = swap.map { showsSwap($0) && $0.level > .normal && (r.busy == nil || $0.level >= r.level) } ?? false
+                if let swap, swapFirst {
+                    swapping(swap, tint: tint)
+                }
                 let top = Array(r.families.prefix(6))
                 let peak = max(top.first?.cpu ?? 1, r.unseen ?? 0, 1)
                 ForEach(top) { f in
@@ -46,7 +51,7 @@ struct WhySlowCard: View {
                 if r.started > 0 {
                     starts(r, tint: tint)
                 }
-                if let swap, showsSwap(swap) {
+                if let swap, showsSwap(swap), !swapFirst {
                     swapping(swap, tint: tint)
                 }
                 if indexingBusy(r) {
@@ -140,42 +145,100 @@ struct WhySlowCard: View {
         var s = "Mac \(Fmt.cpu(b)) busy"
         if let sys = r.system, sys >= 0.1 * r.capacity { s += ", \(Fmt.cpu(sys)) kernel" }
         if r.startsPerSecond >= 10 { s += ", \(Int(r.startsPerSecond.rounded())) new processes a second" }
-        if let swap, swap.level > .normal { s += ", swapping \(IORow.rate(swap.rate))" }
+        if let swap, swap.grew >= SwapActivity.jump { s += ", swap up \(ReportDocument.bytes(swap.grew))" }
+        if let swap, swap.rate >= 5_000_000 { s += ", swapping \(IORow.rate(swap.rate))" }
         return s
     }
 
     private func showsSwap(_ swap: SwapActivity) -> Bool {
-        swap.rate >= 1_000_000 || swap.pressure >= 1 || model.readingBack.contains { $0.rate >= 1_000_000 }
+        swap.rate >= 1_000_000 || swap.pressure >= 1 || swap.grew >= 256 << 20 || model.readingBack.contains { $0.rate >= 1_000_000 }
     }
 
     /// Memory written out to disk and read back: each page read back stalls whoever needed
-    /// it, so this is slow the CPU rows cannot show. macOS keeps no swap count per process;
-    /// page-ins (which include file reads) and what is out of RAM are the closest per app.
+    /// it, so this is slow the CPU rows cannot show. Swap usually jumps (an app grows, macOS
+    /// writes gigabytes out at once) rather than the Mac running out. macOS keeps no swap
+    /// count per process; page-ins (which include file reads) and what is out of RAM are the
+    /// closest per app, so those apps are listed, each with a Quit button.
     private func swapping(_ swap: SwapActivity, tint: Color) -> some View {
         let heavy = swap.level > .normal
-        let back = model.readingBack.prefix(4).filter { $0.rate >= 500_000 }
-            .map { "\($0.name) \(IORow.rate($0.rate))" }.joined(separator: ", ")
-        let away = model.memoryApps.filter { $0.outOfRAM >= 512 << 20 }.sorted { $0.outOfRAM > $1.outOfRAM }.prefix(4)
-            .map { "\($0.name) \(ReportDocument.bytes($0.outOfRAM))" }.joined(separator: ", ")
         let pressure = swap.pressure >= 2 ? ", memory pressure critical" : swap.pressure == 1 ? ", memory pressure high" : ""
-        return VStack(alignment: .leading, spacing: 2) {
+        let title = swap.grew >= 256 << 20
+            ? "Swap jumped \(ReportDocument.bytes(swap.grew)) to \(ReportDocument.bytes(swap.used))\(pressure)"
+            : "Swapping \(IORow.rate(swap.rate)) to and from disk\(pressure)"
+        let apps = swapApps()
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: heavy ? "exclamationmark.triangle.fill" : "memorychip")
                     .foregroundStyle(heavy ? tint : .secondary)
-                Text("Swapping \(IORow.rate(swap.rate)) to and from disk\(pressure)").font(.callout.weight(.semibold))
+                Text(title).font(.callout.weight(.semibold))
+                Spacer(minLength: 8)
+                if swap.grew >= 256 << 20, swap.rate >= 1_000_000 {
+                    Text(IORow.rate(swap.rate)).font(.callout.monospacedDigit().weight(.semibold))
+                        .tip("Swap traffic in and out, averaged over these minutes")
+                }
             }
-            if !back.isEmpty {
-                Text("Reading memory back most: \(back)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            }
-            if !away.isEmpty {
-                Text("Most memory out of RAM (compressed or in swap): \(away)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            if !apps.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Most likely causes").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    ForEach(apps, id: \.app.id) { e in
+                        swapAppRow(e.app, back: e.back)
+                    }
+                }
+                .padding(8)
+                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
             }
             if heavy {
-                Text("Apps want more memory than the Mac has, so macOS keeps moving it to disk and back, and everything waits. Quit the app with the most out of RAM, or close tabs and windows you do not need.")
+                Text("Apps want more memory than the Mac has, so macOS writes it to disk and reads it back, and everything waits on the disk. Quit the app with the most out of RAM, or close tabs and windows you do not need.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .tip("Swap traffic for the whole Mac over these minutes. macOS does not count swap per app, so the apps are the ones reading pages back from disk (files included) and holding the most outside RAM.")
+        .tip("Swap for the whole Mac over these minutes. macOS does not count swap per app, so the apps listed are the ones reading pages back from disk (files included) and holding the most outside RAM (compressed or in swap).")
+    }
+
+    /// Up to 4 apps reading memory back or holding at least 512 MB outside RAM, the
+    /// readers first since they are the ones stalling now.
+    private func swapApps() -> [(app: Model.MemoryApp, back: Double)] {
+        var back: [String: Double] = [:]
+        for r in model.readingBack { back[r.name, default: 0] += r.rate }
+        let reading: Double = 500_000
+        let away: UInt64 = 512 << 20
+        var list: [(app: Model.MemoryApp, back: Double)] = []
+        for a in model.memoryApps {
+            let b = back[a.name] ?? 0
+            if b >= reading || a.outOfRAM >= away { list.append((app: a, back: b)) }
+        }
+        list.sort { x, y in
+            let xr = x.back >= reading, yr = y.back >= reading
+            return xr != yr ? xr : x.app.outOfRAM > y.app.outOfRAM
+        }
+        return Array(list.prefix(4))
+    }
+
+    private func swapAppRow(_ a: Model.MemoryApp, back: Double) -> some View {
+        let canQuit = !Model.isVM(a.key) && a.sample.pid != getpid() && Safety.canKillManually(a.sample)
+        let what = [a.outOfRAM >= 64 << 20 ? "\(ReportDocument.bytes(a.outOfRAM)) out of RAM" : nil,
+                    back >= 500_000 ? "reading back \(IORow.rate(back))" : nil,
+                    "\(ReportDocument.bytes(a.bytes)) in all"].compactMap { $0 }.joined(separator: " · ")
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(a.name).font(.callout.weight(.semibold)).lineLimit(1)
+                Text(what).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if canQuit {
+                Button { model.confirmAndPerform(.quit(pids: a.pids, name: a.name)) } label: {
+                    Label("Quit", systemImage: "xmark.circle.fill")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(Capsule().fill(Theme.heat(100).gradient))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain).fixedSize()
+                .tip("Ask \(a.name) to quit, so it can save first, and give its memory back. You are asked first.")
+            } else {
+                Text(Model.isVM(a.key) ? "quit it in its app" : "part of macOS").font(.caption).foregroundStyle(.secondary).fixedSize()
+            }
+        }
     }
 
     /// Spotlight (and Photos and Siri) indexing among the load: a family using a twentieth of

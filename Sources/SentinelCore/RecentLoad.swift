@@ -402,23 +402,36 @@ public struct SwapActivity: Equatable, Sendable {
     public let rate: Double
     /// Highest memory pressure seen: 0 normal, 1 warning, 2 critical.
     public let pressure: Int
+    /// Swap in use at the last reading, bytes.
+    public let used: UInt64
+    /// How far swap in use rose over the minutes: the peak less the first reading. Swap
+    /// usually jumps rather than the Mac running out, and the jump is when it stutters.
+    public let grew: UInt64
 
-    public init(rate: Double, pressure: Int) {
+    public init(rate: Double, pressure: Int, used: UInt64 = 0, grew: UInt64 = 0) {
         self.rate = rate
         self.pressure = pressure
+        self.used = used
+        self.grew = grew
     }
 
     /// From the memory timeline's minutes since `since` (the CPU window's start).
     public static func of(_ points: [MemoryHistory.Point]) -> SwapActivity? {
-        guard !points.isEmpty else { return nil }
+        guard let first = points.first, let last = points.last else { return nil }
         let rate = points.reduce(0) { $0 + $1.swapIn + $1.swapOut } / Double(points.count)
-        return SwapActivity(rate: rate, pressure: points.map(\.pressure).max() ?? 0)
+        let peak = points.map(\.swap).max() ?? 0
+        return SwapActivity(rate: rate, pressure: points.map(\.pressure).max() ?? 0,
+                            used: last.swap, grew: peak > first.swap ? peak - first.swap : 0)
     }
 
+    /// 1 GB jumped into swap in a few minutes is written while apps wait.
+    public static let jump: UInt64 = 1 << 30
+
     /// 20 MB/s of swap is several thousand stalls a second; 5 MB/s is felt as hitches.
+    /// A jump of 4 GB or more in swap use is slow on its own, 1 GB a bit slow.
     public var level: RecentLoad.Report.Level {
-        if rate >= 20_000_000 || pressure >= 2 { return .slow }
-        if rate >= 5_000_000 || pressure >= 1 { return .someWhatSlow }
+        if rate >= 20_000_000 || pressure >= 2 || grew >= 4 * SwapActivity.jump { return .slow }
+        if rate >= 5_000_000 || pressure >= 1 || grew >= SwapActivity.jump { return .someWhatSlow }
         return .normal
     }
 }
