@@ -9,6 +9,7 @@
 # fetches that link to prove it now gives this version's .dmg. Also System-Sentinel.pkg and
 # SHA256SUMS.txt, so the rollout guide's latest/download links always give the newest .pkg.
 # Then puts both .dmg files on S3 (andrewninjawordpress, public) and checks what is served.
+# Last, points the Homebrew cask in andrewbakercloudscale/homebrew-tap at this version.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -93,3 +94,6 @@ for f in "$DMG" "$LATEST"; do
     || { echo "!! $S3URL does not serve the file just uploaded" >&2; exit 1; }
   echo "== $S3URL serves it"
 done
+
+# The Homebrew cask (brew install --cask andrewbakercloudscale/tap/system-sentinel).
+bash scripts/update-tap.sh "$VERSION"

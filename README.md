@@ -40,6 +40,13 @@ Run `bash ~/install-system-sentinel.sh` again any time to update. You need macOS
 **Or** download [System-Sentinel.dmg](https://github.com/andrewbakercloudscale/system-sentinel/releases/latest/download/System-Sentinel.dmg), open it and drag the app into Applications.
 Look for the red chip ![menu bar icon](docs/images/menubar-normal.png) in the menu bar.
 
+**Or with Homebrew** (the first line is Homebrew's one-time check for a tap that is not its own):
+
+```sh
+brew trust --cask andrewbakercloudscale/tap/system-sentinel
+brew install --cask andrewbakercloudscale/tap/system-sentinel
+```
+
 **For organisations:** updates from your own S3 bucket instead of GitHub, builds you sign with
 your own Developer ID, or compiling on each Mac: see [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md).
 Fleet rollout through MDM: [docs/ROLLOUT.md](docs/ROLLOUT.md) and [docs/ENTERPRISE.md](docs/ENTERPRISE.md).
