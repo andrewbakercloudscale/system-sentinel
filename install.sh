@@ -4,8 +4,9 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/andrewbakercloudscale/system-sentinel/main/install.sh | bash
 #
-# Installs (or updates to) the latest System Sentinel release in /Applications, or in
-# ~/Applications on an account that cannot write to /Applications.
+# Installs (or updates to) the latest System Sentinel release. An existing copy is updated
+# where it is; a first install goes in /Applications, or in ~/Applications on an account
+# that cannot write to /Applications.
 # Needs nothing beyond macOS itself: curl, ditto, xattr, plutil and file are built in.
 #
 # Options (after "bash -s --" when piped, or as SENTINEL_* variables for an MDM script):
@@ -59,8 +60,28 @@ if [ "${OS%%.*}" -lt 14 ]; then
   stop "This Mac runs macOS $OS. System Sentinel needs macOS 14 (Sonoma) or later.
    Update it in System Settings, General, Software Update, then run this again."
 fi
+# An update replaces the copy already on this Mac where it is, so there is never a second one:
+# the copy that is running first, then one in /Applications, then one in ~/Applications.
+existing() {
+  local pid exe
+  for pid in $(pgrep -x SystemSentinel 2>/dev/null); do
+    exe="$(ps -o comm= -p "$pid" 2>/dev/null || true)"
+    case "$exe" in */Contents/MacOS/SystemSentinel)
+      exe="${exe%/Contents/MacOS/SystemSentinel}"
+      # Not a copy running from a build folder or a mounted disc image.
+      case "$exe" in /Applications/*.app|"$HOME"/Applications/*.app) echo "$exe"; return ;; esac ;;
+    esac
+  done
+  for exe in "/Applications/System Sentinel.app" "$HOME/Applications/System Sentinel.app"; do
+    [ -d "$exe" ] && { echo "$exe"; return; }
+  done
+  return 0
+}
+FOUND="$(existing)"
 if [ -n "${SYSTEM_SENTINEL_APP:-}" ]; then
   APP="$SYSTEM_SENTINEL_APP"
+elif [ -n "$FOUND" ] && [ -w "$(dirname "$FOUND")" ]; then
+  APP="$FOUND"
 elif [ -w /Applications ]; then
   APP="/Applications/System Sentinel.app"
 else
@@ -68,7 +89,12 @@ else
   mkdir -p "$HOME/Applications"
   APP="$HOME/Applications/System Sentinel.app"
 fi
-echo "   macOS $OS, $(uname -m), installing to $APP"
+if [ "$APP" = "$FOUND" ]; then
+  echo "   macOS $OS, $(uname -m), updating the copy in $APP"
+else
+  echo "   macOS $OS, $(uname -m), installing to $APP"
+  if [ -n "$FOUND" ]; then echo "   (cannot write where the existing copy is, $FOUND; that one is left alone)"; fi
+fi
 
 # The organisation's manifest, when there is one: version, zip, sha256, and the source.
 json() { plutil -extract "$1" raw -o - "$TMP/latest.json" 2>/dev/null || true; }
