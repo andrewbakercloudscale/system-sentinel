@@ -86,8 +86,9 @@ struct WhySlowCard: View {
                 starters(r)
             }
             if busy {
-                Text("That many starts keeps the kernel busy on its own. Usually scripts polling in a loop: status bars, terminal panels, file watchers or a build or test run. Close the ones you do not need.")
+                Text("Enough to keep the kernel busy. Close the scripts and panels you do not need.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .tip("That many starts keeps the kernel busy on its own. Usually scripts polling in a loop: status bars, terminal panels, file watchers or a build or test run.")
             }
         }
     }
@@ -188,8 +189,9 @@ struct WhySlowCard: View {
                 .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
             }
             if heavy {
-                Text("Apps want more memory than the Mac has, so macOS writes it to disk and reads it back, and everything waits on the disk. Quit the app with the most out of RAM, or close tabs and windows you do not need.")
+                Text("Everything waits on the disk. Quit the app with the most out of RAM.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .tip("Apps want more memory than the Mac has, so macOS writes it to disk and reads it back. Quit the app with the most out of RAM, or close tabs and windows you do not need.")
             }
         }
         .tip("Swap for the whole Mac over these minutes. macOS does not count swap per app, so the apps listed are the ones reading pages back from disk (files included) and holding the most outside RAM (compressed or in swap).")
@@ -267,8 +269,9 @@ struct WhySlowCard: View {
                 .tip("Opens Spotlight in System Settings: Search Privacy (or Spotlight Privacy) at the bottom keeps folders out of the index")
             }
             if folders.isEmpty {
-                Text("No folder in your home folder is changing much, so it is most likely catching up after a macOS update, a new disk or a big copy. That settles by itself within hours; leaving the Mac awake on the charger lets it finish sooner.")
+                Text("Catching up after an update or a big copy. It settles by itself within hours.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .tip("No folder in your home folder is changing much, so it is most likely catching up after a macOS update, a new disk or a big copy. Leaving the Mac awake on the charger lets it finish sooner.")
             } else {
                 Text("Spotlight re-reads every file that changes. These folders changed most in the last few minutes:")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -292,8 +295,9 @@ struct WhySlowCard: View {
                 }
                 .padding(8)
                 .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
-                Text("To calm it: open Spotlight settings, then Search Privacy, and add the folders you never search (drag them in from Finder). Build output and packages are the usual ones. A tool's output folder named with .noindex at the end (out.noindex) is skipped too.")
+                Text("To calm it, add the folders you never search to Spotlight's Search Privacy.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .tip("Open Spotlight settings, then Search Privacy, and drag in the folders you never search from Finder. Build output and packages are the usual ones. A folder named with .noindex at the end (out.noindex) is skipped too.")
             }
         }
     }
@@ -316,6 +320,9 @@ struct WhySlowCard: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
                 Text(name).font(.callout.weight(.semibold)).lineLimit(1)
+                if note != nil {
+                    Image(systemName: "info.circle").font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer(minLength: 8)
                 if !pids.isEmpty { GroupKillMenu(model: model, pids: pids, label: name) }
                 GeometryReader { g in
@@ -330,11 +337,9 @@ struct WhySlowCard: View {
             if !detail.isEmpty {
                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
             }
-            if let note {
-                Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.tail)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
         }
+        // The explanation is on hover (the ⓘ marks it): a paragraph under every row made the
+        // card a wall of text.
         .tip(note ?? name)
     }
 }
