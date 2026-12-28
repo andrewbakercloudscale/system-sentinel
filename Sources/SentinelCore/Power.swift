@@ -242,6 +242,8 @@ public enum PowerReader {
         let adapter = (r["AdapterDetails"] as? [String: Any]).flatMap { int($0, "Watts") }
         // IOPS's "BatteryHealth" says "Check Battery" on healthy Apple silicon batteries, so it
         // is not used; the condition comes from system_profiler in `read()`, else this flag.
+        // Newer macOS keeps the capacities only inside "BatteryData".
+        let data = r["BatteryData"] as? [String: Any]
         let condition = int(r, "PermanentFailureStatus").map { $0 == 0 ? "Normal" : "Service Recommended" }
 
         var status = BatteryStatus(
@@ -251,8 +253,9 @@ public enum PowerReader {
             percent: int(s, kIOPSCurrentCapacityKey) ?? int(r, "CurrentCapacity") ?? 0,
             watts: watts, minutesToEmpty: toEmpty, minutesToFull: toFull,
             cycleCount: int(r, "CycleCount"), designCycles: int(s, "DesignCycleCount") ?? int(r, "DesignCycleCount9C"),
-            maxCapacity: int(r, "AppleRawMaxCapacity") ?? int(r, "NominalChargeCapacity"),
-            designCapacity: int(r, "DesignCapacity"),
+            maxCapacity: int(r, "AppleRawMaxCapacity") ?? int(r, "NominalChargeCapacity")
+                ?? data.flatMap { int($0, "AppleRawMaxCapacity") ?? int($0, "FullChargeCapacity") ?? int($0, "NominalChargeCapacity") },
+            designCapacity: int(r, "DesignCapacity") ?? data.flatMap { int($0, "DesignCapacity") },
             condition: condition, temperature: temp, adapterWatts: adapter,
             powerIn: powerIn, batteryWatts: batteryWatts, lowPowerMode: lowPowerMode,
             voltage: int(r, "Voltage").map { Double($0) / 1000 })

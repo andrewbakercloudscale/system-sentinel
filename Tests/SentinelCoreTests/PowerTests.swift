@@ -50,6 +50,19 @@ final class BatteryTests: XCTestCase {
         XCTAssertTrue(b.lowPowerMode)
     }
 
+    /// Newer macOS keeps the capacities only inside "BatteryData".
+    func testReadsCapacityFromBatteryData() {
+        var r = registry
+        r["AppleRawMaxCapacity"] = nil
+        r["DesignCapacity"] = nil
+        r["NominalChargeCapacity"] = nil
+        r["BatteryData"] = ["AppleRawMaxCapacity": 5833, "DesignCapacity": 6249]
+        let b = PowerReader.parse(registry: r, source: source, lowPowerMode: false)
+        XCTAssertEqual(b.maxCapacity, 5833)
+        XCTAssertEqual(b.designCapacity, 6249)
+        XCTAssertNotNil(b.energyLeft)
+    }
+
     func testChargingAndHealthyBattery() {
         var s = source
         s["Power Source State"] = "AC Power"
