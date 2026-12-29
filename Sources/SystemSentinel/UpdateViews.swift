@@ -283,38 +283,9 @@ struct UpdatesCard: View {
 
     var body: some View {
         Card(title: "Updates", symbol: "arrow.down.circle", tint: Color(hex: "#2563eb")) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(status).font(.callout.weight(.semibold)).foregroundStyle(statusColor)
-                    Text("You have v\(Model.appVersion)  ·  \(model.updateCheckedText)").font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if model.update != nil {
-                    Button("Install and relaunch") { model.confirmInstallUpdate() }
-                        .tip("Download the new version, check it, install it and reopen. Asks first")
-                        .buttonStyle(.borderedProminent).tint(Color(hex: "#16a34a"))
-                        .disabled(model.updateState == .installing)
-                }
-                Button("Reinstall…") {
-                    Confirm.ask("Reinstall System Sentinel?", "Downloads the latest release from \(Managed.updateSource.name) and replaces this copy.",
-                                symbol: "arrow.down.circle.fill", tint: Tab.settings.color,
-                                points: ["Checks the download's signature before installing.", "Quits and reopens in a few seconds.",
-                                         "Settings and history are kept."], button: "Reinstall") { model.reinstallLatest() }
-                }
-                .tip("Download and install the latest release again, even if you already have it")
-                .buttonStyle(.bordered).tint(Tab.events.color)
-                .disabled(model.updateState == .checking || model.updateState == .installing)
-                Button {
-                    model.checkForUpdates(manual: true)
-                } label: {
-                    if model.updateState == .checking {
-                        HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Checking…") }
-                    } else {
-                        Label("Check for updates", systemImage: "arrow.clockwise")
-                    }
-                }
-                .buttonStyle(.borderedProminent).tint(Color(hex: "#2563eb"))
-                .disabled(model.updateState == .checking || model.updateState == .installing)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { updateStatus; Spacer(); HStack(spacing: 10) { updateButtons }.fixedSize() }
+                VStack(alignment: .leading, spacing: 8) { updateStatus; HStack(spacing: 10) { updateButtons }.fixedSize() }
             }
             ChangesList(changes: model.changes)
             if case .failed(let why) = model.updateState {
@@ -333,6 +304,42 @@ struct UpdatesCard: View {
                  ?? "Updates come from the GitHub releases. Install and relaunch downloads the new version, checks its signature, replaces this copy and reopens it.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var updateStatus: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(status).font(.callout.weight(.semibold)).foregroundStyle(statusColor)
+            Text("You have v\(Model.appVersion)  ·  \(model.updateCheckedText)").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var updateButtons: some View {
+        if model.update != nil {
+            Button("Install and relaunch") { model.confirmInstallUpdate() }
+                .tip("Download the new version, check it, install it and reopen. Asks first")
+                .buttonStyle(.borderedProminent).tint(Color(hex: "#16a34a"))
+                .disabled(model.updateState == .installing)
+        }
+        Button("Reinstall…") {
+            Confirm.ask("Reinstall System Sentinel?", "Downloads the latest release from \(Managed.updateSource.name) and replaces this copy.",
+                        symbol: "arrow.down.circle.fill", tint: Tab.settings.color,
+                        points: ["Checks the download's signature before installing.", "Quits and reopens in a few seconds.",
+                                 "Settings and history are kept."], button: "Reinstall") { model.reinstallLatest() }
+        }
+        .tip("Download and install the latest release again, even if you already have it")
+        .buttonStyle(.bordered).tint(Tab.events.color)
+        .disabled(model.updateState == .checking || model.updateState == .installing)
+        Button {
+            model.checkForUpdates(manual: true)
+        } label: {
+            if model.updateState == .checking {
+                HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Checking…") }
+            } else {
+                Label("Check for updates", systemImage: "arrow.clockwise")
+            }
+        }
+        .buttonStyle(.borderedProminent).tint(Color(hex: "#2563eb"))
+        .disabled(model.updateState == .checking || model.updateState == .installing)
     }
 
     private var status: String {

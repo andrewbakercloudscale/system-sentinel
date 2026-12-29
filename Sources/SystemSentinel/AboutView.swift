@@ -62,33 +62,44 @@ struct AboutView: View {
         }
     }
 
+    private var updateStatus: some View {
+        HStack(spacing: 10) {
+            Image(systemName: statusSymbol).font(.title2).foregroundStyle(statusColor)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(status).font(.callout.weight(.semibold)).foregroundStyle(statusColor)
+                Text("You have v\(Model.appVersion)  ·  \(model.updateCheckedText)").font(.callout).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private var updateButtons: some View {
+        if model.update != nil {
+            Button("Install and relaunch") { model.confirmInstallUpdate() }
+                .buttonStyle(.borderedProminent).tint(Color(hex: "#16a34a"))
+                .disabled(model.updateState == .installing)
+                .tip("Download the new version, check it, install it and reopen. Asks first")
+        }
+        Button {
+            model.checkForUpdates(manual: true, surface: "about")
+        } label: {
+            if model.updateState == .checking {
+                HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Checking…") }
+            } else {
+                Label("Check for updates", systemImage: "arrow.clockwise")
+            }
+        }
+        .buttonStyle(.borderedProminent).tint(tint)
+        .disabled(model.updateState == .checking || model.updateState == .installing)
+        .tip(Managed.updateURL == nil ? "Ask GitHub whether a newer release is out" : "Ask your organisation's update address whether a newer release is out")
+    }
+
     private var updates: some View {
         Card(title: "Updates", symbol: "arrow.down.circle", tint: tint) {
-            HStack(spacing: 10) {
-                Image(systemName: statusSymbol).font(.title2).foregroundStyle(statusColor)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(status).font(.callout.weight(.semibold)).foregroundStyle(statusColor)
-                    Text("You have v\(Model.appVersion)  ·  \(model.updateCheckedText)").font(.callout).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if model.update != nil {
-                    Button("Install and relaunch") { model.confirmInstallUpdate() }
-                        .buttonStyle(.borderedProminent).tint(Color(hex: "#16a34a"))
-                        .disabled(model.updateState == .installing)
-                        .tip("Download the new version, check it, install it and reopen. Asks first")
-                }
-                Button {
-                    model.checkForUpdates(manual: true, surface: "about")
-                } label: {
-                    if model.updateState == .checking {
-                        HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Checking…") }
-                    } else {
-                        Label("Check for updates", systemImage: "arrow.clockwise")
-                    }
-                }
-                .buttonStyle(.borderedProminent).tint(tint)
-                .disabled(model.updateState == .checking || model.updateState == .installing)
-                .tip(Managed.updateURL == nil ? "Ask GitHub whether a newer release is out" : "Ask your organisation's update address whether a newer release is out")
+            // Side by side when there is room; otherwise the buttons go under the status, whole,
+            // rather than being cut to "Check for upda…".
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { updateStatus; Spacer(); HStack(spacing: 10) { updateButtons }.fixedSize() }
+                VStack(alignment: .leading, spacing: 8) { updateStatus; HStack(spacing: 10) { updateButtons }.fixedSize() }
             }
             if case .failed(let why) = model.updateState {
                 HStack(spacing: 10) {
